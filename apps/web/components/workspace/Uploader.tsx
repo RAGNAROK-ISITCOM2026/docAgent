@@ -73,12 +73,27 @@ export function Uploader({ locale, maxBytes }: { locale: Locale; maxBytes: numbe
       </div>
 
       <form className="stack" onSubmit={submit}>
-        <div className="field">
-          <label className="dga-field-label" htmlFor="upload-file">
+        {/* The dashed zone frames the native file input rather than replacing it, so the
+            browser's own picker, drop target and chosen-file readout keep working. */}
+        <div className="field dropzone">
+          <label className="dropzone-label" htmlFor="upload-file">
+            <svg
+              className="dropzone-icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+              focusable="false"
+            >
+              <path d="M12 16V4M7 9l5-5 5 5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" />
+            </svg>
             {t("workspace.upload.file")}
           </label>
           <input id="upload-file" className="dga-control" name="file" type="file" required />
-          <p className="dga-help">
+          <p className="dga-help dropzone-help">
             {t("workspace.upload.maxSize", { size: formatBytes(locale, maxBytes) })}
           </p>
         </div>
@@ -90,7 +105,8 @@ export function Uploader({ locale, maxBytes }: { locale: Locale; maxBytes: numbe
 
         {/* The design system ships a sensitivity *tag*, not a selector; the control is a plain
             radio group, with the tag previewing the consequence of the choice. Each option is a
-            card so the hit area is the whole row, not just the 16px dot. */}
+            ruled row whose label fills it, so the hit area is the whole row, not just the 16px
+            dot. */}
         <fieldset className="stack-tight">
           <legend>{t("workspace.upload.sensitivity")}</legend>
           <div className="choice-list">
@@ -107,6 +123,8 @@ export function Uploader({ locale, maxBytes }: { locale: Locale; maxBytes: numbe
                 <label htmlFor={`sensitivity-${level}`}>
                   {t(`workspace.upload.sensitivity.${level}`)}
                 </label>
+                {/* A shape per level, so the scale does not rest on colour. */}
+                <span className="sensitivity-glyph" data-sensitivity={level} aria-hidden="true" />
               </span>
             ))}
           </div>
@@ -116,9 +134,24 @@ export function Uploader({ locale, maxBytes }: { locale: Locale; maxBytes: numbe
           </div>
         </fieldset>
 
-        <p className="notice">{t("workspace.upload.quarantineNotice")}</p>
+        <p className="note note--warn">
+          <svg
+            className="note-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM12 8v5M12 16h.01" />
+          </svg>
+          <span>{t("workspace.upload.quarantineNotice")}</span>
+        </p>
 
-        <div className="form-actions">
+        <div className="form-actions form-actions--block">
           <button
             className="dga-button dga-button--primary"
             type="submit"

@@ -35,12 +35,12 @@ export function SectionDiff({
 
   if (baseline === null) {
     return (
-      <section className="stack-tight">
+      <section className="review-diff">
         <div className="section-head">
           <h3>{t("review.diff.title")}</h3>
         </div>
-        <div className="state-card">
-          <p className="state-card__title">{t("review.diff.none.title")}</p>
+        <div className="review-diff__none">
+          <p className="review-diff__none-title">{t("review.diff.none.title")}</p>
           <p className="muted">{t("review.diff.none.body")}</p>
         </div>
       </section>
@@ -74,7 +74,7 @@ export function SectionDiff({
   });
 
   return (
-    <section className="stack-tight">
+    <section className="review-diff">
       <div className="section-head">
         <h3>{t("review.diff.title")}</h3>
       </div>

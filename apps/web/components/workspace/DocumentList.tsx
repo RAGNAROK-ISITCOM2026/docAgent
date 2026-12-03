@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import Link from "next/link";
 import { SensitivityTag } from "@/components/ui";
 import { EmptyPanel } from "@/components/Panels";
@@ -39,17 +40,25 @@ export function DocumentList({
             <th scope="col">{t("workspace.list.column.reference")}</th>
             <th scope="col">{t("workspace.list.column.state")}</th>
             <th scope="col">{t("workspace.list.column.sensitivity")}</th>
-            <th scope="col">{t("workspace.list.column.pages")}</th>
+            <th scope="col" className="num">
+              {t("workspace.list.column.pages")}
+            </th>
             <th scope="col">{t("workspace.list.column.rag")}</th>
             <th scope="col">{t("workspace.list.column.created")}</th>
           </tr>
         </thead>
         <tbody>
-          {page.items.map((document) => (
-            <tr key={document.document_id}>
+          {page.items.map((document, index) => (
+            /* Rows arrive after the table; the stagger is capped so a long library is not
+               held back waiting for its last row. */
+            <tr
+              key={document.document_id}
+              className="motion-rise"
+              style={{ "--i": Math.min(index, 6), "--d": "200ms" } as CSSProperties}
+            >
               <th scope="row">
                 <span className="row">
-                  <Link href={`/workspace/${document.document_id}`}>
+                  <Link className="ref-link" href={`/workspace/${document.document_id}`}>
                     <code>{shortHash(document.content_hash)}</code>
                   </Link>
                   {document.needs_review ? (
@@ -60,17 +69,22 @@ export function DocumentList({
                 </span>
               </th>
               {/* Every enum renders through the catalog: the raw value is never user-facing. */}
-              <td>{t(`document.state.${document.state}`)}</td>
+              <td>
+                {/* The dot is a glance; the word is the state. */}
+                <span className="state-text" data-state={document.state}>
+                  {t(`document.state.${document.state}`)}
+                </span>
+              </td>
               <td>
                 <SensitivityTag sensitivity={document.sensitivity} />
               </td>
-              <td>{formatInteger(locale, document.page_count ?? null)}</td>
-              <td>
+              <td className="num">{formatInteger(locale, document.page_count ?? null)}</td>
+              <td className={document.rag_enabled ? "muted" : "subtle"}>
                 {document.rag_enabled
                   ? t("workspace.list.rag.enabled")
                   : t("workspace.list.rag.disabled")}
               </td>
-              <td>{formatDateTime(locale, document.created_at)}</td>
+              <td className="muted nowrap">{formatDateTime(locale, document.created_at)}</td>
             </tr>
           ))}
         </tbody>

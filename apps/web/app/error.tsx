@@ -28,7 +28,7 @@ export default function Error({ reset, error }: { reset: () => void; error: Erro
 
   return (
     <main id="main" className="app-main" role="alert">
-      <div className="state-card state-card--error">
+      <div className="state-card state-card--error motion-rise">
         <p className="state-card__title">{t("app.error.title")}</p>
         <p className="muted">{t("app.error.body")}</p>
         {error.digest ? (

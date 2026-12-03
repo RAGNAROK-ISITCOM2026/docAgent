@@ -62,7 +62,19 @@ export function StartRun({
 
   return (
     <div className="stack-tight">
-      <button className="dga-button" type="button" onClick={start} disabled={pending}>
+      <button className="dga-button start-run" type="button" onClick={start} disabled={pending}>
+        <svg
+          className="dga-icon"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinejoin="round"
+          aria-hidden="true"
+          focusable="false"
+        >
+          <path d="M7 5l12 7-12 7z" />
+        </svg>
         {pending ? t("workspace.run.starting") : t(labelKey)}
       </button>
       <p role="alert" className={messageKey ? "dga-error-text" : ""}>

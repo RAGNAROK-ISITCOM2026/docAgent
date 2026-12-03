@@ -156,19 +156,21 @@
   text-decoration: none;
 }
 
-/* The press is the only motion in the set, and it is 1px: confirmation. */
-.dga-button:active:not(:disabled) { transform: translateY(1px); }
+/* Press confirmation: a slight scale, under the shared easing. */
+.dga-button:active:not(:disabled) { transform: scale(0.98); }
 .dga-button:disabled { opacity: 0.55; cursor: not-allowed; }
 
+/* Primary is solid ink, not blue: blue is reserved for anchors (citations, the active item),
+   so a button never competes with a reference for the eye. */
 .dga-button--primary {
-  background-color: var(--dga-color-accent);
-  border-color: var(--dga-color-accent);
-  color: var(--dga-color-ink-on-accent);
+  background-color: var(--dga-color-primary);
+  border-color: var(--dga-color-primary);
+  color: var(--dga-color-on-primary);
 }
 .dga-button--primary:hover:not(:disabled) {
-  background-color: var(--dga-color-focus);
-  border-color: var(--dga-color-focus);
-  color: var(--dga-color-ink-on-accent);
+  background-color: color-mix(in srgb, var(--dga-color-primary) 86%, var(--dga-color-bg));
+  border-color: color-mix(in srgb, var(--dga-color-primary) 86%, var(--dga-color-bg));
+  color: var(--dga-color-on-primary);
 }
 
 /* Tertiary: no box until it is hovered, for row and toolbar actions. */

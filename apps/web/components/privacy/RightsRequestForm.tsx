@@ -53,50 +53,43 @@ export function RightsRequestForm({ locale }: { locale: Locale }) {
   }
 
   return (
-    <form className="panel stack" onSubmit={submit} aria-labelledby="rights-title">
-      <div className="section-head">
-        <h2 id="rights-title">{t("privacy.request.title")}</h2>
-      </div>
+    <form className="privacy-form" onSubmit={submit} aria-labelledby="rights-title">
+      <h2 id="rights-title" className="privacy-form__title">{t("privacy.request.title")}</h2>
 
-      <div className="field">
-        <label className="dga-field-label" htmlFor="rights-kind">
-          {t("privacy.request.kind")}
-        </label>
-        <select
-          id="rights-kind"
-          className="dga-control"
-          value={kind}
-          onChange={(event) =>
-            setKind(event.currentTarget.value as (typeof KINDS)[number])
-          }
-        >
-          {KINDS.map((value) => (
-            <option key={value} value={value}>
-              {t(`privacy.request.kind.${value}`)}
-            </option>
-          ))}
-        </select>
-      </div>
+      {/* Radios rather than a select: six rights read better as a list than behind a click. */}
+      <fieldset className="privacy-rights">
+        <legend>{t("privacy.request.kind")}</legend>
+        {KINDS.map((value) => (
+          <label key={value} className="privacy-rights__option">
+            <input
+              type="radio"
+              name="rights-kind"
+              value={value}
+              checked={kind === value}
+              onChange={() => setKind(value)}
+            />
+            <span>{t(`privacy.request.kind.${value}`)}</span>
+          </label>
+        ))}
+      </fieldset>
 
-      <div className="field">
-        <label className="dga-field-label" htmlFor="rights-scope">
-          {t("privacy.request.scope")}
-        </label>
-        <select
-          id="rights-scope"
-          className="dga-control"
-          value={scope}
-          onChange={(event) =>
-            setScope(event.currentTarget.value as (typeof SCOPES)[number])
-          }
-        >
+      <fieldset className="privacy-scope">
+        <legend>{t("privacy.request.scope")}</legend>
+        <div className="privacy-scope__track">
           {SCOPES.map((value) => (
-            <option key={value} value={value}>
-              {t(`privacy.request.scope.${value}`)}
-            </option>
+            <label key={value} className="privacy-scope__option press">
+              <input
+                type="radio"
+                name="rights-scope"
+                value={value}
+                checked={scope === value}
+                onChange={() => setScope(value)}
+              />
+              <span>{t(`privacy.request.scope.${value}`)}</span>
+            </label>
           ))}
-        </select>
-      </div>
+        </div>
+      </fieldset>
 
       {scope === "document" ? (
         <div className="field">
@@ -142,7 +135,7 @@ export function RightsRequestForm({ locale }: { locale: Locale }) {
 
       <div className="form-actions">
         <button
-          className="dga-button dga-button--primary"
+          className="dga-button dga-button--primary privacy-form__submit"
           type="submit"
           disabled={phase.kind === "sending"}
         >

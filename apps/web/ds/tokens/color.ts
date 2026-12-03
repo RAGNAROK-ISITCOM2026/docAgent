@@ -26,6 +26,21 @@ export const brand = {
   brandAccent: cssVar("color-brand-accent"),
 } as const;
 
+/** The document as an object: the paper sheet, the highlighter, and a citation set on paper. */
+export const documentColor = {
+  paper: cssVar("color-paper"),
+  paperInk: cssVar("color-paper-ink"),
+  paperMuted: cssVar("color-paper-muted"),
+  mark: cssVar("color-mark"),
+  markInk: cssVar("color-mark-ink"),
+  anchorOnPaper: cssVar("color-anchor-on-paper"),
+} as const;
+
+export const actionColor = {
+  primary: cssVar("color-primary"),
+  onPrimary: cssVar("color-on-primary"),
+} as const;
+
 export const severityColor = {
   info: cssVar("color-severity-info"),
   low: cssVar("color-severity-low"),

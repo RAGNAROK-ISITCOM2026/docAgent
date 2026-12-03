@@ -62,6 +62,16 @@ const PAIRS: readonly {
   // The passage itself stays ink on the tinted diff background.
   { fg: "color-ink", bg: "color-diff-added-bg", floor: CONTRAST_FLOOR.bodyText },
   { fg: "color-ink", bg: "color-diff-removed-bg", floor: CONTRAST_FLOOR.bodyText },
+
+  // The document as an object: text on the paper sheet, a highlighted passage, and a citation
+  // set on paper (the dark-theme accent is too light for a light sheet, hence anchor-on-paper).
+  { fg: "color-paper-ink", bg: "color-paper", floor: CONTRAST_FLOOR.bodyText },
+  { fg: "color-paper-muted", bg: "color-paper", floor: CONTRAST_FLOOR.bodyText },
+  { fg: "color-mark-ink", bg: "color-mark", floor: CONTRAST_FLOOR.bodyText },
+  { fg: "color-anchor-on-paper", bg: "color-paper", floor: CONTRAST_FLOOR.bodyText },
+  { fg: "color-anchor-on-paper", bg: "color-mark", floor: CONTRAST_FLOOR.bodyText },
+  { fg: "color-on-primary", bg: "color-primary", floor: CONTRAST_FLOOR.bodyText },
+  { fg: "color-primary", bg: "color-bg", floor: CONTRAST_FLOOR.uiComponent },
 ];
 
 const THEMES: readonly ThemeName[] = ["light", "dark"];

@@ -16,26 +16,40 @@ export default async function PrivacyCenterPage() {
   const result = await read<RightsRequestState[]>(session, "/privacy/rights-requests");
 
   return (
-    <div className="stack">
-      <div className="page-head">
-        <p className="page-eyebrow">{t("app.nav.privacy")}</p>
-        <h1>{t("privacy.title")}</h1>
+    <div className="privacy-page">
+      <div className="page-head privacy-head motion-rise">
+        <h1 className="privacy-head__title">{t("privacy.title")}</h1>
         {/* It orients rather than warns, so it reads as the page's lead. */}
-        <p className="page-lead">{t("privacy.intro")}</p>
+        <p className="page-lead privacy-head__lead">{t("privacy.intro")}</p>
       </div>
 
-      <RightsRequestForm locale={locale} />
+      <div className="privacy-layout">
+        <section
+          className="privacy-main motion-rise"
+          style={{ "--i": 1 } as React.CSSProperties}
+          aria-labelledby="requests-title"
+        >
+          <div className="section-head privacy-main__head">
+            <h2 id="requests-title">{t("privacy.list.title")}</h2>
+            {result.ok ? (
+              <span className="privacy-mono">{String((result.data ?? []).length)}</span>
+            ) : null}
+          </div>
+          {result.ok ? (
+            <RightsRequestList requests={result.data ?? []} locale={locale} t={t} />
+          ) : (
+            <ErrorPanel error={result.error} t={t} />
+          )}
+        </section>
 
-      <section className="stack-tight" aria-labelledby="requests-title">
-        <div className="section-head">
-          <h2 id="requests-title">{t("privacy.list.title")}</h2>
-        </div>
-        {result.ok ? (
-          <RightsRequestList requests={result.data ?? []} locale={locale} t={t} />
-        ) : (
-          <ErrorPanel error={result.error} t={t} />
-        )}
-      </section>
+        <aside
+          className="privacy-side motion-rise"
+          style={{ "--i": 2 } as React.CSSProperties}
+          aria-labelledby="rights-title"
+        >
+          <RightsRequestForm locale={locale} />
+        </aside>
+      </div>
     </div>
   );
 }

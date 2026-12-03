@@ -1,29 +1,56 @@
+/* A reference chip: mono locator on a hairline, the one blue in the row. */
 .dga-citation {
+  position: relative;
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: var(--dga-space-1);
-  padding-block: 1px;
-  padding-inline: var(--dga-space-1);
-  border: var(--dga-border-width-thin) solid transparent;
+  min-block-size: 1.5rem;
+  padding-block: 0;
+  padding-inline: var(--dga-space-1) var(--dga-space-2);
+  border: var(--dga-border-width-thin) solid color-mix(in srgb, var(--dga-color-accent) 40%, transparent);
   border-radius: var(--dga-radius-sm);
-  background-color: var(--dga-color-accent-soft);
-  color: var(--dga-color-accent-ink-on-soft);
+  background-color: transparent;
+  color: var(--dga-color-accent);
   font: inherit;
+  font-family: var(--dga-font-mono);
   font-size: var(--dga-font-size-xs);
+  line-height: 1.5;
   /* Underline, not colour, marks it as actionable. */
   text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentcolor 45%, transparent);
   text-underline-offset: 2px;
   cursor: pointer;
+  transition:
+    background-color var(--dga-duration-fast) var(--dga-easing-out),
+    border-color var(--dga-duration-fast) var(--dga-easing-out),
+    text-decoration-color var(--dga-duration-fast) var(--dga-easing-out),
+    transform var(--dga-duration-fast) var(--dga-easing-out);
+}
+
+/* The chip stays small in the line; the hit area does not. This extends the
+   target to 40px tall without changing how the reference reads. */
+.dga-citation:not(:disabled)::after {
+  content: "";
+  position: absolute;
+  inset-block: calc(-1 * var(--dga-space-2));
+  inset-inline: 0;
 }
 
 .dga-citation .dga-ref { color: inherit; }
 
-.dga-citation:hover:not(:disabled) { border-color: var(--dga-color-accent); }
+.dga-citation:hover:not(:disabled) {
+  background-color: var(--dga-color-accent-soft);
+  border-color: var(--dga-color-accent);
+  text-decoration-color: currentcolor;
+}
+
+.dga-citation:active:not(:disabled) { transform: scale(0.98); }
 
 .dga-citation:disabled {
   cursor: default;
   text-decoration: none;
   background-color: transparent;
+  border-color: transparent;
   color: var(--dga-color-ink-muted);
 }
 
@@ -36,11 +63,11 @@
   font-weight: var(--dga-font-weight-semibold);
 }
 
-.dga-citation .dga-icon { align-self: center; }
+.dga-citation .dga-icon { flex: none; }
 
 /* The locator is the part a reviewer reads to find the passage again, so it
    stays emphasised even when the document reference is hidden in compact mode. */
 .dga-citation__locator {
-  font-weight: var(--dga-font-weight-semibold);
+  font-weight: var(--dga-font-weight-medium);
   font-variant-numeric: tabular-nums;
 }

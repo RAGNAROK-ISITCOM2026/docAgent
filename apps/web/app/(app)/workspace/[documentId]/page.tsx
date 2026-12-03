@@ -1,6 +1,7 @@
+import type { CSSProperties } from "react";
 import { notFound } from "next/navigation";
 import Link from "next/link";
-import { QuarantineBanner } from "@/components/ui";
+import { CitationLink, QuarantineBanner } from "@/components/ui";
 import { ErrorPanel } from "@/components/Panels";
 import { Assistant } from "@/components/reader/Assistant";
 import { DocumentText } from "@/components/DocumentText";
@@ -63,7 +64,7 @@ export default async function DocumentPage({
 
   return (
     <div className="stack">
-      <div className="page-head">
+      <div className="page-head motion-rise">
         {/* The reference is the content hash, never the filename. */}
         <h1>
           <code>{shortHash(data.content_hash)}</code>
@@ -110,7 +111,7 @@ export default async function DocumentPage({
 
       <div className="reader">
         <div className="reader-main">
-          <article className="paper">
+          <article className="paper motion-rise" style={{ "--i": 1 } as CSSProperties}>
             <div className="paper-head">
               <h2>{t("reader.extract.title")}</h2>
               {run?.ok ? (
@@ -121,9 +122,26 @@ export default async function DocumentPage({
             {sections.length === 0 ? (
               <p className="muted">{t("reader.extract.empty")}</p>
             ) : (
-              sections.map((section) => {
+              sections.map((section, index) => {
                 const titleKey = asMessageKey(section.title_key);
                 const heading = titleKey ? t(titleKey) : section.section_id;
+                // The margin: a section mark and every page/block reference the section
+                // cites. No handler is given, so each renders as a reference, not a control.
+                const apparatus = (
+                  <div className="apparatus">
+                    <span className="apparatus-ref" aria-hidden="true">
+                      §{index + 1}
+                    </span>
+                    {section.citations.map((citation, position) => (
+                      <CitationLink
+                        key={`${citation.page_number}-${citation.block_id}-${position}`}
+                        provenance={citation}
+                        compact
+                      />
+                    ))}
+                  </div>
+                );
+                const stagger = { "--i": index } as CSSProperties;
 
                 // An unsupported section is a gap: outlined, labelled, never collapsed and
                 // never filled with generated prose. The absence of evidence is the finding,
@@ -131,21 +149,27 @@ export default async function DocumentPage({
                 // not rendered here even if the API sent one.
                 if (section.status === "unsupported") {
                   return (
-                    <section className="gap" key={section.section_id}>
-                      <h3>{heading}</h3>
-                      <p>
-                        <strong>{t("review.section.unsupported.title")}</strong>
-                      </p>
-                      <p>{t("review.section.unsupported.body")}</p>
+                    <section className="paper-section" key={section.section_id} style={stagger}>
+                      <div className="paper-body gap">
+                        <h3>{heading}</h3>
+                        <p>
+                          <strong>{t("review.section.unsupported.title")}</strong>
+                        </p>
+                        <p>{t("review.section.unsupported.body")}</p>
+                      </div>
+                      {apparatus}
                     </section>
                   );
                 }
 
                 return (
-                  <section key={section.section_id}>
-                    <h3>{heading}</h3>
-                    {/* Model and document text go through the one sanitizing renderer. */}
-                    <DocumentText value={section.body} fallbackDir={dir} />
+                  <section className="paper-section" key={section.section_id} style={stagger}>
+                    <div className="paper-body">
+                      <h3>{heading}</h3>
+                      {/* Model and document text go through the one sanitizing renderer. */}
+                      <DocumentText value={section.body} fallbackDir={dir} />
+                    </div>
+                    {apparatus}
                   </section>
                 );
               })
@@ -210,7 +234,7 @@ export default async function DocumentPage({
           </section>
 
           <p>
-            <Link className="dga-button dga-button--ghost" href="/workspace">
+            <Link className="dga-button dga-button--ghost press" href="/workspace">
               {t("app.nav.workspace")}
             </Link>
           </p>

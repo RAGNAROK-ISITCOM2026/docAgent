@@ -18,13 +18,23 @@
   color: var(--dga-color-ink);
 }
 
+/* A segmented control: one hairline track, the chosen segment raised onto the
+   surface. The track wraps rather than clipping a long translation. */
 .dga-review__choices {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--dga-space-2);
+  gap: 2px;
+  padding: 3px;
+  border: var(--dga-border-width-thin) solid var(--dga-color-border);
+  border-radius: var(--dga-radius-md);
+  background-color: var(--dga-color-bg);
 }
 
-.dga-review__choice { position: relative; }
+.dga-review__choice {
+  position: relative;
+  flex: 1 1 auto;
+  display: flex;
+}
 
 /* The native radio stays in the accessibility tree and keeps arrow-key
    navigation; it is only visually replaced by its label. */
@@ -41,24 +51,41 @@
 }
 
 .dga-review__choice-label {
+  flex: 1;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: var(--dga-space-2);
-  padding-block: var(--dga-space-2);
-  padding-inline: var(--dga-space-4);
-  border: var(--dga-border-width-thin) solid var(--dga-color-border);
-  border-radius: var(--dga-radius-md);
-  background-color: var(--dga-color-surface);
+  min-block-size: 2.5rem;
+  padding-inline: var(--dga-space-3);
+  border: var(--dga-border-width-thin) solid transparent;
+  border-radius: var(--dga-radius-sm);
+  background-color: transparent;
+  color: var(--dga-color-ink-muted);
   font-size: var(--dga-font-size-sm);
-  font-weight: var(--dga-font-weight-semibold);
+  font-weight: var(--dga-font-weight-medium);
+  text-align: center;
   cursor: pointer;
+  transition: background-color var(--dga-duration-fast) var(--dga-easing-out),
+    color var(--dga-duration-fast) var(--dga-easing-out),
+    transform var(--dga-duration-fast) var(--dga-easing-out);
 }
 
-/* Selection is border weight + fill + the checkmark glyph, never colour alone. */
+.dga-review__choice-label:hover {
+  color: var(--dga-color-ink);
+  background-color: var(--dga-color-surface-sunken);
+}
+
+.dga-review__choice-label:active { transform: scale(0.98); }
+
+/* Selection is border + raised fill + semibold + the decision's glyph, never
+   colour alone. */
 .dga-review__radio:checked + .dga-review__choice-label {
-  border-width: var(--dga-border-width-thick);
-  background-color: var(--dga-color-accent-soft);
-  color: var(--dga-color-accent-ink-on-soft);
+  border-color: var(--dga-color-border-strong);
+  background-color: var(--dga-color-surface);
+  color: var(--dga-color-ink);
+  font-weight: var(--dga-font-weight-semibold);
+  box-shadow: var(--dga-elevation-1);
 }
 
 .dga-review__radio:focus-visible + .dga-review__choice-label {
@@ -76,19 +103,16 @@
 .dga-review__radio:checked + .dga-review__choice-label--approve {
   border-color: var(--dga-color-status-completed);
   color: var(--dga-color-status-completed);
-  background-color: var(--dga-color-surface);
 }
 
 .dga-review__radio:checked + .dga-review__choice-label--reject {
   border-color: var(--dga-color-severity-high);
   color: var(--dga-color-severity-high);
-  background-color: var(--dga-color-surface);
 }
 
 .dga-review__radio:checked + .dga-review__choice-label--request_changes {
   border-color: var(--dga-color-severity-medium);
   color: var(--dga-color-severity-medium);
-  background-color: var(--dga-color-surface);
 }
 
 .dga-review__field { max-inline-size: 36rem; }
@@ -97,4 +121,10 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--dga-space-2);
+}
+
+/* The decision is the one solid action in its panel, so it takes the full row. */
+.dga-review__actions .dga-button--primary {
+  flex: 1 1 auto;
+  min-block-size: 2.75rem;
 }

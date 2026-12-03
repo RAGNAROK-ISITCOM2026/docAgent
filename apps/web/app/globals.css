@@ -204,6 +204,14 @@ dd > code {
   min-height: 100vh;
 }
 
+/* The authenticated surface is a workbench: a standing rail of destinations
+   beside the work, not a row of tabs above it. The rail runs the full height;
+   the header belongs to the work column only. */
+.app-shell--workbench {
+  grid-template-rows: auto;
+  grid-template-columns: 15rem minmax(0, 1fr);
+}
+
 .app-header {
   position: sticky;
   inset-block-start: 0;
@@ -213,32 +221,32 @@ dd > code {
   gap: var(--dga-space-3) var(--dga-space-6);
   align-items: center;
   justify-content: space-between;
-  padding-block: var(--dga-space-3);
-  padding-inline: var(--dga-space-6);
+  min-block-size: 3.5rem;
+  padding-block: var(--dga-space-2);
+  padding-inline: clamp(var(--dga-space-4), 3vw, 2.25rem);
+  /* Opaque, never frosted: text sliding under a translucent bar reads as noise
+     on a reading surface. */
   background: var(--dga-color-bg);
   border-block-end: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
 }
 
-@supports (backdrop-filter: blur(1px)) {
-  .app-header {
-    background: color-mix(in srgb, var(--dga-color-bg) 88%, transparent);
-    backdrop-filter: blur(12px);
-  }
+/* In the workbench the header carries only the preference controls. */
+.app-shell--workbench .app-header {
+  justify-content: flex-end;
 }
 
-/* The authenticated surface is a workbench: a standing rail of destinations
-   beside the work, not a row of tabs above it. */
 .app-body {
-  display: grid;
-  grid-template-columns: 14rem minmax(0, 1fr);
-  align-items: start;
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
 }
 
 .app-main {
   min-inline-size: 0;
-  padding-block: var(--dga-space-8) var(--dga-space-12);
-  padding-inline: var(--dga-space-8);
-  max-inline-size: 86rem;
+  inline-size: 100%;
+  max-inline-size: 80rem;
+  padding-block: var(--dga-space-10) var(--dga-space-14);
+  padding-inline: clamp(var(--dga-space-4), 3vw, 2.25rem);
 }
 
 /* A public page has no rail, so its measure is centred. */
@@ -268,12 +276,21 @@ dd > code {
   transform: none;
 }
 
+/* The rail is hidden in print; without this the work would print inside the
+   empty rail column. */
+@media print {
+  .app-shell--workbench {
+    display: block;
+  }
+}
+
 /* --- brand --------------------------------------------------------------- */
 
 .brand {
   display: inline-flex;
   align-items: center;
   gap: var(--dga-space-3);
+  min-block-size: 2.5rem;
   color: var(--dga-color-ink);
   text-decoration: none;
 }
@@ -282,8 +299,8 @@ dd > code {
   flex: none;
   display: grid;
   place-items: center;
-  inline-size: 1.875rem;
-  block-size: 1.875rem;
+  inline-size: 1.75rem;
+  block-size: 1.75rem;
   border-radius: var(--dga-radius-md);
   /* The only gradient in the product, and it is confined to the mark. */
   background: var(--dga-gradient-brand);
@@ -291,14 +308,20 @@ dd > code {
 }
 
 .brand-mark svg {
-  inline-size: 1.0625rem;
-  block-size: 1.0625rem;
+  inline-size: 1rem;
+  block-size: 1rem;
 }
 
+/* The name is chrome, so it takes the system voice, not the document's. */
 .brand-name {
-  font-family: var(--dga-font-serif);
-  font-size: var(--dga-font-size-lg);
+  font-family: var(--dga-font-sans);
+  font-size: 0.9375rem;
+  font-weight: var(--dga-font-weight-semibold);
   line-height: var(--dga-line-height-tight);
+}
+
+.brand-name:not(:lang(ar)) {
+  letter-spacing: -0.01em;
 }
 
 /* Policy links in the public header: one line, quiet. */
@@ -333,27 +356,48 @@ dd > code {
   gap: var(--dga-space-2);
 }
 
-/* `.dga-control` is sized for a form field - full width of its container, 36px
-   tall. In the header these are compact chrome, not fields, so they shrink to
-   their content and lose the field's weight. `.locale-switch` was referenced by
-   LocaleSwitch and defined nowhere, so the select was rendering at form width. */
+/* Compact chrome, not form fields: each is a bordered control sized to its
+   content, with a glyph at its reading edge. The select stays the real control;
+   the glyph only shows state. `.locale-switch` was referenced by LocaleSwitch
+   and defined nowhere, so the select used to render at form width. */
+.locale-switch,
+.theme-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.header-tool-icon {
+  position: absolute;
+  inset-inline-start: var(--dga-space-3);
+  inline-size: 1rem;
+  block-size: 1rem;
+  color: var(--dga-color-ink-muted);
+  pointer-events: none;
+}
+
+/* 40px tall rather than the mockup's 36px: the target-size floor wins. */
 .locale-switch .dga-control,
 .theme-switch .dga-control {
   inline-size: auto;
-  min-block-size: 2rem;
-  padding-block: var(--dga-space-1);
-  padding-inline: var(--dga-space-2);
-  border-color: transparent;
+  min-block-size: 2.5rem;
+  padding-block: 0;
+  padding-inline-start: 2.25rem;
   background: transparent;
   color: var(--dga-color-ink-muted);
-  font-size: var(--dga-font-size-xs);
+  font-size: var(--dga-font-size-sm);
   font-weight: var(--dga-font-weight-medium);
+  cursor: pointer;
+  transition:
+    background-color var(--dga-duration-fast) var(--dga-easing-out),
+    border-color var(--dga-duration-fast) var(--dga-easing-out),
+    color var(--dga-duration-fast) var(--dga-easing-out);
 }
 
 .locale-switch .dga-control:hover:not(:disabled),
 .theme-switch .dga-control:hover:not(:disabled) {
-  border-color: var(--dga-color-border-subtle);
-  background: var(--dga-color-surface);
+  border-color: var(--dga-color-border-strong);
+  background: color-mix(in srgb, var(--dga-color-ink) 4%, transparent);
   color: var(--dga-color-ink);
 }
 
@@ -367,14 +411,21 @@ dd > code {
 
 .rail {
   position: sticky;
-  inset-block-start: 3.5rem;
+  inset-block-start: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--dga-space-6);
-  padding-block: var(--dga-space-8);
-  padding-inline: var(--dga-space-5);
+  gap: var(--dga-space-4);
+  block-size: 100vh;
+  block-size: 100dvh;
+  overflow-y: auto;
+  padding-block: var(--dga-space-4);
+  padding-inline: var(--dga-space-3);
+  background: var(--dga-color-bg);
   border-inline-end: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
-  min-block-size: calc(100vh - 3.5rem);
+}
+
+.rail .brand {
+  padding-inline: 0.375rem;
 }
 
 .rail nav ul,
@@ -392,41 +443,79 @@ dd > code {
 }
 
 .rail-link {
-  display: block;
-  padding-block: var(--dga-space-2);
-  padding-inline: var(--dga-space-3);
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  min-block-size: 2.5rem;
+  padding-inline: 0.625rem;
   border-radius: var(--dga-radius-md);
   color: var(--dga-color-ink-muted);
   font-size: var(--dga-font-size-sm);
   text-decoration: none;
+  white-space: nowrap;
+  transition:
+    background-color var(--dga-duration-fast) var(--dga-easing-out),
+    color var(--dga-duration-fast) var(--dga-easing-out);
 }
 
+.rail-icon {
+  flex: none;
+  inline-size: 1rem;
+  block-size: 1rem;
+}
+
+/* Grounds are an ink wash rather than a surface token: dark's sunken surface
+   is darker than its page, so a token ground would vanish there. */
 .rail-link:hover {
-  background: var(--dga-color-surface-sunken);
+  background: color-mix(in srgb, var(--dga-color-ink) 4%, transparent);
   color: var(--dga-color-ink);
   text-decoration: none;
 }
 
-/* The current destination is marked by weight and an inline-start rule as well
-   as colour, and it is `aria-current="page"` in the markup. */
+/* The current destination is marked by ground, weight and an inline-start bar
+   as well as colour, and it is `aria-current="page"` in the markup. The bar is
+   placed with a logical inset, so Arabic needs no second rule. */
 .rail-link[aria-current="page"] {
-  background: var(--dga-color-surface);
+  background: color-mix(in srgb, var(--dga-color-ink) 7%, transparent);
   color: var(--dga-color-ink);
-  font-weight: var(--dga-font-weight-semibold);
-  box-shadow: inset 2px 0 0 0 var(--dga-color-accent);
+  font-weight: var(--dga-font-weight-medium);
 }
 
-:where([dir="rtl"]) .rail-link[aria-current="page"] {
-  box-shadow: inset -2px 0 0 0 var(--dga-color-accent);
+.rail-link[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block: var(--dga-space-2);
+  inline-size: 2px;
+  border-radius: 1px;
+  background: var(--dga-color-accent);
 }
 
 .rail-foot {
   margin-block-start: auto;
-  padding-block-start: var(--dga-space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--dga-space-3);
+  padding-inline: 0.375rem;
+}
+
+.rail-disclosure {
+  color: var(--dga-color-ink-subtle);
+  font-size: var(--dga-font-size-xs);
+  line-height: 1.5;
+}
+
+.rail-foot ul {
+  gap: 0;
+  padding-block-start: var(--dga-space-2);
   border-block-start: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
 }
 
 .rail-foot a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 2.5rem;
   color: var(--dga-color-ink-subtle);
   font-size: var(--dga-font-size-xs);
   text-decoration: none;
@@ -443,13 +532,53 @@ dd > code {
   display: flex;
   flex-direction: column;
   gap: var(--dga-space-3);
-  margin-block-end: var(--dga-space-8);
+  padding-block-start: var(--dga-space-2);
+}
+
+/* The page title is display matter: large, serif, set close. */
+.page-head h1 {
+  font-size: clamp(2.25rem, 1.6rem + 2.4vw, 3.5rem);
+  line-height: 1.04;
+}
+
+/* Title and lede on one side, the page's actions on the inline-end. */
+.page-head-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dga-space-5) var(--dga-space-8);
+  align-items: flex-end;
+  justify-content: space-between;
+}
+
+.page-head-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dga-space-3);
+  min-inline-size: 0;
+}
+
+.page-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dga-space-2);
+  align-items: center;
+}
+
+.page-actions .dga-button {
+  min-block-size: 2.5rem;
+}
+
+/* Sentence case and small: an eyebrow names the section, it does not shout. */
+.page-eyebrow {
+  color: var(--dga-color-ink-subtle);
+  font-size: var(--dga-font-size-sm);
 }
 
 .page-lead {
   color: var(--dga-color-ink-muted);
-  font-size: var(--dga-font-size-lg);
-  line-height: var(--dga-line-height-normal);
+  font-family: var(--dga-font-serif);
+  font-size: var(--dga-font-size-xl);
+  line-height: 1.4;
   max-inline-size: 60ch;
 }
 
@@ -458,10 +587,27 @@ dd > code {
   display: flex;
   flex-wrap: wrap;
   gap: var(--dga-space-2) var(--dga-space-4);
-  align-items: baseline;
+  align-items: flex-end;
   justify-content: space-between;
   padding-block-end: var(--dga-space-3);
   border-block-end: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+}
+
+/* Over a table, the header row already draws the rule. */
+.section-head:has(+ .table-scroll) {
+  padding-block-end: 0;
+  border-block-end: 0;
+}
+
+/* Inside a card the edge already frames the title, so it stands alone. */
+.panel .section-head {
+  padding-block-end: 0;
+  border-block-end: 0;
+}
+
+.panel .section-head h2 {
+  font-size: 1.375rem;
+  line-height: 1.15;
 }
 
 .stack {
@@ -494,12 +640,40 @@ ol.row {
   list-style: none;
 }
 
+/* A hero column and a narrower aside, wrapping to one column by content width
+   rather than at a breakpoint. */
+.split {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dga-space-8) 2.25rem;
+  align-items: flex-start;
+}
+
+.split-main {
+  flex: 999 1 36rem;
+  min-inline-size: 0;
+}
+
+.split-aside {
+  flex: 1 1 20rem;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--dga-space-5);
+}
+
 /* A system panel is flat and hairlined. Lift is reserved for paper. */
 .panel {
   background: var(--dga-color-surface);
   border: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
   border-radius: var(--dga-radius-lg);
-  padding: var(--dga-space-6);
+  padding: var(--dga-space-5);
+}
+
+.panel.stack,
+.panel .stack {
+  gap: var(--dga-space-5);
 }
 
 .panel--sunken {
@@ -518,11 +692,9 @@ ol.row {
 
 /* --- tables -------------------------------------------------------------- */
 
+/* Tables sit on the page, not in a box: hairline rows, the header rule firmer. */
 .table-scroll {
   overflow-x: auto;
-  border: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
-  border-radius: var(--dga-radius-lg);
-  background: var(--dga-color-surface);
 }
 
 table {
@@ -549,48 +721,66 @@ caption {
   clip-path: inset(50%);
 }
 
-/* The header takes the sunken ground rather than the body's white, so the
-   column names read as apparatus and the data reads as the content. It stays
-   sentence case and small - tracked capitals would make it a banner, and the
-   table is reference matter. Measured: ink-subtle on sunken is 4.81:1 light and
-   7.01:1 dark; the rule beneath it is 3.85:1 / 5.43:1 against the same ground. */
+/* Column names are apparatus: small, sentence case, never tracked capitals -
+   the table is reference matter, not a banner. They take no ground of their
+   own; the firmer control-boundary rule beneath them separates them from the
+   data. */
 thead th {
-  background: var(--dga-color-surface-sunken);
+  padding-block: var(--dga-space-2);
   color: var(--dga-color-ink-subtle);
   font-size: var(--dga-font-size-xs);
-  font-weight: var(--dga-font-weight-semibold);
+  font-weight: var(--dga-font-weight-medium);
   white-space: nowrap;
   border-block-end: var(--dga-border-width-thin) solid var(--dga-color-border);
 }
 
 th,
 td {
-  padding-block: var(--dga-space-3);
-  padding-inline: var(--dga-space-4);
+  padding-block: 0.875rem;
+  padding-inline: var(--dga-space-3);
   text-align: start;
   vertical-align: middle;
   border-block-end: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
 }
 
 tbody th {
-  font-weight: var(--dga-font-weight-semibold);
+  font-weight: var(--dga-font-weight-medium);
 }
 
-tbody tr:last-child :is(th, td) {
-  border-block-end: 0;
+/* Row hover is a faint ink wash: it reads as "this row" in both themes
+   without becoming a second header, and barely moves the ground under text. */
+tbody tr {
+  transition: background-color var(--dga-duration-fast) var(--dga-easing-out);
 }
 
-/* Row hover moves to a faint wash of the anchor colour. It used the sunken
-   ground, which is now the header's, so hovering a row made it look like a
-   second header. 5% keeps ink at 15.9:1 and a link at 6.16:1 over it. */
 tbody tr:hover {
-  background: color-mix(in srgb, var(--dga-color-accent) 5%, var(--dga-color-surface));
+  background: color-mix(in srgb, var(--dga-color-ink) 3.5%, transparent);
 }
 
 :is(th, td) a > code {
   padding: 0;
   background: none;
   color: inherit;
+}
+
+/* Figures align on their units. */
+.num {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+/* A machine reference in the first column: mono, medium, underlined on hover. */
+.ref-link {
+  font-weight: var(--dga-font-weight-medium);
+  text-decoration: none;
+}
+
+.ref-link:hover {
+  text-decoration: underline;
 }
 
 /* --- forms --------------------------------------------------------------- */
@@ -611,7 +801,7 @@ legend {
   padding: 0;
   margin-block-end: var(--dga-space-2);
   font-size: var(--dga-font-size-sm);
-  font-weight: var(--dga-font-weight-semibold);
+  font-weight: var(--dga-font-weight-medium);
 }
 
 .field {
@@ -625,36 +815,87 @@ legend {
   max-inline-size: none;
 }
 
+/* A file field framed as a drop zone. The native input stays inside it and
+   visible, so picker, drop target and chosen-file readout are the browser's. */
+.dropzone {
+  max-inline-size: none;
+  padding: var(--dga-space-4);
+  border: var(--dga-border-width-thin) dashed var(--dga-color-border);
+  border-radius: var(--dga-radius-md);
+  background: var(--dga-color-bg);
+  transition:
+    border-color var(--dga-duration-fast) var(--dga-easing-out),
+    background-color var(--dga-duration-fast) var(--dga-easing-out);
+}
+
+.dropzone:hover,
+.dropzone:has(input:focus-visible) {
+  border-color: var(--dga-color-border-strong);
+}
+
+.dropzone-label {
+  display: flex;
+  align-items: center;
+  gap: var(--dga-space-3);
+  color: var(--dga-color-ink);
+  cursor: pointer;
+}
+
+.dropzone-icon {
+  flex: none;
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+  color: var(--dga-color-ink-muted);
+}
+
+.dropzone .dga-control {
+  min-block-size: 2.5rem;
+  border: 0;
+  background: transparent;
+}
+
+.dropzone-help {
+  margin: 0;
+  color: var(--dga-color-ink-subtle);
+  font-family: var(--dga-font-mono);
+}
+
+/* A choice list is a ruled list: one hairline per option, the whole row the
+   target. */
 .choice-list {
-  display: grid;
-  gap: var(--dga-space-2);
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  display: flex;
+  flex-direction: column;
+  border-block-start: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
 }
 
 .choice {
   display: flex;
   align-items: center;
-  gap: var(--dga-space-3);
-  padding-block: var(--dga-space-3);
-  padding-inline: var(--dga-space-4);
-  border: var(--dga-border-width-thin) solid var(--dga-color-border);
-  border-radius: var(--dga-radius-md);
-  background: var(--dga-color-surface);
+  gap: 0.625rem;
+  min-block-size: 2.5rem;
+  padding-inline: var(--dga-space-2);
+  border-block-end: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
   cursor: pointer;
   max-inline-size: none;
+  transition: background-color var(--dga-duration-fast) var(--dga-easing-out);
 }
 
 .choice:hover {
-  border-color: var(--dga-color-border-strong);
+  background: color-mix(in srgb, var(--dga-color-ink) 3.5%, transparent);
 }
 
-/* Selection is border weight plus fill, never colour alone. */
+/* Selection is the radio's own fill plus label weight and a ground, never
+   colour alone. The radio takes ink: blue is reserved for references. */
+.choice-list .choice input[type="radio"] {
+  accent-color: var(--dga-color-primary);
+}
+
 .choice:has(input:checked) {
-  border-color: var(--dga-color-ink);
-  border-width: var(--dga-border-width-thick);
-  background: var(--dga-color-surface-sunken);
-  padding-block: calc(var(--dga-space-3) - 1px);
-  padding-inline: calc(var(--dga-space-4) - 1px);
+  background: color-mix(in srgb, var(--dga-color-ink) 5%, transparent);
+}
+
+.choice:has(input:checked) label {
+  font-weight: var(--dga-font-weight-semibold);
 }
 
 .choice:has(input:focus-visible) {
@@ -663,8 +904,12 @@ legend {
 }
 
 .choice label {
-  cursor: pointer;
+  display: flex;
+  align-items: center;
+  align-self: stretch;
   flex: 1;
+  font-weight: var(--dga-font-weight-regular);
+  cursor: pointer;
 }
 
 .form-actions {
@@ -672,6 +917,12 @@ legend {
   flex-wrap: wrap;
   gap: var(--dga-space-3);
   align-items: center;
+}
+
+/* One action that closes a card spans it. */
+.form-actions--block > .dga-button {
+  flex: 1 1 100%;
+  min-block-size: 2.5rem;
 }
 
 /* Status and error regions stay in the DOM so a screen reader is announced
@@ -718,6 +969,31 @@ legend {
 .meta-value {
   font-size: var(--dga-font-size-sm);
   font-weight: var(--dga-font-weight-medium);
+}
+
+/* The margin column of a document: section marks and page/block references,
+   set in mono so a reader can find the passage again by eye. */
+.apparatus {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--dga-space-1);
+  font-family: var(--dga-font-mono);
+  font-size: var(--dga-font-size-xs);
+  line-height: 1.5;
+  color: var(--dga-color-ink-subtle);
+}
+
+.apparatus-ref {
+  font-variant-numeric: tabular-nums;
+  unicode-bidi: isolate;
+}
+
+/* A reference in the margin is text, not a control: when no handler can act on
+   it, it drops the chip and reads as marginalia. */
+.apparatus .dga-citation:disabled {
+  padding-inline: 0;
+  color: var(--dga-color-ink-muted);
 }
 
 /* --- status chips -------------------------------------------------------- */
@@ -779,14 +1055,109 @@ legend {
   animation: dga-pulse 1.8s var(--dga-easing-standard) infinite;
 }
 
-@keyframes dga-pulse {
-  50% { opacity: 0.35; }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .stream-live::before {
     animation: none;
   }
+}
+
+/* A state as a word with a 6px dot. The dot is a glance; the word carries the
+   state, so it survives without colour. Waiting states keep the quiet hue. */
+.state-text {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dga-space-2);
+  white-space: nowrap;
+}
+
+.state-text::before {
+  content: "";
+  flex: none;
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background: var(--dga-color-status-queued);
+}
+
+.state-text[data-state="ready"]::before { background: var(--dga-color-status-completed); }
+.state-text[data-state="needs_review"]::before { background: var(--dga-color-status-awaiting-review); }
+.state-text[data-state="extracting"]::before { background: var(--dga-color-status-running); }
+.state-text[data-state="quarantined"]::before { background: var(--dga-color-severity-high); }
+.state-text[data-state="rejected"]::before { background: var(--dga-color-status-failed); }
+.state-text[data-state="erased"]::before { background: var(--dga-color-status-cancelled); }
+
+/* Sensitivity reads as a word with a shape, not a pill. The shape scale -
+   ring, half disc, disc, diamond - carries the level without colour, so the
+   per-level hues (one of them violet, which is the logo's alone) are not used.
+   The tag's fail-closed fallback text still renders beside the word. */
+.dga-sensitivity {
+  gap: var(--dga-space-2);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--dga-color-ink);
+  font-size: var(--dga-font-size-sm);
+  font-weight: var(--dga-font-weight-regular);
+}
+
+.dga-sensitivity > .dga-icon {
+  display: none;
+}
+
+.dga-sensitivity__fallback {
+  color: var(--dga-color-ink-subtle);
+}
+
+.sensitivity-glyph,
+.dga-sensitivity::before {
+  content: "";
+  display: inline-block;
+  flex: none;
+  inline-size: 0.5625rem;
+  block-size: 0.5625rem;
+  border: 1.25px solid currentcolor;
+  border-radius: 50%;
+  color: var(--dga-color-ink-muted);
+}
+
+.sensitivity-glyph[data-sensitivity="internal"],
+.dga-sensitivity[data-sensitivity="internal"]::before {
+  background: linear-gradient(90deg, currentcolor 50%, transparent 50%);
+}
+
+.sensitivity-glyph[data-sensitivity="confidential"],
+.dga-sensitivity[data-sensitivity="confidential"]::before {
+  background: currentcolor;
+}
+
+.sensitivity-glyph[data-sensitivity="sensitive"],
+.dga-sensitivity[data-sensitivity="sensitive"]::before {
+  border-radius: 1px;
+  background: currentcolor;
+  transform: rotate(45deg) scale(0.85);
+}
+
+/* An advisory that belongs to a form: a plain line with an icon, not a banner
+   over it. The icon and the words carry it; the hue only reinforces. */
+.note {
+  display: flex;
+  gap: var(--dga-space-2);
+  align-items: flex-start;
+  font-size: var(--dga-font-size-sm);
+  line-height: 1.5;
+  max-inline-size: 74ch;
+}
+
+.note-icon {
+  flex: none;
+  inline-size: 1rem;
+  block-size: 1rem;
+  margin-block-start: 0.125rem;
+}
+
+.note--warn {
+  color: var(--dga-color-status-awaiting-review);
 }
 
 /* Four weights of aside. Each has a rule on the reading edge, so it survives
@@ -846,34 +1217,70 @@ legend {
   line-height: var(--dga-line-height-relaxed);
   text-align: start;
   max-inline-size: 70ch;
+  /* A jump to a citation must not land the block under the sticky header. */
+  scroll-margin-block: 6rem;
+  transition: border-color var(--dga-duration-base) var(--dga-easing-out);
 }
 
 .doc-block .dga-untrusted-text {
   font-family: inherit;
 }
 
+/* On the sheet the rule hangs in the gutter, transparent until cited, so the
+   text aligns with its heading and the target bar never shifts the line. */
+.paper .doc-block {
+  margin-block: 0 var(--dga-space-4);
+  margin-inline-start: calc(-1 * (var(--dga-space-4) + var(--dga-border-width-finding)));
+  border-inline-start: var(--dga-border-width-finding) solid transparent;
+  font-size: 1em;
+  line-height: 1.62;
+  max-inline-size: none;
+}
+
 /* The citation target. Being moved to is an answer to the reader's action, so
-   it is the one place a highlight animates. */
-.doc-block:focus-visible,
+   it is the one place a highlight animates. `:focus`, not `:focus-visible`:
+   useCitationTarget moves focus programmatically after a pointer click, which
+   would not match `:focus-visible`, and the block (tabIndex -1) is not in the
+   tab order, so this only fires for a jump or a direct click on the block. */
+.doc-block:focus,
 .doc-block:target {
   outline: none;
   border-inline-start-color: var(--dga-color-accent);
   border-inline-start-width: var(--dga-border-width-finding);
-  background: var(--dga-color-accent-soft);
-  animation: anchor-land var(--dga-duration-slow) var(--dga-easing-emphasized);
 }
 
-@keyframes anchor-land {
-  from { background: transparent; }
+/* The highlighter sweep (the shared motion-mark gesture), applied on arrival
+   because the target is chosen at runtime. The block's own direction decides
+   where the sweep starts, so an Arabic block inside a French page sweeps
+   right to left. */
+.doc-block:focus > .dga-untrusted-text,
+.doc-block:target > .dga-untrusted-text {
+  background-image: linear-gradient(var(--dga-color-mark), var(--dga-color-mark));
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+  color: var(--dga-color-mark-ink);
+  border-radius: 2px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  animation: dga-sweep 900ms var(--dga-easing-inout) both;
+  animation-delay: var(--dga-duration-fast);
+}
+
+.doc-block:focus > .dga-untrusted-text[dir="rtl"],
+.doc-block:target > .dga-untrusted-text[dir="rtl"] {
+  background-position: 100% 0;
 }
 
 /* --- states -------------------------------------------------------------- */
 
+/* Empty, error and not-found share one shape: a glyph, a serif title, a line
+   of explanation, an optional action. Empty is dashed - a space waiting to be
+   filled; error is solid and tinted, and says so in words as well. */
 .state-card {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--dga-space-3);
+  gap: var(--dga-space-2);
   padding-block: var(--dga-space-12);
   padding-inline: var(--dga-space-6);
   border: var(--dga-border-width-thin) dashed var(--dga-color-border);
@@ -881,24 +1288,47 @@ legend {
   text-align: center;
 }
 
+.state-card__glyph {
+  inline-size: 1.5rem;
+  block-size: 1.5rem;
+  margin-block-end: var(--dga-space-1);
+  color: var(--dga-color-ink-subtle);
+}
+
 .state-card--error {
   border-style: solid;
-  border-color: var(--dga-color-severity-high);
+  border-color: color-mix(in srgb, var(--dga-color-severity-high) 45%, transparent);
   background: color-mix(in srgb, var(--dga-color-severity-high) 5%, var(--dga-color-surface));
+}
+
+.state-card--error .state-card__glyph {
+  color: var(--dga-color-severity-high);
 }
 
 .state-card > p {
   max-inline-size: 50ch;
 }
 
+.state-card > .dga-button {
+  margin-block-start: var(--dga-space-3);
+}
+
 .state-card__title {
   font-family: var(--dga-font-serif);
   font-size: var(--dga-font-size-xl);
+  line-height: 1.25;
+}
+
+/* Skeleton shapes reserve the real layout; `.motion-skeleton` paints them. */
+.skeleton-title,
+.skeleton-line,
+.skeleton-block {
+  display: block;
 }
 
 .skeleton-title {
-  block-size: var(--dga-space-8);
-  inline-size: min(100%, 22rem);
+  block-size: 2.75rem;
+  inline-size: min(100%, 20rem);
 }
 
 .skeleton-line {
@@ -915,114 +1345,347 @@ legend {
   inline-size: 100%;
 }
 
-/* --- hero ---------------------------------------------------------------- */
-
-/* The claim and the page it came from, side by side, with the anchor drawn
-   between them. The product's whole proposition is this picture. */
-.hero {
+/* The ruled summary row and the table rows, as placeholders. */
+.skeleton-strip {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: var(--dga-space-12);
-  align-items: center;
-  padding-block: var(--dga-space-16) var(--dga-space-20);
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+  gap: var(--dga-space-6);
+  padding-block: var(--dga-space-5);
+  border-block: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
 }
 
-/* No measure on the column. A `ch` cap here resolves against the column's own
-   font - the body step, not the display step - so 34ch came out around 265px
-   and broke a four-word headline over four lines while leaving half the column
-   empty. The measure belongs on the prose that needs one, below. */
-.hero-claim {
+.skeleton-strip .skeleton-line {
+  block-size: 2.5rem;
+}
+
+.skeleton-rows {
   display: flex;
   flex-direction: column;
   gap: var(--dga-space-5);
 }
 
+/* --- hero ---------------------------------------------------------------- */
+
+/* The claim and the page it came from. The title takes the full measure; below
+   it the claim's prose and actions stand in a narrow column and the page - the
+   product's whole proposition - takes the room. */
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--dga-space-10);
+  align-items: start;
+  padding-block: clamp(var(--dga-space-8), 6vw, 5rem) clamp(var(--dga-space-16), 8vw, 7rem);
+}
+
+/* The measure is set on the title itself, so `ch` resolves against the display
+   size and the claim breaks into two lines, not four. Tracking is inherited from
+   the h1 rule, which already leaves Arabic at zero. */
 .hero-title {
   font-family: var(--dga-font-serif);
-  font-size: clamp(var(--dga-font-size-3xl), 5.2vw, var(--dga-font-size-5xl));
+  font-size: clamp(2.5rem, 6.4vw, 6rem);
   font-weight: var(--dga-font-weight-regular);
-  line-height: 1.08;
-  /* Was a one-off -0.015em, a fourth tracking value outside the token set. It
-     inherits the h1 rule above instead, which also means it stops tracking
-     Arabic apart. */
+  line-height: 1.02;
+  max-inline-size: 15ch;
+}
+
+.hero-title-tail {
+  font-style: italic;
+  color: var(--dga-color-ink-muted);
+}
+
+/* Arabic has no italic: a synthesised slant damages the joins. The muted ink
+   still sets the second clause apart. */
+.hero-title-tail:lang(ar) {
+  font-style: normal;
+}
+
+.hero-claim {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dga-space-6);
+  max-inline-size: 30rem;
 }
 
 .hero-lede {
-  font-family: var(--dga-font-serif);
   font-size: var(--dga-font-size-lg);
-  line-height: var(--dga-line-height-relaxed);
+  line-height: 1.6;
   color: var(--dga-color-ink-muted);
-  /* Set on the lede itself, so it resolves against the lede's own size. */
-  max-inline-size: 40ch;
 }
 
 .hero-actions {
   display: flex;
   flex-wrap: wrap;
   gap: var(--dga-space-3);
-  padding-block-start: var(--dga-space-2);
+}
+
+.hero-note {
+  display: flex;
+  gap: var(--dga-space-3);
+  margin-block-start: var(--dga-space-3);
+  padding-block-start: var(--dga-space-4);
+  border-block-start: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+  color: var(--dga-color-ink-muted);
+  font-size: var(--dga-font-size-sm);
+  line-height: var(--dga-line-height-normal);
+}
+
+.hero-note-glyph,
+.landing-arrow {
+  flex: none;
+  stroke: currentcolor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.hero-note-glyph {
+  inline-size: 1rem;
+  block-size: 1rem;
+  margin-block-start: 0.125rem;
+}
+
+.landing-arrow {
+  inline-size: 0.875rem;
+  block-size: 0.875rem;
+}
+
+/* The arrow points along the reading direction. */
+[dir="rtl"] .landing-arrow path,
+[dir="rtl"] .chain-arrow path {
+  transform: scaleX(-1);
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+/* Side by side only when the page and its margin note both fit beside the claim
+   column; below that the claim spans the page and the stage follows it. */
+@media (min-width: 82rem) {
+  .hero {
+    grid-template-columns: minmax(17rem, 22rem) minmax(0, 1fr);
+    column-gap: var(--dga-space-16);
+    row-gap: clamp(var(--dga-space-10), 5vw, var(--dga-space-16));
+  }
+
+  .hero-title {
+    grid-column: 1 / -1;
+  }
 }
 
 /* --- the page stage (CSS 3D, no library) --------------------------------- */
 
+/* A real-size sheet of paper, the passage on it marked, and a margin note that
+   answers from it. Plain markup and one inline SVG, so every word stays text:
+   selectable, translatable and read by a screen reader. */
 .stage {
+  margin: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 29rem);
+  gap: var(--dga-space-8);
+  align-items: start;
+}
+
+/* The paper stays paper in both themes: a document is an object on the desk. */
+.stage-sheet {
   position: relative;
-  min-block-size: 30rem;
-  block-size: 100%;
+  padding-block: var(--dga-space-10) var(--dga-space-8);
+  padding-inline: 3.75rem 2.75rem;
+  border-radius: var(--dga-radius-sm);
+  background: var(--dga-color-paper);
+  color: var(--dga-color-paper-ink);
+  box-shadow: var(--dga-elevation-paper);
 }
 
-/* three.js owns this box. It is decoration: the claim it illustrates is the
-   heading beside it, so it is aria-hidden and carries no text. */
-.stage-canvas {
-  position: absolute;
-  inset: 0;
+.stage-sheet-head {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--dga-space-3);
+  padding-block-end: var(--dga-space-3);
+  border-block-end: var(--dga-border-width-thin) solid
+    color-mix(in srgb, var(--dga-color-paper-ink) 12%, transparent);
+  color: var(--dga-color-paper-muted);
+  font-family: var(--dga-font-mono);
+  font-size: var(--dga-font-size-2xs);
 }
 
-/* The citation stays in the DOM above the canvas: it carries text, so it has to
-   remain selectable, translatable and legible to a screen reader. */
-.stage-overlay {
+/* The global h2 is page ink, which in dark is light: on paper it must be paper ink. */
+.stage-sheet-title {
+  margin-block: var(--dga-space-6) var(--dga-space-1);
+  color: var(--dga-color-paper-ink);
+  font-size: var(--dga-font-size-2xl);
+  font-weight: var(--dga-font-weight-medium);
+}
+
+.stage-sheet-section {
+  margin-block-end: var(--dga-space-5);
+  color: var(--dga-color-paper-muted);
+  font-family: var(--dga-font-serif);
+  font-size: var(--dga-font-size-md);
+  font-style: italic;
+}
+
+.stage-sheet-section:lang(ar) {
+  font-style: normal;
+}
+
+.stage-sheet-body {
+  font-family: var(--dga-font-serif);
+  font-size: var(--dga-font-size-md);
+  line-height: 1.6;
+}
+
+.stage-block {
+  position: relative;
+}
+
+.stage-block + .stage-block {
+  margin-block-start: var(--dga-space-3);
+}
+
+/* The block id sits in the sheet's own margin, as the apparatus does elsewhere. */
+.stage-block-id {
   position: absolute;
-  inset: 0;
+  inset-inline-start: -2.75rem;
+  inset-block-start: 0.25rem;
+  color: var(--dga-color-paper-muted);
+  font-family: var(--dga-font-mono);
+  font-size: var(--dga-font-size-2xs);
+  line-height: 1.3;
+}
+
+/* `<mark>` brings the UA's own yellow; the highlighter sweep replaces it. */
+.stage-sheet mark {
+  background-color: transparent;
+}
+
+.stage-sheet-folio {
+  margin-block-start: var(--dga-space-8);
+  color: var(--dga-color-paper-muted);
+  font-family: var(--dga-font-mono);
+  font-size: var(--dga-font-size-2xs);
+  text-align: end;
+}
+
+/* Bridges the sheet's inline-end padding (2.75rem) and the column gap (4.5rem),
+   so it ends on the note's rule. Only drawn when the note stands beside the page. */
+.stage-connector {
+  display: none;
+  position: absolute;
+  inset-inline-start: 100%;
+  inset-block-start: 0.375rem;
+  inline-size: 7.25rem;
+  block-size: 2.75rem;
+  overflow: visible;
   pointer-events: none;
 }
 
-.stage-cite {
-  position: absolute;
-  inset-block-end: 22%;
-  inset-inline-start: 4%;
-  display: inline-flex;
-  align-items: center;
+.stage-connector circle {
+  fill: var(--dga-color-accent);
+}
+
+.stage-connector path {
+  stroke: var(--dga-color-accent);
+  stroke-width: 1.25;
+}
+
+[dir="rtl"] .stage-connector {
+  transform: scaleX(-1);
+}
+
+.stage-note {
+  max-inline-size: 29rem;
+  padding-block: 0.125rem var(--dga-space-1);
+  padding-inline-start: var(--dga-space-5);
+  border-inline-start: var(--dga-border-width-thin) solid
+    color-mix(in srgb, var(--dga-color-accent) 45%, transparent);
+}
+
+.stage-note-label {
+  color: var(--dga-color-ink-subtle);
+  font-size: var(--dga-font-size-xs);
+}
+
+.stage-note-question {
+  margin-block-start: var(--dga-space-2);
+  font-size: var(--dga-font-size-md);
+  font-weight: var(--dga-font-weight-medium);
+  line-height: 1.45;
+}
+
+.stage-note-answer {
+  margin-block-start: var(--dga-space-3);
+  color: var(--dga-color-ink-muted);
+  font-size: var(--dga-font-size-sm);
+  line-height: 1.6;
+}
+
+.stage-cites {
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--dga-space-2);
-  padding-block: var(--dga-space-2);
-  padding-inline: var(--dga-space-3);
-  border: var(--dga-border-width-thin) solid var(--dga-color-accent);
-  border-radius: var(--dga-radius-md);
-  background: var(--dga-color-surface);
-  color: var(--dga-color-accent);
+  margin: var(--dga-space-4) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stage-cites li {
+  max-inline-size: none;
+}
+
+/* Anchor colour: the one job blue has. */
+.stage-cite {
+  display: inline-block;
+  padding-block: 0.125rem;
+  padding-inline: var(--dga-space-2);
+  border: var(--dga-border-width-thin) solid
+    color-mix(in srgb, var(--dga-color-accent) 35%, transparent);
+  border-radius: var(--dga-radius-sm);
+  background: var(--dga-color-accent-soft);
+  color: var(--dga-color-accent-ink-on-soft);
   font-family: var(--dga-font-mono);
   font-size: var(--dga-font-size-xs);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  box-shadow: var(--dga-elevation-2);
 }
 
-/* A hairline from the citation to the block it names. Drawn with the chip by
-   the one intro sequence, and inert for a pointer. */
-.stage-cite::after {
-  content: "";
-  position: absolute;
-  inset-inline-start: 100%;
-  inset-block-start: 50%;
-  inline-size: var(--dga-space-10);
-  block-size: var(--dga-border-width-thin);
-  background: var(--dga-color-accent);
+.stage-review {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dga-space-2);
+  margin-block-start: var(--dga-space-4);
+  padding-block: 0.1875rem;
+  padding-inline: var(--dga-space-2);
+  border: var(--dga-border-width-thin) solid
+    color-mix(in srgb, var(--dga-color-status-awaiting-review) 35%, transparent);
+  border-radius: var(--dga-radius-sm);
+  background: color-mix(in srgb, var(--dga-color-status-awaiting-review) 10%, transparent);
+  color: var(--dga-color-status-awaiting-review);
+  font-size: var(--dga-font-size-xs);
+  font-weight: var(--dga-font-weight-medium);
 }
 
-/* Sections on the public page are separated by air, not by a card edge. Scoped
-   to the centred (public) main, so it does not stack on top of `.stack`'s own
-   gap inside the authenticated surfaces. */
-.app-main--centred > div > section + section {
-  margin-block-start: var(--dga-space-16);
+.stage-review-dot {
+  flex: none;
+  inline-size: 0.375rem;
+  block-size: 0.375rem;
+  border-radius: var(--dga-radius-pill);
+  background: currentcolor;
+}
+
+/* The note stands in the page's margin, level with the passage it answers from.
+   Below this width it follows the page and the connector is not drawn. */
+@media (min-width: 68.75rem) {
+  .stage {
+    grid-template-columns: minmax(0, 29rem) minmax(13rem, 18rem);
+    column-gap: 4.5rem;
+  }
+
+  .stage-note {
+    margin-block-start: 15rem;
+  }
+
+  .stage-connector {
+    display: block;
+  }
 }
 
 /* --- the pipeline rail --------------------------------------------------- */
@@ -1030,6 +1693,26 @@ legend {
 /* The seven steps are an ordered sequence and none is optional, so they are
    numbered. The figure sits in the margin as reference matter; it is not a
    badge, because the number is a position, not a status. */
+.sequence-frame {
+  position: relative;
+  margin-block-start: var(--dga-space-10);
+}
+
+.sequence-rule {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  inline-size: var(--dga-border-width-thin);
+  background: var(--dga-color-border-strong);
+  --d: 300ms;
+}
+
+/* Two classes, so it outranks the shared shorthand's 900ms: the rule draws at
+   the pace of a reader going down the list. */
+.sequence-frame .sequence-rule {
+  animation-duration: 1800ms;
+}
+
 .sequence {
   list-style: none;
   margin: 0;
@@ -1039,35 +1722,44 @@ legend {
 
 .sequence li {
   display: grid;
-  grid-template-columns: 2.5rem minmax(0, 1fr);
-  gap: var(--dga-space-4);
-  padding-block: var(--dga-space-4);
+  grid-template-columns: 3.5rem minmax(0, 1fr) minmax(7rem, 11rem);
+  gap: var(--dga-space-2) var(--dga-space-8);
+  padding-block: 1.625rem 1.75rem;
+  padding-inline-start: 1.75rem;
   border-block-start: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
   max-inline-size: none;
 }
 
-.sequence li:first-child {
-  border-block-start: 0;
-}
-
 .sequence-figure {
-  font-family: var(--dga-font-serif);
-  font-size: var(--dga-font-size-xl);
-  font-variant-numeric: tabular-nums lining-nums;
   color: var(--dga-color-ink-subtle);
-  text-align: end;
-  line-height: 1.35;
+  font-family: var(--dga-font-serif);
+  font-size: var(--dga-font-size-4xl);
+  font-variant-numeric: oldstyle-nums;
+  line-height: 0.9;
 }
 
 .sequence-body {
   display: flex;
   flex-direction: column;
-  gap: var(--dga-space-1);
+  gap: var(--dga-space-2);
+  max-inline-size: 62ch;
 }
 
 .sequence-name {
+  font-size: var(--dga-font-size-lg);
   font-weight: var(--dga-font-weight-semibold);
+}
+
+.sequence-body .muted {
   font-size: var(--dga-font-size-md);
+  line-height: 1.6;
+}
+
+.sequence-tag {
+  padding-block-start: var(--dga-space-1);
+  color: var(--dga-color-ink-subtle);
+  font-family: var(--dga-font-mono);
+  font-size: var(--dga-font-size-xs);
 }
 
 /* --- ruled statements ---------------------------------------------------- */
@@ -1078,65 +1770,107 @@ legend {
   display: grid;
   gap: 0;
   margin: 0;
+  border-block-end: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
 }
 
 .ruled > div {
   display: grid;
-  grid-template-columns: minmax(10rem, 18rem) minmax(0, 1fr);
-  gap: var(--dga-space-6);
-  padding-block: var(--dga-space-5);
+  grid-template-columns: minmax(12rem, 20rem) minmax(0, 1fr);
+  gap: var(--dga-space-3) var(--dga-space-10);
+  padding-block: 1.875rem;
   border-block-start: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
 }
 
 .ruled dt {
   font-family: var(--dga-font-serif);
-  font-size: var(--dga-font-size-lg);
+  font-size: var(--dga-font-size-2xl);
+  line-height: 1.2;
+}
+
+.ruled dt:not(:lang(ar)) {
+  letter-spacing: var(--dga-letter-spacing-tight);
 }
 
 .ruled dd {
   margin: 0;
+  min-inline-size: 0;
+}
+
+.ruled dd > p {
+  max-inline-size: 60ch;
   color: var(--dga-color-ink-muted);
-  max-inline-size: 62ch;
+  font-size: var(--dga-font-size-md);
+  line-height: 1.6;
+}
+
+/* What the rule produces, verbatim. `plaintext` lets each line take its own
+   direction: a log line stays left-to-right inside an Arabic page. */
+.ruled-specimen {
+  margin: var(--dga-space-4) 0 0;
+  max-inline-size: 100%;
+  overflow-x: auto;
+  padding-block: var(--dga-space-2);
+  padding-inline: var(--dga-space-4);
+  border: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+  border-radius: var(--dga-radius-md);
+  background: var(--dga-color-surface-sunken);
+  color: var(--dga-color-ink);
+  font-family: var(--dga-font-mono);
+  font-size: var(--dga-font-size-xs);
+  line-height: 1.7;
+  unicode-bidi: plaintext;
+  text-align: start;
 }
 
 /* --- pipeline distribution ----------------------------------------------- */
 
 /* The library's state, as a distribution across the pipeline rather than four
-   unrelated counters. The bar IS the measure; the figure only labels it. */
+   unrelated counters: a quiet row of numerals between hairlines. The bar IS the
+   measure; the figure only labels it. */
 .pipeline {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--dga-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-block: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
 }
 
 .pipeline-step {
-  flex: 1 1 7rem;
+  flex: 1 1 8.5rem;
   display: flex;
   flex-direction: column;
   gap: var(--dga-space-2);
-  padding-block: var(--dga-space-3);
-  padding-inline: var(--dga-space-3);
-  border-radius: var(--dga-radius-md);
-  background: var(--dga-color-surface);
-  border: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+  padding-block: var(--dga-space-5);
+  padding-inline: var(--dga-space-5);
+  border-inline-start: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+  max-inline-size: none;
+}
+
+.pipeline-step:first-child {
+  padding-inline-start: 0;
+  border-inline-start: 0;
 }
 
 .pipeline-count {
   font-family: var(--dga-font-serif);
-  font-size: var(--dga-font-size-2xl);
-  font-variant-numeric: tabular-nums lining-nums;
+  font-size: clamp(1.75rem, 1.2rem + 1.4vw, 2.5rem);
+  font-weight: var(--dga-font-weight-regular);
+  font-variant-numeric: lining-nums tabular-nums;
   line-height: 1;
 }
 
 .pipeline-name {
-  color: var(--dga-color-ink-muted);
+  color: var(--dga-color-ink);
   font-size: var(--dga-font-size-xs);
+  font-weight: var(--dga-font-weight-medium);
 }
 
 .pipeline-bar {
-  block-size: 3px;
-  border-radius: var(--dga-radius-pill);
-  background: var(--dga-color-surface-sunken);
+  margin-block-start: auto;
+  block-size: 2px;
+  border-radius: 1px;
+  background: var(--dga-color-border-subtle);
   overflow: hidden;
 }
 
@@ -1150,7 +1884,7 @@ legend {
   background: var(--dga-color-status-awaiting-review);
 }
 
-.pipeline-step[data-empty="true"] .pipeline-count {
+.pipeline-step[data-empty="true"] :is(.pipeline-count, .pipeline-name) {
   color: var(--dga-color-ink-subtle);
 }
 
@@ -1159,7 +1893,7 @@ legend {
 /* Document in the measure, apparatus in the margin, at full size. */
 .reader {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 23rem;
+  grid-template-columns: minmax(0, 1fr) 22rem;
   gap: var(--dga-space-8);
   align-items: start;
 }
@@ -1168,22 +1902,45 @@ legend {
   min-inline-size: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--dga-space-6);
+  gap: var(--dga-space-8);
 }
 
 /* The sheet the extracted content is set on. The one lifted surface in the
-   product: everything else is flat. */
+   product: everything else is flat. Paper keeps its own ground in both themes,
+   so the ink, rule and anchor tokens are re-pointed at the paper's own for
+   everything set on it - a chip or a gap on the sheet stays legible in dark. */
 .paper {
-  padding-block: var(--dga-space-10);
-  padding-inline: var(--dga-space-10);
-  background: var(--dga-color-surface);
+  --dga-color-ink: var(--dga-color-paper-ink);
+  --dga-color-ink-muted: var(--dga-color-paper-muted);
+  --dga-color-ink-subtle: var(--dga-color-paper-muted);
+  --dga-color-surface: var(--dga-color-paper);
+  --dga-color-surface-sunken: color-mix(in srgb, var(--dga-color-paper-ink) 4%, var(--dga-color-paper));
+  --dga-color-border-subtle: color-mix(in srgb, var(--dga-color-paper-ink) 12%, transparent);
+  --dga-color-border: color-mix(in srgb, var(--dga-color-paper-ink) 45%, transparent);
+  --dga-color-accent: var(--dga-color-anchor-on-paper);
+  --dga-color-accent-soft: color-mix(in srgb, var(--dga-color-anchor-on-paper) 8%, var(--dga-color-paper));
+  --dga-color-accent-ink-on-soft: var(--dga-color-anchor-on-paper);
+  --dga-color-focus: var(--dga-color-anchor-on-paper);
+  /* The margin column the apparatus sits in, and the gutter before it. */
+  --paper-margin: clamp(5rem, 9vw, 7.5rem);
+  --paper-gutter: clamp(var(--dga-space-3), 2vw, var(--dga-space-6));
+  container-type: inline-size;
+  padding-block: var(--dga-space-12) var(--dga-space-14);
+  padding-inline: clamp(var(--dga-space-5), 4vw, var(--dga-space-12));
+  background: var(--dga-color-paper);
+  color: var(--dga-color-paper-ink);
   border: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
   border-radius: var(--dga-radius-sm);
   box-shadow: var(--dga-elevation-paper);
+  font-family: var(--dga-font-serif);
+  font-size: 1.1875rem;
+  line-height: 1.62;
 }
 
-.paper > * + * {
-  margin-block-start: var(--dga-space-6);
+/* Dark status hues are tuned for the dark ground; on the light sheet the gap's
+   red is pulled toward the paper ink so it keeps text contrast. */
+[data-theme="dark"] .paper {
+  --dga-color-severity-high: color-mix(in srgb, var(--dga-color-status-failed) 45%, var(--dga-color-paper-ink));
 }
 
 .paper-head {
@@ -1192,11 +1949,84 @@ legend {
   gap: var(--dga-space-3);
   align-items: baseline;
   justify-content: space-between;
-  padding-block-end: var(--dga-space-4);
+  padding-block-end: var(--dga-space-6);
+  margin-block-end: var(--dga-space-8);
   border-block-end: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
 }
 
-/* The assistant: what the agents did, beside what they did it to. */
+.paper-head h2 {
+  font-size: var(--dga-font-size-3xl);
+  line-height: 1.12;
+}
+
+.paper > .muted {
+  font-family: var(--dga-font-sans);
+  font-size: var(--dga-font-size-md);
+}
+
+/* A section and its apparatus: the text keeps the 64ch measure, the references
+   stand in the margin beside it. Grid columns follow the writing direction, so
+   in Arabic the margin is on the left with no extra rule. */
+.paper-section {
+  display: grid;
+  grid-template-columns: minmax(0, 64ch) var(--paper-margin);
+  column-gap: var(--paper-gutter);
+  align-items: start;
+  font-size: 1em;
+}
+
+.paper-section + .paper-section {
+  margin-block-start: var(--dga-space-10);
+}
+
+.paper-body {
+  grid-column: 1;
+  grid-row: 1;
+  min-inline-size: 0;
+}
+
+.paper-body > h3 {
+  margin-block-end: var(--dga-space-3);
+  font-size: 1.25em;
+  font-weight: var(--dga-font-weight-medium);
+  line-height: 1.3;
+}
+
+.paper-body > p {
+  max-inline-size: none;
+}
+
+.paper-body.gap > p {
+  font-family: var(--dga-font-sans);
+  font-size: var(--dga-font-size-sm);
+  line-height: var(--dga-line-height-normal);
+  color: var(--dga-color-ink-muted);
+}
+
+.paper-section > .apparatus {
+  grid-column: 2;
+  grid-row: 1;
+  padding-block-start: 0.45em;
+}
+
+/* A narrow sheet has no room for a margin: the apparatus moves under the text
+   it annotates rather than squeezing the measure. */
+@container (max-width: 34rem) {
+  .paper-section {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .paper-section > .apparatus {
+    grid-column: 1;
+    grid-row: 2;
+    flex-direction: row;
+    flex-wrap: wrap;
+    padding-block-start: var(--dga-space-2);
+  }
+}
+
+/* The assistant: what the agents did, beside what they did it to. It speaks in
+   the system voice - sans, small, flat - so it never competes with the sheet. */
 .aside-panel {
   position: sticky;
   inset-block-start: 4.5rem;
@@ -1209,11 +2039,13 @@ legend {
   background: var(--dga-color-surface);
   border: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
   border-radius: var(--dga-radius-lg);
+  font-family: var(--dga-font-sans);
 }
 
 .aside-title {
-  font-family: var(--dga-font-serif);
-  font-size: var(--dga-font-size-lg);
+  font-family: var(--dga-font-sans);
+  font-size: var(--dga-font-size-md);
+  font-weight: var(--dga-font-weight-semibold);
 }
 
 .aside-section {
@@ -1227,10 +2059,16 @@ legend {
   border-block-start: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
 }
 
+/* A quiet label, sentence case: reference matter, not a banner. */
 .aside-heading {
   font-family: var(--dga-font-sans);
+  font-size: var(--dga-font-size-xs);
+  font-weight: var(--dga-font-weight-medium);
+  color: var(--dga-color-ink-subtle);
+}
+
+.aside-section .muted {
   font-size: var(--dga-font-size-sm);
-  font-weight: var(--dga-font-weight-semibold);
 }
 
 /* What each agent did, as a log the reviewer can read top to bottom. */
@@ -1253,9 +2091,9 @@ legend {
 }
 
 .activity-dot {
-  inline-size: 0.5rem;
-  block-size: 0.5rem;
-  margin-block-start: 0.45rem;
+  inline-size: 0.375rem;
+  block-size: 0.375rem;
+  margin-block-start: 0.5rem;
   border-radius: 50%;
   background: var(--dga-color-border);
 }
@@ -1268,9 +2106,23 @@ legend {
   color: var(--dga-color-ink);
 }
 
+/* The capability list is a reminder, not news: it stays in the muted ink. */
+.activity--quiet .activity-name {
+  color: var(--dga-color-ink-muted);
+}
+
 .activity-state {
   color: var(--dga-color-ink-subtle);
+  font-family: var(--dga-font-mono);
   font-size: var(--dga-font-size-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A finding: its title, its support, and where it can be checked. */
+.finding-cites {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dga-space-1);
 }
 
 /* The composer. `subject` is the reader's own question, and the contract is
@@ -1284,7 +2136,10 @@ legend {
 
 .composer textarea {
   min-block-size: 5.5rem;
+  resize: vertical;
   font-family: var(--dga-font-sans);
+  font-size: var(--dga-font-size-md);
+  line-height: var(--dga-line-height-normal);
 }
 
 .composer-foot {
@@ -1297,6 +2152,7 @@ legend {
 
 .composer-count {
   color: var(--dga-color-ink-subtle);
+  font-family: var(--dga-font-mono);
   font-size: var(--dga-font-size-xs);
   font-variant-numeric: tabular-nums;
 }
@@ -1328,21 +2184,29 @@ legend {
 }
 
 @media (max-width: 52rem) {
-  .app-body {
+  .app-shell--workbench {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  /* The rail becomes a scrollable strip above the work. */
+  /* The rail becomes a strip above the work: brand and destinations on one
+     line, the disclosure and policy links wrapping beneath them. */
   .rail {
     position: static;
-    min-block-size: 0;
+    block-size: auto;
+    overflow: visible;
     flex-direction: row;
+    flex-wrap: wrap;
     align-items: center;
-    gap: var(--dga-space-4);
+    gap: var(--dga-space-1) var(--dga-space-4);
     padding-block: var(--dga-space-2);
     padding-inline: var(--dga-space-4);
     border-inline-end: 0;
     border-block-end: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+  }
+
+  .rail nav {
+    flex: 1 1 auto;
+    min-inline-size: 0;
     overflow-x: auto;
   }
 
@@ -1351,19 +2215,29 @@ legend {
     gap: var(--dga-space-1);
   }
 
-  .rail-link[aria-current="page"] {
-    box-shadow: inset 0 -2px 0 0 var(--dga-color-accent);
+  /* Laid out in a row, the current item's bar moves to the block-end edge. */
+  .rail-link[aria-current="page"]::before {
+    inset-block: auto 0;
+    inset-inline: var(--dga-space-2);
+    inline-size: auto;
+    block-size: 2px;
   }
 
   .rail-foot {
+    flex: 1 1 100%;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 var(--dga-space-4);
     margin-block-start: 0;
-    padding-block-start: 0;
-    border-block-start: 0;
+    padding-inline: 0;
   }
 
   .rail-foot ul {
     flex-direction: row;
-    gap: var(--dga-space-3);
+    gap: var(--dga-space-4);
+    padding-block-start: 0;
+    border-block-start: 0;
   }
 
   .app-main {
@@ -1400,13 +2274,1468 @@ legend {
   }
 }
 
+/* --- landing ------------------------------------------------------------- */
+
+/* Public chrome and the landing's numbered sections. Modifiers only: the shared
+   shell, brand and header rules above stay as the authenticated surface uses them. */
+
+.app-header--public {
+  gap: var(--dga-space-2) var(--dga-space-6);
+  padding-inline: clamp(var(--dga-space-4), 4vw, var(--dga-space-12));
+}
+
+.app-header--public .public-nav {
+  flex: 1 1 auto;
+}
+
+.public-nav ul {
+  gap: var(--dga-space-1);
+}
+
+.public-nav a,
+.public-signin {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 2.5rem;
+  padding-inline: var(--dga-space-3);
+  border-radius: var(--dga-radius-md);
+  font-size: var(--dga-font-size-sm);
+  text-decoration: none;
+}
+
+.public-nav a:hover,
+.public-signin:hover {
+  background: var(--dga-color-surface-sunken);
+  color: var(--dga-color-ink);
+  text-decoration: none;
+}
+
+.public-signin {
+  color: var(--dga-color-ink);
+}
+
+.public-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dga-space-2);
+}
+
+.public-actions .dga-button {
+  min-block-size: 2.5rem;
+}
+
+/* Header chrome is compact, but a target still needs 40px. */
+.app-header--public .header-tools .dga-control {
+  min-block-size: 2.5rem;
+}
+
+/* A numbered section: the figure in a mono margin column, the body in the measure. */
+.landing-section {
+  display: grid;
+  grid-template-columns: 7.5rem minmax(0, 1fr);
+  column-gap: var(--dga-space-12);
+  padding-block: clamp(var(--dga-space-16), 8vw, 7rem);
+  border-block-start: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+}
+
+.landing-section--status {
+  padding-block: clamp(var(--dga-space-14), 7vw, 6rem);
+}
+
+.landing-folio {
+  padding-block-start: var(--dga-space-3);
+  color: var(--dga-color-ink-subtle);
+  font-family: var(--dga-font-mono);
+  font-size: var(--dga-font-size-sm);
+}
+
+.landing-body {
+  min-inline-size: 0;
+}
+
+.landing-heading {
+  font-size: clamp(var(--dga-font-size-4xl), 3.4vw, 2.75rem);
+  line-height: 1.1;
+}
+
+.landing-lead {
+  margin-block-start: var(--dga-space-4);
+  max-inline-size: 60ch;
+  color: var(--dga-color-ink-muted);
+  font-size: var(--dga-font-size-md);
+  line-height: 1.6;
+}
+
+.landing-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--dga-space-3) var(--dga-space-10);
+}
+
+.landing-aside {
+  max-inline-size: 34ch;
+  color: var(--dga-color-ink-muted);
+  font-size: var(--dga-font-size-sm);
+  line-height: var(--dga-line-height-normal);
+}
+
+/* The citation chain: document → version → hash → page → block, on one line
+   where it fits. The last link is the anchor, so it alone takes the accent. */
+.chain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--dga-space-4) 1.125rem;
+  margin: var(--dga-space-10) 0 0;
+  padding: 1.375rem 0 0;
+  border-block-start: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+  list-style: none;
+}
+
+.chain li {
+  display: flex;
+  align-items: flex-end;
+  gap: 1.125rem;
+  max-inline-size: none;
+}
+
+.chain-arrow {
+  flex: none;
+  inline-size: 2.25rem;
+  block-size: 0.625rem;
+  margin-block-end: var(--dga-space-2);
+  stroke: var(--dga-color-border-strong);
+  stroke-width: 1.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.chain-link {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.chain-label {
+  color: var(--dga-color-ink-subtle);
+  font-size: var(--dga-font-size-xs);
+}
+
+.chain-value {
+  color: var(--dga-color-ink);
+  font-size: var(--dga-font-size-lg);
+}
+
+.chain li:last-child .chain-value {
+  color: var(--dga-color-accent);
+}
+
+/* The status band: one honest sentence and the way in. */
+.landing-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--dga-space-6) var(--dga-space-12);
+}
+
+.landing-status-text {
+  flex: 1 1 26rem;
+  min-inline-size: 0;
+  max-inline-size: 42.5rem;
+}
+
+/* A system label, not a document voice: sans, small, with the state dot. */
+.landing-status-title {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  font-family: var(--dga-font-sans);
+  font-size: var(--dga-font-size-sm);
+  font-weight: var(--dga-font-weight-medium);
+}
+
+.landing-status-dot {
+  flex: none;
+  inline-size: 0.4375rem;
+  block-size: 0.4375rem;
+  border-radius: var(--dga-radius-pill);
+  background: var(--dga-color-status-awaiting-review);
+}
+
+.landing-status-body {
+  margin-block-start: var(--dga-space-3);
+  font-family: var(--dga-font-serif);
+  font-size: clamp(var(--dga-font-size-xl), 2vw, 1.625rem);
+  line-height: 1.4;
+}
+
+.public-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--dga-space-4) var(--dga-space-8);
+  padding-block: 1.75rem var(--dga-space-10);
+  padding-inline: clamp(var(--dga-space-4), 4vw, var(--dga-space-12));
+  border-block-start: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+  font-size: var(--dga-font-size-sm);
+}
+
+.public-footer-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dga-space-2);
+  font-weight: var(--dga-font-weight-semibold);
+}
+
+.brand-mark--small {
+  inline-size: 1.125rem;
+  block-size: 1.125rem;
+  border-radius: var(--dga-radius-sm);
+}
+
+.public-footer ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--dga-space-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.public-footer li {
+  max-inline-size: none;
+}
+
+.public-footer a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 2.5rem;
+  color: var(--dga-color-ink-muted);
+  text-decoration: none;
+}
+
+.public-footer a:hover {
+  color: var(--dga-color-ink);
+  text-decoration: underline;
+}
+
+/* The policy pages: a read document, numbered in its own margin. */
+.policy {
+  counter-reset: policy;
+  margin-inline: auto;
+  padding-block: var(--dga-space-8) var(--dga-space-16);
+}
+
+.policy h1 {
+  font-size: clamp(var(--dga-font-size-4xl), 4vw, var(--dga-font-size-5xl));
+  line-height: 1.1;
+}
+
+.policy .page-eyebrow {
+  color: var(--dga-color-ink-subtle);
+  font-family: var(--dga-font-mono);
+  font-size: var(--dga-font-size-xs);
+}
+
+.policy-section {
+  counter-increment: policy;
+  position: relative;
+  padding-block-start: var(--dga-space-6);
+  padding-inline-start: 3.5rem;
+  border-block-start: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+}
+
+.policy-section::before {
+  content: "§" counter(policy);
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-start: calc(var(--dga-space-6) + 0.5rem);
+  color: var(--dga-color-ink-subtle);
+  font-family: var(--dga-font-mono);
+  font-size: var(--dga-font-size-xs);
+}
+
+@media (max-width: 52rem) {
+  .landing-section {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--dga-space-3);
+  }
+
+  .landing-folio {
+    padding-block-start: 0;
+  }
+
+  .stage-sheet {
+    padding-block: var(--dga-space-8) var(--dga-space-6);
+    padding-inline: 2.5rem var(--dga-space-5);
+  }
+
+  .stage-block-id {
+    inset-inline-start: -2rem;
+  }
+
+  .sequence li {
+    grid-template-columns: 2.5rem minmax(0, 1fr);
+    gap: var(--dga-space-2) var(--dga-space-4);
+    padding-inline-start: var(--dga-space-4);
+  }
+
+  .sequence-figure {
+    font-size: var(--dga-font-size-3xl);
+  }
+
+  .sequence-tag {
+    grid-column: 2;
+  }
+
+  .policy-section {
+    padding-inline-start: 2.5rem;
+  }
+}
+
+/* --- reader and run progress --------------------------------------------- */
+
+/* The run screen: identifiers and counters only, never document content. */
+.run-title {
+  font-size: clamp(var(--dga-font-size-4xl), 5vw, var(--dga-font-size-5xl));
+  line-height: 1.04;
+}
+
+.run-status-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dga-space-3) var(--dga-space-6);
+  align-items: center;
+}
+
+.run-status-line .meta-value {
+  font-family: var(--dga-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The human-review gate: a hairline box with a lock in the attention hue. The
+   lock and the sentence carry the meaning; the colour only repeats it. */
+.run-gate {
+  display: flex;
+  gap: var(--dga-space-3);
+  align-items: flex-start;
+  padding-block: var(--dga-space-3);
+  padding-inline: var(--dga-space-4);
+  border: var(--dga-border-width-thin) solid var(--dga-color-border);
+  border-radius: var(--dga-radius-md);
+  font-size: var(--dga-font-size-sm);
+  font-weight: var(--dga-font-weight-medium);
+}
+
+.run-gate p {
+  max-inline-size: 74ch;
+}
+
+.run-gate__icon {
+  margin-block-start: 0.15em;
+  font-size: var(--dga-font-size-md);
+  color: var(--dga-color-status-awaiting-review);
+}
+
+/* Motion for the design system's timeline lives here with the rest of the
+   vocabulary (same keyframes), so ds/ stays a static stylesheet. A step rises
+   in; the rule under a finished step grows down as it finishes; the running
+   marker's dot is the one live element. */
+.dga-run-step {
+  animation: dga-rise var(--dga-duration-slower) var(--dga-easing-out) both;
+  animation-delay: calc(var(--i, 0) * 70ms);
+}
+
+.dga-run-step--done .dga-run-step__rule {
+  transform-origin: 50% 0;
+  animation: dga-grow-y 900ms var(--dga-easing-out) both;
+  animation-delay: calc(var(--i, 0) * 70ms + 300ms);
+}
+
+.dga-run-step--active .dga-run-step__marker .dga-icon {
+  animation: dga-pulse 2s ease-in-out infinite;
+}
+
+/* The reader's sections arrive one after another, in reading order. */
+.paper-section {
+  animation: dga-rise var(--dga-duration-slower) var(--dga-easing-out) both;
+  animation-delay: calc(var(--i, 0) * 70ms + 140ms);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dga-run-step--active .dga-run-step__marker .dga-icon { animation: none !important; }
+}
+
+/* --- review & privacy ---------------------------------------------------- */
+
+/* Review: section outline, the report as a sheet of paper with its margin
+   apparatus, then the sources and the decision they inform. */
+.review-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dga-space-6);
+}
+
+.review-head {
+  margin-block-end: 0;
+}
+
+.review-glyph {
+  flex: none;
+  inline-size: 0.875rem;
+  block-size: 0.875rem;
+}
+
+/* Policy, not alarm: one calm line between hairlines. */
+.review-policy {
+  display: flex;
+  align-items: center;
+  gap: var(--dga-space-2);
+  margin: 0;
+  padding-block: var(--dga-space-3);
+  border-block: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+  font-size: var(--dga-font-size-sm);
+  font-weight: var(--dga-font-weight-medium);
+  max-inline-size: none;
+}
+
+.review-policy .review-glyph {
+  color: var(--dga-color-status-awaiting-review);
+}
+
+/* The paper ground and its shadow are captured here, in the page's theme, before
+   the sheet switches to the light palette - so dark mode keeps its own paper. */
+.review-layout {
+  --review-paper: var(--dga-color-paper);
+  --review-paper-shadow: var(--dga-elevation-paper);
+  display: grid;
+  grid-template-columns: 12.5rem minmax(0, 1fr) 20rem;
+  grid-template-areas: "toc center rail";
+  gap: var(--dga-space-10);
+  align-items: start;
+}
+
+.review-toc {
+  grid-area: toc;
+  position: sticky;
+  inset-block-start: 5rem;
+  min-inline-size: 0;
+}
+
+.review-center {
+  grid-area: center;
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--dga-space-10);
+}
+
+.review-rail {
+  grid-area: rail;
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--dga-space-8);
+  padding-block-start: var(--dga-space-12);
+}
+
+.review-toc__title {
+  font-family: var(--dga-font-sans);
+  font-size: var(--dga-font-size-sm);
+  font-weight: var(--dga-font-weight-semibold);
+  letter-spacing: normal;
+}
+
+.review-progress {
+  display: flex;
+  gap: 3px;
+  margin-block: var(--dga-space-3) var(--dga-space-4);
+}
+
+.review-progress > span {
+  flex: 1;
+  block-size: 2px;
+  background: var(--dga-color-border);
+}
+
+.review-progress > [data-status="supported"] { background: var(--dga-color-status-completed); }
+.review-progress > [data-status="partial"] { background: var(--dga-color-severity-medium); }
+.review-progress > [data-status="unsupported"] { background: var(--dga-color-severity-high); }
+
+.review-toc__list {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.review-toc__list > li {
+  max-inline-size: none;
+}
+
+.review-toc__link {
+  display: grid;
+  grid-template-columns: 1.75rem minmax(0, 1fr);
+  gap: 2px var(--dga-space-2);
+  min-block-size: 2.5rem;
+  padding-block: var(--dga-space-2);
+  padding-inline: var(--dga-space-3);
+  border-inline-start: var(--dga-border-width-thick) solid transparent;
+  border-start-end-radius: var(--dga-radius-sm);
+  border-end-end-radius: var(--dga-radius-sm);
+  color: var(--dga-color-ink-muted);
+  text-decoration: none;
+  transition: background-color var(--dga-duration-fast) var(--dga-easing-out);
+}
+
+.review-toc__link:hover {
+  background: var(--dga-color-surface-sunken);
+  color: var(--dga-color-ink);
+}
+
+/* The section holding the selected citation: the accent marks the active item only. */
+.review-toc__link[data-active="true"] {
+  border-inline-start-color: var(--dga-color-accent);
+  background: var(--dga-color-surface-sunken);
+  color: var(--dga-color-ink);
+}
+
+.review-toc__num {
+  font-family: var(--dga-font-mono);
+  font-size: var(--dga-font-size-xs);
+  line-height: 1.25rem;
+  color: var(--dga-color-ink-subtle);
+}
+
+.review-toc__name {
+  font-size: var(--dga-font-size-sm);
+  font-weight: var(--dga-font-weight-medium);
+  line-height: 1.25rem;
+  color: var(--dga-color-ink);
+}
+
+.review-toc__state {
+  grid-column: 2;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--dga-font-size-xs);
+  color: var(--dga-color-ink-muted);
+}
+
+.review-toc__state[data-status="supported"] .review-glyph { color: var(--dga-color-status-completed); }
+.review-toc__state[data-status="partial"] .review-glyph { color: var(--dga-color-severity-medium); }
+.review-toc__state[data-status="unsupported"] { color: var(--dga-color-severity-high); }
+
+/* The sheet. It carries data-theme="light", so every token inside resolves to the
+   palette measured against paper; only the ground and shadow come from outside. */
+.review-sheet {
+  --review-mc: 9rem;
+  --review-paper-rule: color-mix(in srgb, var(--dga-color-paper-ink) 12%, transparent);
+  container-type: inline-size;
+  padding-block: var(--dga-space-12);
+  padding-inline: clamp(1.25rem, 4vw, 3.5rem) clamp(1rem, 2.5vw, 2rem);
+  background: var(--review-paper);
+  color: var(--dga-color-paper-ink);
+  border-radius: var(--dga-radius-sm);
+  box-shadow: var(--review-paper-shadow);
+  font-size: var(--dga-font-size-xl);
+}
+
+.review-sheet :is(h2, h3) {
+  color: var(--dga-color-paper-ink);
+}
+
+.review-sheet__head {
+  padding-block-end: var(--dga-space-6);
+  border-block-end: var(--dga-border-width-thin) solid var(--review-paper-rule);
+}
+
+.review-sheet__meta {
+  margin: 0 0 var(--dga-space-3);
+  font-family: var(--dga-font-mono);
+  font-size: var(--dga-font-size-xs);
+  color: var(--dga-color-paper-muted);
+}
+
+.review-sheet__title {
+  font-size: var(--dga-font-size-4xl);
+  line-height: 1.12;
+}
+
+.review-sheet__adapted {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dga-space-2);
+  align-items: baseline;
+  margin: var(--dga-space-3) 0 0;
+  font-size: var(--dga-font-size-sm);
+  color: var(--dga-color-paper-muted);
+}
+
+.review-sheet__adapted :is(dt, dd) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dga-space-2);
+  margin: 0;
+}
+
+/* Body in the measure, apparatus in the margin; both flip with the reading direction. */
+.review-section {
+  display: grid;
+  grid-template-columns: minmax(0, 64ch) var(--review-mc);
+  justify-content: space-between;
+  gap: var(--dga-space-3) var(--dga-space-6);
+  margin-block-start: var(--dga-space-8);
+}
+
+.review-section__title {
+  grid-column: 1;
+  grid-row: 1;
+  font-size: var(--dga-font-size-2xl);
+  font-weight: var(--dga-font-weight-medium);
+  line-height: 1.3;
+}
+
+.review-section__num {
+  margin-inline-end: var(--dga-space-3);
+  font-family: var(--dga-font-mono);
+  font-size: var(--dga-font-size-sm);
+  font-weight: var(--dga-font-weight-regular);
+  letter-spacing: normal;
+  color: var(--dga-color-paper-muted);
+}
+
+.review-section__body {
+  grid-column: 1;
+  grid-row: 2;
+  min-inline-size: 0;
+}
+
+.review-section__body > p,
+.review-passage .doc-block {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: var(--dga-font-serif);
+  font-size: 1em;
+  line-height: 1.62;
+  color: var(--dga-color-paper-ink);
+  max-inline-size: none;
+}
+
+.review-passage .dga-untrusted-text {
+  font-family: inherit;
+}
+
+/* The active citation's passage takes the highlighter; the sweep follows the
+   passage's own direction, which can differ from the interface's. */
+.review-passage[data-marked="true"] .dga-untrusted-text {
+  background-image: linear-gradient(var(--dga-color-mark), var(--dga-color-mark));
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+  color: var(--dga-color-mark-ink);
+  border-radius: 2px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  animation: dga-sweep 900ms var(--dga-easing-inout) both;
+}
+
+.review-passage[data-marked="true"] .dga-untrusted-text[dir="rtl"] {
+  background-position: 100% 0;
+}
+
+.review-margin {
+  grid-column: 2;
+  grid-row: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--dga-space-2);
+  min-inline-size: 0;
+}
+
+.review-margin .dga-badge {
+  flex-wrap: wrap;
+  white-space: normal;
+}
+
+/* The chip's hit area reaches 8px past each edge; this gap keeps neighbours apart. */
+.review-cites {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--dga-space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.review-cites > li {
+  max-inline-size: none;
+}
+
+.review-cites__none {
+  margin: 0;
+  font-family: var(--dga-font-sans);
+  font-size: var(--dga-font-size-xs);
+  color: var(--dga-color-paper-muted);
+}
+
+/* On paper the chip takes the anchor colour measured against paper. */
+.review-sheet .review-cite {
+  color: var(--dga-color-anchor-on-paper);
+}
+
+.review-cite--active {
+  background-color: color-mix(in srgb, currentcolor 10%, transparent);
+  border-color: currentcolor;
+}
+
+/* The honest gap: a dashed frame on the paper, the finding stated in words. */
+.gap.review-gap {
+  margin-block-start: var(--dga-space-10);
+  padding-block: var(--dga-space-5) var(--dga-space-6);
+  padding-inline: var(--dga-space-6);
+  border: 1.5px dashed color-mix(in srgb, var(--dga-color-severity-high) 60%, var(--review-paper));
+  border-radius: var(--dga-radius-sm);
+  background: transparent;
+}
+
+.review-gap__label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dga-space-3);
+  margin: 0;
+  font-family: var(--dga-font-sans);
+  font-size: var(--dga-font-size-sm);
+  color: var(--dga-color-severity-high);
+  max-inline-size: none;
+}
+
+.review-gap__label strong {
+  font-weight: var(--dga-font-weight-medium);
+}
+
+.gap.review-gap .review-section__title {
+  margin-block: var(--dga-space-4) var(--dga-space-3);
+  color: var(--dga-color-paper-ink);
+}
+
+.review-gap__body {
+  margin: 0;
+  font-family: var(--dga-font-sans);
+  font-size: var(--dga-font-size-sm);
+  line-height: 1.55;
+  color: var(--dga-color-paper-muted);
+  max-inline-size: 60ch;
+}
+
+.review-sheet__foot {
+  margin: var(--dga-space-12) 0 0;
+  padding-block-start: var(--dga-space-4);
+  border-block-start: var(--dga-border-width-thin) solid var(--review-paper-rule);
+  font-family: var(--dga-font-sans);
+  font-size: var(--dga-font-size-sm);
+  color: var(--dga-color-paper-muted);
+  max-inline-size: none;
+}
+
+/* A narrow sheet has no margin to spare: the apparatus follows the passage. */
+@container (max-width: 36rem) {
+  .review-section {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .review-margin {
+    grid-column: 1;
+    grid-row: auto;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+  .review-cites {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+}
+
+.review-rail__title {
+  font-family: var(--dga-font-sans);
+  font-size: var(--dga-font-size-md);
+  font-weight: var(--dga-font-weight-semibold);
+  letter-spacing: normal;
+}
+
+.review-rail__lead {
+  margin: var(--dga-space-1) 0 0;
+  font-size: var(--dga-font-size-sm);
+  color: var(--dga-color-ink-muted);
+}
+
+.review-sources__list {
+  margin: var(--dga-space-4) 0 0;
+  padding: 0;
+  list-style: none;
+  border-block-start: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+}
+
+.review-source {
+  padding-block: var(--dga-space-3);
+  padding-inline: var(--dga-space-4) 0;
+  border-inline-start: var(--dga-border-width-thick) solid transparent;
+  border-block-end: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+  max-inline-size: none;
+  scroll-margin-block: 6rem;
+  transition: border-color var(--dga-duration-base) var(--dga-easing-out);
+}
+
+.review-source[data-active="true"] {
+  border-inline-start-color: var(--dga-color-accent);
+}
+
+.review-source__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dga-space-2);
+}
+
+.review-source__num {
+  font-family: var(--dga-font-mono);
+  font-size: var(--dga-font-size-xs);
+  color: var(--dga-color-ink-subtle);
+}
+
+.review-source[data-active="true"] .review-source__num {
+  color: var(--dga-color-accent);
+}
+
+.review-source__meta {
+  margin: 0;
+  font-family: var(--dga-font-mono);
+  font-size: var(--dga-font-size-2xs);
+  color: var(--dga-color-ink-subtle);
+  overflow-wrap: anywhere;
+  max-inline-size: none;
+}
+
+.review-decision {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dga-space-4);
+  padding: var(--dga-space-5);
+  background: var(--dga-color-surface);
+  border: var(--dga-border-width-thin) solid var(--dga-color-border);
+  border-radius: var(--dga-radius-lg);
+}
+
+.review-decision .dga-review__field {
+  max-inline-size: none;
+}
+
+.review-decision .dga-control {
+  inline-size: 100%;
+}
+
+.review-decision__lock {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--dga-space-2);
+  margin: 0;
+  font-size: var(--dga-font-size-xs);
+  color: var(--dga-color-ink-subtle);
+  max-inline-size: none;
+}
+
+.review-decision--locked {
+  background: transparent;
+  border-style: dashed;
+}
+
+.review-decision--locked .review-decision__lock {
+  justify-content: flex-start;
+  font-size: var(--dga-font-size-sm);
+  color: var(--dga-color-ink-muted);
+}
+
+.review-diff {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dga-space-3);
+}
+
+.review-diff__none {
+  padding-block: var(--dga-space-4);
+  border-block-end: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+}
+
+.review-diff__none-title {
+  margin: 0;
+  font-family: var(--dga-font-serif);
+  font-size: var(--dga-font-size-lg);
+}
+
+.review-diff__none .muted {
+  margin: var(--dga-space-1) 0 0;
+  font-size: var(--dga-font-size-sm);
+}
+
+@media (max-width: 96rem) {
+  .review-layout {
+    grid-template-columns: minmax(0, 1fr) 19rem;
+    grid-template-areas:
+      "toc toc"
+      "center rail";
+  }
+
+  .review-toc {
+    position: static;
+  }
+
+  .review-toc__list {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr));
+  }
+
+  .review-rail {
+    padding-block-start: 0;
+  }
+}
+
+@media (max-width: 64rem) {
+  .review-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "toc"
+      "center"
+      "rail";
+  }
+}
+
+/* Privacy Center: a ledger per request, the new-request form in the side column. */
+.privacy-head {
+  max-inline-size: 68ch;
+  margin-block-end: var(--dga-space-10);
+}
+
+.privacy-head__title {
+  font-size: clamp(2.5rem, 5vw, 4rem);
+  line-height: 1.02;
+}
+
+.privacy-head__lead {
+  font-family: var(--dga-font-serif);
+  font-size: var(--dga-font-size-xl);
+  line-height: 1.5;
+}
+
+.privacy-layout {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dga-space-12);
+  align-items: flex-start;
+}
+
+.privacy-main {
+  flex: 999 1 35rem;
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--dga-space-3);
+}
+
+.privacy-main__head {
+  border-block-end-color: var(--dga-color-border-strong);
+}
+
+.privacy-main__head h2 {
+  font-family: var(--dga-font-sans);
+  font-size: var(--dga-font-size-md);
+  font-weight: var(--dga-font-weight-medium);
+  letter-spacing: normal;
+}
+
+.privacy-side {
+  flex: 1 1 18rem;
+  max-inline-size: 24rem;
+  min-inline-size: 0;
+}
+
+@media (min-width: 64rem) {
+  .privacy-side {
+    position: sticky;
+    inset-block-start: 5rem;
+  }
+}
+
+.privacy-mono {
+  font-family: var(--dga-font-mono);
+  font-size: var(--dga-font-size-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--dga-color-ink-subtle);
+}
+
+.privacy-glyph {
+  flex: none;
+  inline-size: 1rem;
+  block-size: 1rem;
+}
+
+.privacy-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dga-space-12);
+}
+
+.privacy-scroll {
+  overflow-x: auto;
+}
+
+/* Hairline tables: no sunken header ground, the rules carry the structure. */
+.privacy-table thead th {
+  padding-block: var(--dga-space-2);
+  background: transparent;
+  font-weight: var(--dga-font-weight-medium);
+  border-block-end: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+}
+
+.privacy-table :is(th, td) {
+  padding-inline: var(--dga-space-3);
+}
+
+.privacy-table tbody tr:last-child :is(th, td) {
+  border-block-end: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+}
+
+.privacy-table td.privacy-mono {
+  color: var(--dga-color-ink-muted);
+  white-space: nowrap;
+}
+
+.privacy-table tbody tr > :first-child {
+  border-inline-start: var(--dga-border-width-thick) solid transparent;
+}
+
+.privacy-requests {
+  min-inline-size: 32rem;
+}
+
+/* The row being read takes the accent bar; the accent marks the active item only. */
+.privacy-requests tbody tr:is(:hover, :focus-within) > :first-child {
+  border-inline-start-color: var(--dga-color-accent);
+}
+
+.privacy-requests__link {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  min-block-size: 2.5rem;
+  color: inherit;
+  text-decoration: none;
+}
+
+.privacy-requests__kind {
+  font-weight: var(--dga-font-weight-medium);
+  color: var(--dga-color-ink);
+}
+
+.privacy-requests__link:hover .privacy-requests__kind {
+  text-decoration: underline;
+}
+
+.privacy-requests__link code.privacy-mono {
+  color: var(--dga-color-ink-subtle);
+}
+
+.privacy-requests tbody tr:is(:hover, :focus-within) code.privacy-mono {
+  color: var(--dga-color-accent);
+}
+
+.privacy-requests__state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dga-space-2);
+  white-space: nowrap;
+  color: var(--dga-color-ink-muted);
+}
+
+.privacy-requests tr[data-state="in_progress"] .privacy-requests__state { color: var(--dga-color-ink); }
+.privacy-requests tr[data-state="failed"] .privacy-requests__state { color: var(--dga-color-severity-high); }
+
+.privacy-live {
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background: var(--dga-color-status-running);
+}
+
+.privacy-ledger {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dga-space-5);
+  scroll-margin-block-start: 5rem;
+}
+
+.privacy-ledger__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--dga-space-2) var(--dga-space-4);
+  border-inline-start: var(--dga-border-width-thick) solid transparent;
+}
+
+/* Reached from the requests table: the ledger being read takes the accent bar. */
+.privacy-ledger:target .privacy-ledger__head {
+  padding-inline-start: var(--dga-space-3);
+  border-inline-start-color: var(--dga-color-accent);
+}
+
+.privacy-ledger__head h3 {
+  font-size: var(--dga-font-size-3xl);
+  line-height: 1.1;
+}
+
+.privacy-ledger__head p {
+  margin: 0;
+}
+
+.privacy-progress {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 4px;
+}
+
+.privacy-progress > span {
+  display: block;
+  block-size: 2px;
+  background: var(--dga-color-border);
+}
+
+.privacy-progress > span > span {
+  display: block;
+  block-size: 100%;
+}
+
+.privacy-progress > [data-state="done"] > span { background: var(--dga-color-status-completed); }
+.privacy-progress > [data-state="failed"] > span { background: var(--dga-color-severity-high); }
+.privacy-progress > [data-state="unverifiable"] > span { background: var(--dga-color-severity-medium); }
+
+/* `.blocked` stays for print and for the shared weight; on this page the alert is
+   one calm line with its icon, the danger stated in words. */
+.blocked.privacy-blocked {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: var(--dga-space-2);
+  margin: 0;
+  padding: 0 0 var(--dga-space-2);
+  border: 0;
+  border-block-end: var(--dga-border-width-thin) solid
+    color-mix(in srgb, var(--dga-color-severity-high) 35%, transparent);
+  background: transparent;
+  color: var(--dga-color-severity-high);
+}
+
+.privacy-ledger__table {
+  min-inline-size: 40rem;
+}
+
+.privacy-ledger__table thead th {
+  border-block-start: var(--dga-border-width-thin) solid var(--dga-color-border-strong);
+}
+
+.privacy-ledger__table tbody :is(th, td) {
+  block-size: 3.5rem;
+}
+
+.privacy-ledger__table tbody th {
+  font-weight: var(--dga-font-weight-medium);
+  white-space: nowrap;
+}
+
+.privacy-ledger__table tbody th code {
+  padding: 0;
+  background: none;
+  font-size: var(--dga-font-size-sm);
+  color: var(--dga-color-ink);
+}
+
+.privacy-ledger__table tbody tr[data-state="failed"] > :first-child {
+  border-inline-start-color: var(--dga-color-severity-high);
+}
+
+.privacy-ledger__line {
+  display: inline-block;
+  inline-size: 2.5ch;
+  margin-inline-end: var(--dga-space-3);
+  font-family: var(--dga-font-mono);
+  font-size: var(--dga-font-size-xs);
+  font-weight: var(--dga-font-weight-regular);
+  color: var(--dga-color-ink-subtle);
+}
+
+.privacy-num-col {
+  text-align: end;
+  white-space: nowrap;
+}
+
+.privacy-ledger__table td[data-residual="true"] {
+  color: var(--dga-color-severity-high);
+}
+
+.privacy-state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dga-space-2);
+  font-weight: var(--dga-font-weight-medium);
+  white-space: nowrap;
+  color: var(--dga-color-ink-subtle);
+}
+
+.privacy-state[data-state="done"] { color: var(--dga-color-status-completed); }
+.privacy-state[data-state="failed"] { color: var(--dga-color-severity-high); }
+.privacy-state[data-state="unverifiable"] { color: var(--dga-color-severity-medium); }
+
+.privacy-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dga-space-5);
+  padding-block: var(--dga-space-6) var(--dga-space-5);
+  padding-inline: var(--dga-space-5);
+  background: var(--dga-color-surface);
+  border: var(--dga-border-width-thin) solid var(--dga-color-border);
+  border-radius: var(--dga-radius-lg);
+}
+
+.privacy-form__title {
+  font-size: var(--dga-font-size-2xl);
+}
+
+.privacy-form .field {
+  max-inline-size: none;
+}
+
+.privacy-form input.dga-control[type="text"] {
+  font-family: var(--dga-font-mono);
+}
+
+.privacy-rights {
+  display: flex;
+  flex-direction: column;
+}
+
+.privacy-rights__option {
+  display: flex;
+  align-items: center;
+  gap: var(--dga-space-3);
+  min-block-size: 2.5rem;
+  margin-inline: calc(-1 * var(--dga-space-2));
+  padding-inline: var(--dga-space-2);
+  border-radius: var(--dga-radius-md);
+  font-weight: var(--dga-font-weight-regular);
+  cursor: pointer;
+  max-inline-size: none;
+}
+
+.privacy-rights__option:hover {
+  background: var(--dga-color-surface-sunken);
+}
+
+.privacy-rights__option:has(input:checked) {
+  font-weight: var(--dga-font-weight-medium);
+}
+
+.privacy-rights__option input {
+  flex: none;
+  inline-size: 1rem;
+  block-size: 1rem;
+  margin: 0;
+  accent-color: var(--dga-color-ink);
+}
+
+/* A segmented control over native radios: arrow keys and the form value are the
+   browser's; selection is border, raised fill and weight, never colour alone. */
+.privacy-scope__track {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.5rem), 1fr));
+  gap: 3px;
+  padding: 3px;
+  border: var(--dga-border-width-thin) solid var(--dga-color-border);
+  border-radius: var(--dga-radius-md);
+  background: var(--dga-color-surface-sunken);
+}
+
+.privacy-scope__option {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 2.5rem;
+  padding-inline: var(--dga-space-2);
+  border: var(--dga-border-width-thin) solid transparent;
+  border-radius: var(--dga-radius-sm);
+  color: var(--dga-color-ink-muted);
+  text-align: center;
+  cursor: pointer;
+  max-inline-size: none;
+}
+
+.privacy-scope__option:hover {
+  color: var(--dga-color-ink);
+}
+
+.privacy-scope__option input {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: 0;
+  opacity: 0;
+}
+
+.privacy-scope__option:has(input:checked) {
+  border-color: var(--dga-color-border-strong);
+  background: var(--dga-color-surface);
+  color: var(--dga-color-ink);
+  font-weight: var(--dga-font-weight-semibold);
+  box-shadow: var(--dga-elevation-1);
+}
+
+.privacy-scope__option:has(input:focus-visible) {
+  outline: var(--dga-focus-ring-width) solid var(--dga-color-focus);
+  outline-offset: var(--dga-focus-ring-offset);
+}
+
+.privacy-form .form-actions > .privacy-form__submit {
+  flex: 1 1 auto;
+  min-block-size: 2.75rem;
+}
+
+@media print {
+  .review-layout { display: block; }
+  .review-toc,
+  .review-decision,
+  .privacy-side { display: none !important; }
+  .review-sheet { padding: 0; box-shadow: none; background: none; }
+  .privacy-scroll { overflow: visible; }
+}
+
 /* --- motion -------------------------------------------------------------- */
+
+/* One vocabulary, shared by every screen. Each motion explains something - an arrival, a
+   citation resolving, progress - and none loops except a live-state dot. Durations come from
+   tokens, which collapse to 0ms under prefers-reduced-motion, so the end state still shows. */
+
+@keyframes dga-rise {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes dga-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes dga-sweep { from { background-size: 0% 100%; } to { background-size: 100% 100%; } }
+@keyframes dga-draw { from { stroke-dashoffset: var(--len, 400); } to { stroke-dashoffset: 0; } }
+@keyframes dga-grow-x { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes dga-grow-y { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+@keyframes dga-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+@keyframes dga-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+
+/* Arrival. `style={{ "--i": n }}` staggers siblings by 70ms. */
+.motion-rise {
+  animation: dga-rise var(--dga-duration-slower) var(--dga-easing-out) both;
+  animation-delay: calc(var(--i, 0) * 70ms + var(--d, 0ms));
+}
+.motion-fade {
+  animation: dga-fade var(--dga-duration-slower) var(--dga-easing-out) both;
+  animation-delay: calc(var(--i, 0) * 70ms + var(--d, 0ms));
+}
+
+/* The product's core gesture: a cited passage is marked with the highlighter. */
+.motion-mark {
+  background-image: linear-gradient(var(--dga-color-mark), var(--dga-color-mark));
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+  color: var(--dga-color-mark-ink);
+  border-radius: 2px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  animation: dga-sweep 900ms var(--dga-easing-inout) both;
+  animation-delay: var(--d, 600ms);
+}
+[dir="rtl"] .motion-mark { background-position: 100% 0; }
+
+/* A connector drawn from a passage to its reference: give the path stroke-dasharray = --len. */
+.motion-draw {
+  stroke-dasharray: var(--len, 400);
+  animation: dga-draw 1100ms var(--dga-easing-inout) both;
+  animation-delay: var(--d, 0ms);
+}
+
+.motion-grow-x {
+  transform-origin: 0 50%;
+  animation: dga-grow-x 900ms var(--dga-easing-out) both;
+  animation-delay: var(--d, 0ms);
+}
+[dir="rtl"] .motion-grow-x { transform-origin: 100% 50%; }
+.motion-grow-y {
+  transform-origin: 50% 0;
+  animation: dga-grow-y 900ms var(--dga-easing-out) both;
+  animation-delay: var(--d, 0ms);
+}
+
+/* Live state only: a running job, an open stream. */
+.motion-live { animation: dga-pulse 2s ease-in-out infinite; }
+
+/* A designed loading state. */
+.motion-skeleton {
+  background: linear-gradient(90deg, var(--dga-color-surface-sunken) 25%, var(--dga-color-border-subtle) 50%, var(--dga-color-surface-sunken) 75%);
+  background-size: 200% 100%;
+  animation: dga-shimmer 1.6s linear infinite;
+  border-radius: var(--dga-radius-sm);
+}
+
+/* Below the fold: reveal on scroll where the browser supports scroll-driven animation;
+   elsewhere the content is simply there. */
+@supports (animation-timeline: view()) {
+  .motion-reveal {
+    animation: dga-rise linear both;
+    animation-timeline: view();
+    animation-range: entry 0% cover 22%;
+  }
+}
+
+/* Interaction feedback. */
+.press { transition: transform var(--dga-duration-fast) var(--dga-easing-out); }
+.press:active { transform: scale(0.98); }
+.lift {
+  transition: transform var(--dga-duration-base) var(--dga-easing-out),
+    box-shadow var(--dga-duration-base) var(--dga-easing-out),
+    border-color var(--dga-duration-base) var(--dga-easing-out);
+}
+.lift:hover { transform: translateY(-2px); box-shadow: var(--dga-elevation-2); }
+
+@media (prefers-reduced-motion: reduce) {
+  .motion-reveal { animation: none !important; }
+  .motion-live, .motion-skeleton { animation: none !important; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    /* Staggered entrances must not hold content back when motion is off. */
+    animation-delay: 0ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
@@ -1423,6 +3752,19 @@ legend {
 /* --- print --------------------------------------------------------------- */
 
 @media print {
+  /* Paper has no scroll and no time: every entrance is printed in its end state. */
+  .motion-rise,
+  .motion-fade,
+  .motion-reveal,
+  .motion-mark,
+  .motion-draw,
+  .motion-grow-x,
+  .motion-grow-y {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+
   .app-header,
   .rail,
   .skip-link,

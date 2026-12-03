@@ -3,45 +3,89 @@
    Every text pair here is verified >=4.5:1 and every component boundary >=3:1
    by src/a11y/contrast.test.ts, which also checks this file against palette.ts. */
 
+/* Self-hosted faces, same origin (CSP font-src 'self'). SIL OFL 1.1 - licences beside the files
+   in public/fonts. Variable fonts: one file per family and style. `swap` so text is never
+   invisible while a face loads. */
+@font-face {
+  font-family: "Geist";
+  src: url("/fonts/geist-variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Geist Mono";
+  src: url("/fonts/geist-mono-variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Newsreader";
+  src: url("/fonts/newsreader-opsz.woff2") format("woff2");
+  font-weight: 200 800;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Newsreader";
+  src: url("/fonts/newsreader-opsz-italic.woff2") format("woff2");
+  font-weight: 200 800;
+  font-style: italic;
+  font-display: swap;
+}
+
 :root,
 [data-theme="light"] {
   color-scheme: light;
 
   /* --- surfaces and ink (off-white bg, white surfaces, midnight-blue type) --- */
-  --dga-color-bg: #F7F8FA;
+  --dga-color-bg: #FAFAF7;
   --dga-color-surface: #FFFFFF;
-  --dga-color-surface-sunken: #EEF1F6;
-  --dga-color-ink: #0E1B33;
-  --dga-color-ink-muted: #475569;
-  --dga-color-ink-subtle: #5A6B82;
+  --dga-color-surface-sunken: #F4F4F0;
+  --dga-color-ink: #111318;
+  --dga-color-ink-muted: #50545D;
+  --dga-color-ink-subtle: #666A73;
   --dga-color-ink-on-accent: #FFFFFF;
 
   /* --- boundaries: -subtle is decorative, -default/-strong carry meaning (>=3:1) --- */
-  --dga-color-border-subtle: #D7DEE8;
-  --dga-color-border: #6B7A90;
-  --dga-color-border-strong: #475569;
+  --dga-color-border-subtle: #E6E6E1;
+  --dga-color-border: #858891;
+  --dga-color-border-strong: #5E626B;
 
   /* --- brand: vivid blue, pale blue, violet/blue logo accent --- */
-  --dga-color-accent: #1B4FD8;
-  --dga-color-accent-soft: #E3ECFF;
-  --dga-color-accent-ink-on-soft: #1B4FD8;
+  --dga-color-accent: #1D4ED8;
+  --dga-color-accent-soft: #EEF2FD;
+  --dga-color-accent-ink-on-soft: #1D4ED8;
   --dga-color-brand-accent: #4C3BCF;
-  --dga-color-focus: #0B2FA8;
+  --dga-color-focus: #1D4ED8;
+
+  /* --- the document as an object: a paper sheet, the highlighter that marks a cited passage,
+         and the anchor colour that stays legible ON paper (the theme accent may not). --- */
+  --dga-color-paper: #FFFFFF;
+  --dga-color-paper-ink: #111318;
+  --dga-color-paper-muted: #4A4E57;
+  --dga-color-mark: #FCEFA8;
+  --dga-color-mark-ink: #111318;
+  --dga-color-anchor-on-paper: #1D4ED8;
+  /* --- primary action: solid ink, not a brand colour - blue is reserved for anchors --- */
+  --dga-color-primary: #111318;
+  --dga-color-on-primary: #FFFFFF;
 
   /* --- severity --- */
-  --dga-color-severity-info: #475569;
+  --dga-color-severity-info: #50545D;
   --dga-color-severity-low: #0E7490;
   --dga-color-severity-medium: #8A4B00;
   --dga-color-severity-high: #B42318;
   --dga-color-severity-critical: #9F1239;
 
   /* --- run state (contracts Run.state) --- */
-  --dga-color-status-queued: #475569;
-  --dga-color-status-running: #1B4FD8;
+  --dga-color-status-queued: #50545D;
+  --dga-color-status-running: #1D4ED8;
   --dga-color-status-awaiting-review: #8A4B00;
   --dga-color-status-completed: #166534;
   --dga-color-status-failed: #B42318;
-  --dga-color-status-cancelled: #475569;
+  --dga-color-status-cancelled: #50545D;
 
   /* --- section support (contracts SectionStatus). unsupported is a finding:
          it is the only one rendered as a solid fill. --- */
@@ -55,8 +99,8 @@
   --dga-color-support-unsupported-on-fill: #FFFFFF;
 
   /* --- sensitivity (contracts Sensitivity) --- */
-  --dga-color-sensitivity-public: #475569;
-  --dga-color-sensitivity-internal: #1B4FD8;
+  --dga-color-sensitivity-public: #50545D;
+  --dga-color-sensitivity-internal: #1D4ED8;
   --dga-color-sensitivity-confidential: #6B21A8;
   --dga-color-sensitivity-sensitive: #9F1239;
 
@@ -70,47 +114,56 @@
          contact shadow plus a wide ambient one - so a card reads as lifted
          rather than outlined by a grey halo. --- */
   --dga-elevation-0: none;
-  --dga-elevation-1: 0 1px 1px rgb(14 27 51 / 4%), 0 2px 4px rgb(14 27 51 / 4%);
-  --dga-elevation-2: 0 1px 2px rgb(14 27 51 / 5%), 0 4px 12px rgb(14 27 51 / 7%);
-  --dga-elevation-3: 0 2px 4px rgb(14 27 51 / 6%), 0 12px 32px rgb(14 27 51 / 10%);
+  --dga-elevation-1: 0 1px 2px rgb(17 19 24 / 6%);
+  --dga-elevation-2: 0 1px 2px rgb(17 19 24 / 5%), 0 8px 24px rgb(17 19 24 / 7%);
+  --dga-elevation-3: 0 2px 4px rgb(17 19 24 / 6%), 0 16px 40px rgb(17 19 24 / 10%);
   /* A document plane is a physical sheet on the field, not a UI panel. */
-  --dga-elevation-paper: 0 1px 2px rgb(14 27 51 / 8%), 0 10px 30px rgb(14 27 51 / 10%),
-    0 30px 60px rgb(14 27 51 / 6%);
+  --dga-elevation-paper: 0 1px 2px rgb(17 19 24 / 8%), 0 20px 50px rgb(17 19 24 / 10%);
 }
 
 [data-theme="dark"] {
   color-scheme: dark;
 
-  --dga-color-bg: #0B1220;
-  --dga-color-surface: #121B2D;
-  --dga-color-surface-sunken: #0A101C;
-  --dga-color-ink: #E8EDF7;
-  --dga-color-ink-muted: #A8B6CC;
-  --dga-color-ink-subtle: #8E9EB8;
-  --dga-color-ink-on-accent: #0B1220;
+  --dga-color-bg: #0D0E11;
+  --dga-color-surface: #15161A;
+  --dga-color-surface-sunken: #0A0B0D;
+  --dga-color-ink: #EDEDEF;
+  --dga-color-ink-muted: #A4A7AF;
+  --dga-color-ink-subtle: #868A94;
+  --dga-color-ink-on-accent: #0D0E11;
 
-  --dga-color-border-subtle: #27344C;
-  --dga-color-border: #7A8AA3;
-  --dga-color-border-strong: #9AA8BE;
+  --dga-color-border-subtle: #26272D;
+  --dga-color-border: #6E727C;
+  --dga-color-border-strong: #9A9EA8;
 
-  --dga-color-accent: #7FA6FF;
-  --dga-color-accent-soft: #1B2A4A;
-  --dga-color-accent-ink-on-soft: #9CBBFF;
+  --dga-color-accent: #8AB0FF;
+  --dga-color-accent-soft: #1A2236;
+  --dga-color-accent-ink-on-soft: #A9C4FF;
   --dga-color-brand-accent: #AFA2FF;
   --dga-color-focus: #9CC0FF;
 
-  --dga-color-severity-info: #A8B6CC;
+  /* The paper stays paper-coloured in dark: a document is an object on the desk. */
+  --dga-color-paper: #F3F1EA;
+  --dga-color-paper-ink: #16181D;
+  --dga-color-paper-muted: #4A4E57;
+  --dga-color-mark: #F9E58A;
+  --dga-color-mark-ink: #16181D;
+  --dga-color-anchor-on-paper: #1D4ED8;
+  --dga-color-primary: #EDEDEF;
+  --dga-color-on-primary: #0D0E11;
+
+  --dga-color-severity-info: #A4A7AF;
   --dga-color-severity-low: #6FD3E8;
   --dga-color-severity-medium: #F0B964;
   --dga-color-severity-high: #FFA39A;
   --dga-color-severity-critical: #FF9BB0;
 
-  --dga-color-status-queued: #A8B6CC;
-  --dga-color-status-running: #7FA6FF;
+  --dga-color-status-queued: #A4A7AF;
+  --dga-color-status-running: #8AB0FF;
   --dga-color-status-awaiting-review: #F0B964;
   --dga-color-status-completed: #86E0A8;
   --dga-color-status-failed: #FFA39A;
-  --dga-color-status-cancelled: #A8B6CC;
+  --dga-color-status-cancelled: #A4A7AF;
 
   --dga-color-support-supported-ink: #86E0A8;
   --dga-color-support-supported-bg: #0F2318;
@@ -121,8 +174,8 @@
   --dga-color-support-unsupported-fill: #FF9B8E;
   --dga-color-support-unsupported-on-fill: #230406;
 
-  --dga-color-sensitivity-public: #A8B6CC;
-  --dga-color-sensitivity-internal: #7FA6FF;
+  --dga-color-sensitivity-public: #A4A7AF;
+  --dga-color-sensitivity-internal: #8AB0FF;
   --dga-color-sensitivity-confidential: #CFA8FF;
   --dga-color-sensitivity-sensitive: #FF9BB0;
 
@@ -135,23 +188,22 @@
   --dga-elevation-1: 0 1px 1px rgb(0 0 0 / 32%), 0 2px 4px rgb(0 0 0 / 32%);
   --dga-elevation-2: 0 1px 2px rgb(0 0 0 / 36%), 0 4px 12px rgb(0 0 0 / 44%);
   --dga-elevation-3: 0 2px 4px rgb(0 0 0 / 40%), 0 12px 32px rgb(0 0 0 / 52%);
-  --dga-elevation-paper: 0 1px 2px rgb(0 0 0 / 50%), 0 10px 30px rgb(0 0 0 / 46%),
-    0 30px 60px rgb(0 0 0 / 34%);
+  --dga-elevation-paper: 0 1px 2px rgb(0 0 0 / 60%), 0 24px 60px rgb(0 0 0 / 55%);
 }
 
 /* Theme-independent tokens. */
 :root {
-  /* Self-hosted / system stacks only - no CDN, no tracker. Arabic is first class,
-     so the Arabic face is in the same stack rather than a separate stylesheet. */
-  --dga-font-sans: "Inter", "Segoe UI", system-ui, -apple-system, "Noto Sans",
+  /* Self-hosted faces (public/fonts, @font-face at the top of this file) then system fallbacks -
+     no CDN, no tracker: the CSP admits only same-origin fonts. Arabic is first class, so the
+     Arabic faces sit in the same stacks rather than a separate stylesheet.
+     Two voices, deliberately distinct. SERIF is the document speaking: display, passages
+     quoted out of a document, evidence, report prose - which also marks document-derived
+     text at a glance. SANS is the system speaking. MONO is a machine reference. */
+  --dga-font-sans: "Geist", "Inter", "Segoe UI", system-ui, -apple-system, "Noto Sans",
     "Noto Sans Arabic", "Noto Naskh Arabic", "Segoe UI Arabic", sans-serif;
-  /* Two voices, deliberately distinct. SERIF is the document speaking: display,
-     passages quoted out of a document, evidence, report prose - which also marks
-     document-derived text at a glance. SANS is the system speaking. MONO is a
-     machine reference. System faces only: the CSP admits no third-party font. */
-  --dga-font-serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Charter",
-    "Bitstream Charter", Georgia, "Noto Naskh Arabic", "Times New Roman", serif;
-  --dga-font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", "Noto Sans Mono", monospace;
+  --dga-font-serif: "Newsreader", "Iowan Old Style", "Palatino Linotype", Palatino, Georgia,
+    "Noto Naskh Arabic", "Times New Roman", serif;
+  --dga-font-mono: "Geist Mono", ui-monospace, "SFMono-Regular", "JetBrains Mono", "Noto Sans Mono", monospace;
 
   --dga-font-size-2xs: 0.6875rem;
   --dga-font-size-xs: 0.75rem;
@@ -194,7 +246,7 @@
   --dga-space-20: 5rem;
 
   --dga-radius-none: 0;
-  --dga-radius-sm: 3px;
+  --dga-radius-sm: 4px;
   --dga-radius-md: 6px;
   --dga-radius-lg: 10px;
   --dga-radius-xl: 14px;
@@ -213,8 +265,12 @@
   --dga-duration-fast: 120ms;
   --dga-duration-base: 200ms;
   --dga-duration-slow: 320ms;
+  /* Entrances and the citation gesture (highlight sweep, connector draw). */
+  --dga-duration-slower: 600ms;
   --dga-easing-standard: cubic-bezier(0.2, 0, 0.2, 1);
   --dga-easing-emphasized: cubic-bezier(0.2, 0, 0, 1);
+  --dga-easing-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --dga-easing-inout: cubic-bezier(0.65, 0, 0.35, 1);
 
   /* The logo's violet-to-blue accent, composed from the two brand tokens, so it
      carries no new colour and follows the theme. Confined to the mark. */
@@ -237,5 +293,6 @@
     --dga-duration-fast: 0ms;
     --dga-duration-base: 0ms;
     --dga-duration-slow: 0ms;
+    --dga-duration-slower: 0ms;
   }
 }

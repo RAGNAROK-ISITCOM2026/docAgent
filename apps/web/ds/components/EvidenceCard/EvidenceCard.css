@@ -1,9 +1,15 @@
+/* A cited passage on a hairline card: flat, because lift is reserved for paper. */
 .dga-evidence-card {
   display: flex;
   flex-direction: column;
   gap: var(--dga-space-3);
-  padding: var(--dga-space-4);
+  padding-block: var(--dga-space-4);
+  padding-inline: var(--dga-space-5);
+  box-shadow: none;
+  transition: border-color var(--dga-duration-base) var(--dga-easing-out);
 }
+
+.dga-evidence-card:hover { border-color: var(--dga-color-border); }
 
 .dga-evidence-card__head,
 .dga-evidence-card__foot {
@@ -13,23 +19,35 @@
   gap: var(--dga-space-2) var(--dga-space-3);
 }
 
+.dga-evidence-card__head { justify-content: space-between; }
+
 .dga-evidence-card__foot {
-  padding-block-start: var(--dga-space-2);
+  padding-block-start: var(--dga-space-3);
   border-block-start: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
   justify-content: space-between;
 }
 
 .dga-evidence-card__score { font-weight: var(--dga-font-weight-semibold); }
 
+/* The passage is the document speaking, so it is set in the serif. */
 .dga-evidence-card__passage {
   margin: 0;
   /* Logical: the quote bar sits on the reading-start edge in both directions. */
-  padding-inline-start: var(--dga-space-3);
-  border-inline-start: var(--dga-border-width-thick) solid var(--dga-color-accent);
+  padding-inline-start: var(--dga-space-4);
+  border-inline-start: var(--dga-border-width-thick) solid var(--dga-color-border);
   color: var(--dga-color-ink);
-  font-size: var(--dga-font-size-md);
+  font-family: var(--dga-font-serif);
+  font-size: var(--dga-font-size-lg);
   /* Arabic needs the roomier leading; it is safe for Latin too. */
   line-height: var(--dga-line-height-relaxed);
+  transition: border-color var(--dga-duration-base) var(--dga-easing-out);
+}
+
+/* Blue means "the active thing": the bar turns accent only while the card is
+   the one being read or acted on, never at rest. */
+.dga-evidence-card:hover .dga-evidence-card__passage,
+.dga-evidence-card:focus-within .dga-evidence-card__passage {
+  border-inline-start-color: var(--dga-color-accent);
 }
 
 .dga-evidence-card__redacted {

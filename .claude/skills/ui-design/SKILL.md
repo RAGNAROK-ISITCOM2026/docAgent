@@ -8,8 +8,14 @@ description: DocAgent visual language and the shared component set — tokens, l
 Read `packages/ui/README.md` before changing anything visual.
 
 ## Identity
-Off-white background, white surfaces, midnight-blue type, vivid blue and pale blue, with a
-violet-to-blue accent from the DocAgent logo. Light theme is primary. Calm, dense, document-first —
+"Marginalia": built like a critical edition — text in a measure, its apparatus (page, block,
+source, status) in the margin. Light: warm paper ground, white surfaces, near-black ink. Dark:
+near-black ground (not navy), the document stays a paper-coloured sheet. Serif (Newsreader) is
+the document speaking, sans (Geist) the system, mono (Geist Mono) a machine reference. One
+colour, one job: blue = citations, links, the active item; highlighter = a cited passage; status
+colours = state only; the violet-to-blue gradient lives only inside the logo mark. Primary
+buttons are solid ink. No glows, gradient text, glass or decorative textures. Both themes are
+first-class. Motion uses the shared vocabulary in `apps/web/app/globals.css` § motion. Calm, dense, document-first —
 this is a tool people read in for hours.
 
 ## Tokens

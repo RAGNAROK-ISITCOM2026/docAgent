@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { SectionStatusBadge } from "@/components/ui";
+import { CitationLink, SectionStatusBadge } from "@/components/ui";
 import { Composer } from "./Composer";
 import { asMessageKey } from "@/lib/sanitize";
 import type { Report, Run } from "@/lib/contracts";
@@ -48,7 +48,7 @@ export function Assistant({
 
       <section className="aside-section">
         <h3 className="aside-heading">{t("assistant.capabilities")}</h3>
-        <ul className="activity">
+        <ul className="activity activity--quiet">
           {CAPABILITIES.map((capability) => (
             <li key={capability}>
               <span className="activity-dot" aria-hidden="true" />
@@ -77,7 +77,7 @@ export function Assistant({
               </li>
             </ul>
             <p>
-              <Link className="dga-button dga-button--sm" href={`/runs/${run.run_id}`}>
+              <Link className="dga-button press" href={`/runs/${run.run_id}`}>
                 {t("run.title")}
               </Link>
             </p>
@@ -104,6 +104,19 @@ export function Assistant({
                       status={section.status}
                       citationCount={section.citations.length}
                     />
+                    {/* Where the finding can be checked. No handler on this surface, so
+                        each is a reference to page and block rather than a jump. */}
+                    {section.citations.length > 0 ? (
+                      <span className="finding-cites">
+                        {section.citations.map((citation, position) => (
+                          <CitationLink
+                            key={`${citation.page_number}-${citation.block_id}-${position}`}
+                            provenance={citation}
+                            compact
+                          />
+                        ))}
+                      </span>
+                    ) : null}
                   </span>
                 </li>
               );
@@ -112,7 +125,7 @@ export function Assistant({
         )}
         {report !== null && run !== null ? (
           <p>
-            <Link className="dga-button dga-button--sm" href={`/review/${run.run_id}`}>
+            <Link className="dga-button press" href={`/review/${run.run_id}`}>
               {t("run.openReview")}
             </Link>
           </p>

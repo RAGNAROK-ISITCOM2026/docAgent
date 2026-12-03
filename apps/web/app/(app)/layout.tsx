@@ -26,41 +26,44 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   if (session === null) redirect("/login");
 
   const nav = [
-    { href: "/workspace", label: t("app.nav.workspace") },
-    { href: "/privacy", label: t("app.nav.privacy") },
+    { href: "/workspace", label: t("app.nav.workspace"), icon: "workspace" },
+    { href: "/privacy", label: t("app.nav.privacy"), icon: "privacy" },
   ] as const;
 
   return (
-    <div className="app-shell">
-      <header className="app-header">
+    <div className="app-shell app-shell--workbench">
+      <div className="rail">
         <Link className="brand" href="/workspace">
           <span className="brand-mark">
             <BrandMark />
           </span>
           <span className="brand-name">{t("app.name")}</span>
         </Link>
-        {/* Presentation preferences, grouped: both write a cookie and re-render, neither
-            carries an identifier, and both stay out of print. */}
-        <div className="header-tools">
-          <ThemeSwitch theme={theme} locale={locale} />
-          <LocaleSwitch locale={locale} />
+        <AppNav label={t("app.nav.label")} items={nav} />
+        <div className="rail-foot">
+          {/* An AI-produced result says so, on every authenticated surface: the rail is the
+              one piece of chrome every one of them shares. */}
+          <p className="rail-disclosure">{t("app.ai.disclosure")}</p>
+          <ul>
+            <li>
+              <Link href="/privacy-notice">{t("app.footer.privacyNotice")}</Link>
+            </li>
+            <li>
+              <Link href="/ai-disclosure">{t("app.footer.aiDisclosure")}</Link>
+            </li>
+          </ul>
         </div>
-      </header>
+      </div>
 
       <div className="app-body">
-        <div className="rail">
-          <AppNav label={t("app.nav.label")} items={nav} />
-          <div className="rail-foot">
-            <ul>
-              <li>
-                <Link href="/privacy-notice">{t("app.footer.privacyNotice")}</Link>
-              </li>
-              <li>
-                <Link href="/ai-disclosure">{t("app.footer.aiDisclosure")}</Link>
-              </li>
-            </ul>
+        <header className="app-header">
+          {/* Presentation preferences, grouped: both write a cookie and re-render, neither
+              carries an identifier, and both stay out of print. */}
+          <div className="header-tools">
+            <ThemeSwitch theme={theme} locale={locale} />
+            <LocaleSwitch locale={locale} />
           </div>
-        </div>
+        </header>
 
         <main id="main" className="app-main">
           {children}

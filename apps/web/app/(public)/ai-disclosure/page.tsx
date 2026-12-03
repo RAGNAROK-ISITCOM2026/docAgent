@@ -7,14 +7,14 @@ export default async function AiDisclosurePage() {
   const activeProvider = null;
 
   return (
-    <article className="stack prose">
+    <article className="stack prose policy">
       <div className="page-head">
         <p className="page-eyebrow">{t("app.footer.aiDisclosure")}</p>
         <h1>{t("public.aiDisclosure.title")}</h1>
       </div>
       <p>{t("public.aiDisclosure.body")}</p>
 
-      <section className="panel stack-tight">
+      <section className="policy-section stack-tight">
         <h2>{t("public.aiDisclosure.provider.title")}</h2>
         <dl className="meta-row">
           <div className="meta-item">

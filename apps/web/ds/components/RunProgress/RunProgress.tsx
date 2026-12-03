@@ -1,6 +1,6 @@
 "use client";
 
-import { useId } from "react";
+import { useId, type CSSProperties } from "react";
 
 import { useI18n } from "../../i18n/index";
 import { uiMessageKeys as k } from "../../i18n/keys";
@@ -78,14 +78,16 @@ export function RunProgress({ state, progress, steps, className }: RunProgressPr
       aria-labelledby={headingId}
       data-state={state}
     >
-      <h3 className="dga-run__heading" id={headingId}>{t(k.run.heading)}</h3>
+      <header className="dga-run__head">
+        <h3 className="dga-run__heading" id={headingId}>{t(k.run.heading)}</h3>
 
-      <p className={`dga-run__state dga-run__state--${state}`}>
-        <span>{stateLabel}</span>
-        {percent === undefined ? null : (
-          <span className="dga-run__percent">{t(k.run.progress, { percent })}</span>
-        )}
-      </p>
+        <p className={`dga-run__state dga-run__state--${state}`}>
+          <span>{stateLabel}</span>
+          {percent === undefined ? null : (
+            <span className="dga-run__percent">{t(k.run.progress, { percent })}</span>
+          )}
+        </p>
+      </header>
 
       <div
         className="dga-progress-track"
@@ -111,22 +113,36 @@ export function RunProgress({ state, progress, steps, className }: RunProgressPr
 
       {steps === undefined || steps.length === 0 ? null : (
         <ol className="dga-run__steps">
-          {steps.map((step) => (
+          {steps.map((step, index) => (
             <li
               key={step.id}
               className={`dga-run-step dga-run-step--${step.state}`}
               data-step-state={step.state}
+              /* Position in the run, read by the stagger and the rule's grow delay. */
+              style={{ "--i": index } as CSSProperties}
             >
-              <StepIcon state={step.state} />
-              <span className="dga-run-step__label">{t(step.labelKey)}</span>
-              {/* The state word, so colour is never the only carrier. */}
-              <span className="dga-run-step__state">
-                <VisuallyHidden>{" — "}</VisuallyHidden>
-                {t(STEP_KEYS[step.state])}
+              {/* The connecting rule; the finished part of the run is drawn in. */}
+              <span className="dga-run-step__rule" aria-hidden="true" />
+              <span className="dga-run-step__index dga-ref" aria-hidden="true">
+                {String(index + 1).padStart(2, "0")}
               </span>
-              {step.attempt === undefined || step.attempt <= 1 ? null : (
-                <span className="dga-ref">{t(k.run.attempt, { attempt: step.attempt })}</span>
-              )}
+              <span className="dga-run-step__marker">
+                <StepIcon state={step.state} />
+              </span>
+              <span className="dga-run-step__body">
+                <span className="dga-run-step__label">{t(step.labelKey)}</span>
+                {/* The state word, so colour is never the only carrier. */}
+                <span className="dga-run-step__state">
+                  <VisuallyHidden>{" — "}</VisuallyHidden>
+                  {t(STEP_KEYS[step.state])}
+                </span>
+              </span>
+              <span className="dga-run-step__meta">
+                <span className="dga-ref">{step.id}</span>
+                {step.attempt === undefined || step.attempt <= 1 ? null : (
+                  <span className="dga-ref">{t(k.run.attempt, { attempt: step.attempt })}</span>
+                )}
+              </span>
             </li>
           ))}
         </ol>

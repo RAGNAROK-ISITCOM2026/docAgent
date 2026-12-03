@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import { formatInteger } from "@/lib/format";
 import type { Document } from "@/lib/contracts";
 import type { Locale } from "@/lib/i18n/config";
@@ -44,7 +45,11 @@ export function Pipeline({
   const total = items.length;
 
   return (
-    <section aria-labelledby="pipeline-title">
+    <section
+      className="motion-rise"
+      style={{ "--i": 1 } as CSSProperties}
+      aria-labelledby="pipeline-title"
+    >
       <h2 id="pipeline-title" className="dga-visually-hidden">
         {t("workspace.list.column.state")}
       </h2>
@@ -64,7 +69,11 @@ export function Pipeline({
               {/* The share is stated in the bar's label, so the bar is never the
                   only carrier. */}
               <span className="pipeline-bar">
-                <span style={{ inlineSize: `${share}%` }} />
+                {/* Grows from the reading edge once the row has arrived. */}
+                <span
+                  className="motion-grow-x"
+                  style={{ inlineSize: `${share}%`, "--d": "320ms" } as CSSProperties}
+                />
               </span>
             </li>
           );

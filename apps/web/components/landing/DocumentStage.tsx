@@ -1,238 +1,94 @@
-"use client";
-
-import { useEffect, useRef } from "react";
-import { animate, stagger } from "motion";
-import * as THREE from "three";
-import { useReducedMotion } from "@/hooks/use-reduced-motion";
+import type { CSSProperties } from "react";
+import { i18n } from "@/lib/i18n";
 
 /**
- * The hero's picture: pages in space, the block a claim came from, and the citation bound to
- * it. It shows the mechanism instead of asserting a value proposition in prose.
+ * The hero's picture: a page, the passage a claim came from, and the citation bound to it. It
+ * shows the mechanism instead of asserting a value proposition in prose.
  *
- * three.js draws the sheets so they have real depth, real parallax and a real light; the
- * citation and its connector stay in the DOM above the canvas, because they carry text and
- * must remain selectable, translatable and legible to a screen reader.
+ * Plain markup, CSS and one inline SVG: no renderer, no canvas, no client JavaScript. Every word
+ * on the sheet is real text, so it stays selectable, translatable and legible to a screen
+ * reader, and it follows the theme and the reading direction from the same stylesheet as the
+ * rest of the page. The sequence uses the shared motion classes, so reduced motion shows the
+ * end state at once.
  *
- * Budget and policy: the renderer is capped at 1.5× DPR and stops entirely when the canvas
- * leaves the viewport or the tab is hidden, so an idle landing page costs no frames. No
- * texture, font or model is fetched — `connect-src 'self'` would refuse it, and the geometry
- * is generated. The sheets carry abstract rules, never sentences: this is an illustration of a
- * document and must not read as a real one, or as an invented one.
+ * The sheet is an illustration of a clause, not a real document: no file is fetched and nothing
+ * here is document-derived, so there is no untrusted content to escape.
  */
-export function DocumentStage({ reference }: { reference: string }) {
-  const mount = useRef<HTMLDivElement>(null);
-  const overlay = useRef<HTMLDivElement>(null);
-  const reduced = useReducedMotion();
 
-  useEffect(() => {
-    const host: HTMLDivElement | null = mount.current;
-    if (host === null) return;
-    const stage = host;
+/** Machine notation, not prose: identical in every locale, as a real reference would be. */
+const SHEET_REF = "supplier-agreement · v3";
+const SHEET_PAGE = "p.4";
+const SHEET_FOLIO = "4 / 12";
 
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 100);
-    camera.position.set(0, 0, 9);
+type Delay = CSSProperties & { "--d"?: string; "--i"?: number; "--len"?: number };
 
-    const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
-    stage.appendChild(renderer.domElement);
-    renderer.domElement.style.inlineSize = "100%";
-    renderer.domElement.style.blockSize = "100%";
-    renderer.domElement.style.display = "block";
-
-    // Colours are read off the live tokens, so the scene follows the theme and never holds a
-    // hex of its own — the same rule the stylesheets follow.
-    const styles = getComputedStyle(document.documentElement);
-    const token = (name: string, fallback: string) =>
-      new THREE.Color((styles.getPropertyValue(name) || fallback).trim());
-
-    const paper = token("--dga-color-surface", "#ffffff");
-    const anchor = token("--dga-color-accent", "#1b4fd8");
-    const edge = token("--dga-color-border-subtle", "#d7dee8");
-
-    const group = new THREE.Group();
-    scene.add(group);
-
-    const sheetGeometry = new THREE.PlaneGeometry(3.1, 4.1);
-
-    // Three sheets, receding. The front one carries the anchored block.
-    const sheets: THREE.Mesh[] = [];
-    for (let i = 0; i < 3; i += 1) {
-      // Flat paper rather than a lit surface: a sheet seen straight on has no
-      // shading to show, and depth comes from the offsets, the outlines and the
-      // receding opacity. It is also one less thing for a 0-GPU host to compute.
-      const mesh = new THREE.Mesh(
-        sheetGeometry,
-        new THREE.MeshBasicMaterial({
-          color: paper,
-          transparent: true,
-          opacity: i === 2 ? 1 : 0.5 + i * 0.2,
-        }),
-      );
-      mesh.position.set(-0.22 * (2 - i), 0.3 * (2 - i), -1.1 * (2 - i));
-      mesh.rotation.z = (2 - i) * 0.035;
-      group.add(mesh);
-      sheets.push(mesh);
-
-      const outline = new THREE.LineSegments(
-        new THREE.EdgesGeometry(sheetGeometry),
-        new THREE.LineBasicMaterial({ color: edge, transparent: true, opacity: 0.8 }),
-      );
-      mesh.add(outline);
-    }
-
-    const front = sheets[2]!;
-
-    // Lines of text on the front sheet, and the one block that is cited.
-    const ruleGeometry = new THREE.PlaneGeometry(1, 0.075);
-    const ruleMaterial = new THREE.MeshBasicMaterial({ color: edge });
-    const widths = [2.3, 2.1, 2.35, 1.5, 0, 2.2, 2.3, 0, 2.25, 1.9, 2.1];
-    widths.forEach((width, index) => {
-      if (width === 0) return;
-      const rule = new THREE.Mesh(ruleGeometry, ruleMaterial);
-      rule.scale.x = width;
-      rule.position.set(-1.25 + width / 2, 1.6 - index * 0.3, 0.01);
-      front.add(rule);
-    });
-
-    // The anchored block: a tinted field with the accent rule on its reading edge.
-    const blockField = new THREE.Mesh(
-      new THREE.PlaneGeometry(2.6, 0.72),
-      new THREE.MeshBasicMaterial({ color: anchor, transparent: true, opacity: 0.12 }),
-    );
-    blockField.position.set(0.05, 0.1, 0.02);
-    front.add(blockField);
-
-    const blockEdge = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.05, 0.72),
-      new THREE.MeshBasicMaterial({ color: anchor }),
-    );
-    blockEdge.position.set(-1.25, 0.1, 0.03);
-    front.add(blockEdge);
-
-    for (const offset of [0.22, -0.08]) {
-      const rule = new THREE.Mesh(
-        ruleGeometry,
-        new THREE.MeshBasicMaterial({ color: anchor, transparent: true, opacity: 0.45 }),
-      );
-      rule.scale.x = offset === 0.22 ? 2.3 : 1.7;
-      rule.position.set(-1.1 + rule.scale.x / 2, 0.1 + offset, 0.04);
-      front.add(rule);
-    }
-
-    // Parallax answers the reader's own movement, so it is welcome. Off for a coarse pointer
-    // and for anyone who asked for less motion.
-    const target = { x: 0, y: 0 };
-    function onPointerMove(event: PointerEvent) {
-      if (reduced || event.pointerType !== "mouse") return;
-      const box = stage.getBoundingClientRect();
-      target.x = ((event.clientX - box.left) / box.width - 0.5) * 0.5;
-      target.y = ((event.clientY - box.top) / box.height - 0.5) * 0.35;
-    }
-    function onPointerLeave() {
-      target.x = 0;
-      target.y = 0;
-    }
-    stage.addEventListener("pointermove", onPointerMove);
-    stage.addEventListener("pointerleave", onPointerLeave);
-
-    function resize() {
-      const { clientWidth, clientHeight } = stage;
-      if (clientWidth === 0 || clientHeight === 0) return;
-      camera.aspect = clientWidth / clientHeight;
-      camera.updateProjectionMatrix();
-      renderer.setSize(clientWidth, clientHeight, false);
-    }
-    resize();
-    const observer = new ResizeObserver(resize);
-    observer.observe(stage);
-
-    // The render loop runs only while the stage is on screen and the tab is visible.
-    let frame = 0;
-    let onScreen = true;
-    const visibility = new IntersectionObserver(
-      ([entry]) => {
-        onScreen = entry?.isIntersecting ?? false;
-        if (onScreen && frame === 0) loop();
-      },
-      { threshold: 0.01 },
-    );
-    visibility.observe(stage);
-
-    function loop() {
-      if (!onScreen || document.hidden) {
-        frame = 0;
-        return;
-      }
-      group.rotation.y += (target.x - group.rotation.y) * 0.06;
-      group.rotation.x += (-target.y - group.rotation.x) * 0.06;
-      renderer.render(scene, camera);
-      frame = requestAnimationFrame(loop);
-    }
-
-    // THE one orchestrated moment: the sheets settle, then the citation is bound to the block.
-    if (!reduced) {
-      let settle = 0;
-      const start = performance.now();
-      const intro = () => {
-        const progress = Math.min((performance.now() - start) / 900, 1);
-        const eased = 1 - Math.pow(1 - progress, 3);
-        sheets.forEach((mesh, index) => {
-          const delay = Math.max(0, Math.min(1, (eased - index * 0.12) / 0.88));
-          mesh.position.z = -1.1 * (2 - index) - (1 - delay) * 3;
-          (mesh.material as THREE.Material).opacity =
-            delay * (index === 2 ? 1 : 0.5 + index * 0.2);
-        });
-        if (progress < 1) settle = requestAnimationFrame(intro);
-      };
-      intro();
-
-      const marks = overlay.current?.querySelectorAll<HTMLElement>("[data-anchor]");
-      if (marks && marks.length > 0) {
-        animate(
-          marks,
-          { opacity: [0, 1], transform: ["translateY(6px)", "translateY(0px)"] },
-          { duration: 0.45, delay: stagger(0.12, { startDelay: 0.75 }) },
-        );
-      }
-
-      loop();
-      return () => {
-        cancelAnimationFrame(settle);
-        cancelAnimationFrame(frame);
-        observer.disconnect();
-        visibility.disconnect();
-        stage.removeEventListener("pointermove", onPointerMove);
-        stage.removeEventListener("pointerleave", onPointerLeave);
-        renderer.dispose();
-        sheetGeometry.dispose();
-        stage.replaceChildren();
-      };
-    }
-
-    // Reduced motion: render one frame and stop. The picture is still there; nothing moves.
-    renderer.render(scene, camera);
-    return () => {
-      cancelAnimationFrame(frame);
-      observer.disconnect();
-      visibility.disconnect();
-      stage.removeEventListener("pointermove", onPointerMove);
-      stage.removeEventListener("pointerleave", onPointerLeave);
-      renderer.dispose();
-      sheetGeometry.dispose();
-      stage.replaceChildren();
-    };
-  }, [reduced]);
+export async function DocumentStage({
+  reference,
+  related,
+}: {
+  reference: string;
+  related?: string;
+}) {
+  const { t } = await i18n();
 
   return (
-    <div className="stage">
-      {/* The canvas is decoration: the claim it illustrates is the heading beside it. */}
-      <div className="stage-canvas" ref={mount} aria-hidden="true" />
-      <div className="stage-overlay" ref={overlay}>
-        <span className="stage-cite" data-anchor>
-          {reference}
-        </span>
-      </div>
-    </div>
+    <figure className="stage" aria-label={t("home.stage.label")}>
+      <article className="stage-sheet motion-rise" style={{ "--i": 2 } as Delay}>
+        <div className="stage-sheet-head">
+          <span dir="ltr">{SHEET_REF}</span>
+          <span dir="ltr">{SHEET_PAGE}</span>
+        </div>
+        <h2 className="stage-sheet-title">{t("home.stage.document")}</h2>
+        <p className="stage-sheet-section">{t("home.stage.section")}</p>
+
+        <div className="stage-sheet-body">
+          <p className="stage-block">
+            <span className="stage-block-id" aria-hidden="true">b-11</span>
+            7.1 {t("home.stage.b11")}
+          </p>
+          <p className="stage-block">
+            <span className="stage-block-id" aria-hidden="true">b-12</span>
+            7.2{" "}
+            <mark className="motion-mark" style={{ "--d": "600ms" } as Delay}>
+              {t("home.stage.b12.marked")}
+            </mark>{" "}
+            {t("home.stage.b12.rest")}
+            {/* Decoration: the note it points at carries the same reference as text. Hidden
+                below the wide layout, where the note sits under the page instead. */}
+            <svg className="stage-connector" viewBox="0 0 116 44" fill="none" aria-hidden="true">
+              <circle className="motion-fade" cx="3" cy="6" r="2.5" style={{ "--d": "1100ms" } as Delay} />
+              <path
+                className="motion-draw"
+                d="M3 6H48C76 6 80 34 116 34"
+                style={{ "--len": 130, "--d": "1150ms", animationDuration: "600ms" } as Delay}
+              />
+            </svg>
+          </p>
+          <p className="stage-block">
+            <span className="stage-block-id" aria-hidden="true">b-13</span>
+            7.3 {t("home.stage.b13")}
+          </p>
+        </div>
+        <div className="stage-sheet-folio" dir="ltr">{SHEET_FOLIO}</div>
+      </article>
+
+      <aside className="stage-note motion-rise" aria-label={t("home.stage.note")} style={{ "--d": "1400ms" } as Delay}>
+        <p className="stage-note-label">{t("home.stage.questionLabel")}</p>
+        <p className="stage-note-question">{t("home.stage.question")}</p>
+        <p className="stage-note-answer">{t("home.stage.answer")}</p>
+        {/* Notation, not prose: the same reference form a real citation chip uses. */}
+        <ul className="stage-cites motion-fade" aria-label={t("home.stage.citations")} style={{ "--d": "1650ms" } as Delay}>
+          <li><span className="stage-cite" dir="ltr">{reference}</span></li>
+          {related === undefined ? null : (
+            <li><span className="stage-cite" dir="ltr">{related}</span></li>
+          )}
+        </ul>
+        {/* State is said in words; the dot only repeats it. */}
+        <p className="stage-review motion-fade" style={{ "--d": "1850ms" } as Delay}>
+          <span className="stage-review-dot" aria-hidden="true" />
+          {t("home.stage.review")}
+        </p>
+      </aside>
+    </figure>
   );
 }

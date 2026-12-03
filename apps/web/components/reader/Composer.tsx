@@ -92,7 +92,7 @@ export function Composer({ documentId, locale }: { documentId: string; locale: L
           {subject.length}/{MAX}
         </span>
         <button
-          className="dga-button dga-button--primary dga-button--sm"
+          className="dga-button dga-button--primary press"
           type="submit"
           disabled={pending || tooLong || subject.trim().length === 0}
         >

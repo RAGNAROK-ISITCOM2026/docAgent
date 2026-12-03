@@ -150,14 +150,28 @@ control primitives, and two resets would fight.
 
 ### The landing hero
 
-`components/landing/DocumentStage.tsx` draws the page stack with three.js: real depth, real
-parallax, one orchestrated settle on load. It is confined to `/` by code splitting — that route
-carries 172 kB, every authenticated route stays at ~132 kB, so the 3D never loads where people
-work. The renderer is capped at 1.5× DPR and stops when the canvas leaves the viewport or the
-tab is hidden; it fetches no texture, font or model (`connect-src 'self'` would refuse one) and
-reads its colours off the live tokens. Under `prefers-reduced-motion` it draws one static frame
-and stops. The sheets carry abstract rules, never sentences: it is an illustration of a
-document and must not read as a real or invented one.
+`components/landing/DocumentStage.tsx` is a server component: plain markup and one inline SVG,
+no WebGL and no client JavaScript (`/` now carries ~109 kB first load). It shows the product's
+core gesture once on load, in about 2.5 s: a paper sheet, one sentence swept by the highlighter
+(`motion-mark`), a connector drawn into the margin (`motion-draw`), and a margin note with the
+question, the answer and its `p.4 / b-12` citations. Under 1100px the note drops below the sheet
+and the connector is hidden; under `prefers-reduced-motion` everything renders in its end state.
+Unlike the previous three.js stage, the sheet carries sentences (a sample supplier agreement,
+all from the i18n catalog under `home.stage.*`) so the citation has something to resolve to.
+
+### Motion
+
+One vocabulary in `app/globals.css` § motion, shared by every screen: `motion-rise` /
+`motion-fade` (staggered entrances via `--i`), `motion-mark`, `motion-draw`, `motion-grow-x/-y`,
+`motion-live` (live state only), `motion-skeleton` (loading), `motion-reveal` (scroll-driven
+where supported), `press`, `lift`. Durations are tokens that collapse to 0 ms under
+`prefers-reduced-motion`; print renders every animation in its end state.
+
+### Fonts
+
+Geist, Geist Mono and Newsreader are self-hosted in `public/fonts` (SIL OFL 1.1, licences beside
+the files) and declared with `@font-face` at the top of `ds/tokens/tokens.css`; the CSP admits
+only same-origin fonts. Arabic falls back to the Noto Arabic faces in the same stacks.
 
 ### The reader and the assistant
 

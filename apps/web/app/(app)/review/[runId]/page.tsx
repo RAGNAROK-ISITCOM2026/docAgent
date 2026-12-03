@@ -47,13 +47,24 @@ export default async function ReviewPage({
   }
 
   return (
-    <div className="stack">
-      <div className="page-head">
+    <div className="review-page">
+      <div className="page-head review-head motion-rise">
         <h1>{t("review.title")}</h1>
       </div>
 
       {run.ok && run.data.review_required ? (
-        <p className="notice">{t("run.reviewRequired")}</p>
+        <p className="review-policy motion-fade">
+          <svg viewBox="0 0 16 16" aria-hidden="true" className="review-glyph">
+            <path
+              d="M8 1.75l5.25 2v4c0 3.1-2.2 5.4-5.25 6.5C4.95 13.15 2.75 10.85 2.75 7.75v-4z"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinejoin="round"
+            />
+          </svg>
+          {t("run.reviewRequired")}
+        </p>
       ) : null}
 
       <ReportView
@@ -61,12 +72,13 @@ export default async function ReviewPage({
         baseline={baseline?.ok ? baseline.data : null}
         locale={locale}
         dir={directionOf(locale)}
-      />
-
-      <DecisionForm
-        runId={runId}
-        locale={locale}
-        canReview={viewer?.can.review === true}
+        rail={
+          <DecisionForm
+            runId={runId}
+            locale={locale}
+            canReview={viewer?.can.review === true}
+          />
+        }
       />
     </div>
   );

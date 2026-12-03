@@ -5,26 +5,33 @@
   color: var(--dga-color-ink);
 }
 
+/* Hairline ledger rather than stacked cards: one rule between rows, so the
+   comparison reads like the apparatus around it. */
 .dga-diff__list {
   margin: var(--dga-space-3) 0 0;
   padding: 0;
   list-style: none;
   display: flex;
   flex-direction: column;
-  gap: var(--dga-space-2);
+  border-block-start: var(--dga-border-width-thin) solid var(--dga-color-border-strong);
 }
 
 .dga-diff-row {
   display: flex;
   flex-direction: column;
   gap: var(--dga-space-2);
-  padding: var(--dga-space-3);
-  background-color: var(--dga-color-surface);
-  border: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
-  border-radius: var(--dga-radius-md);
+  padding-block: var(--dga-space-4);
+  padding-inline: var(--dga-space-4) 0;
+  background-color: transparent;
+  border: 0;
+  border-block-end: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
   /* The change marker rides the reading-start edge in both directions. */
-  border-inline-start-width: var(--dga-border-width-finding);
-  border-inline-start-color: var(--dga-color-border);
+  border-inline-start: var(--dga-border-width-thick) solid transparent;
+}
+
+.dga-diff-row:focus-visible {
+  outline: var(--dga-focus-ring-width) solid var(--dga-color-focus);
+  outline-offset: calc(-1 * var(--dga-focus-ring-width));
 }
 
 .dga-diff-row__gutter {
@@ -34,6 +41,12 @@
   gap: var(--dga-space-2);
   font-size: var(--dga-font-size-xs);
   font-weight: var(--dga-font-weight-semibold);
+}
+
+.dga-diff-row__gutter .dga-ref {
+  margin-inline-start: auto;
+  font-weight: var(--dga-font-weight-regular);
+  color: var(--dga-color-ink-subtle);
 }
 
 .dga-diff-row__marker {
@@ -56,18 +69,22 @@
   display: flex;
   flex-direction: column;
   gap: var(--dga-space-1);
-  padding: var(--dga-space-2);
-  border-radius: var(--dga-radius-sm);
-  background-color: var(--dga-color-surface-sunken);
-  font-size: var(--dga-font-size-sm);
+  padding-block: var(--dga-space-2);
+  padding-inline: var(--dga-space-3);
+  border-inline-start: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+  border-radius: 0;
+  background-color: transparent;
+  font-family: var(--dga-font-serif);
+  font-size: var(--dga-font-size-md);
   line-height: var(--dga-line-height-relaxed);
 }
 
+/* Sentence-case apparatus label, not a tracked banner. */
 .dga-diff-side__label {
-  font-size: var(--dga-font-size-2xs);
-  font-weight: var(--dga-font-weight-bold);
-  letter-spacing: var(--dga-letter-spacing-wide);
-  color: var(--dga-color-ink-muted);
+  font-family: var(--dga-font-sans);
+  font-size: var(--dga-font-size-xs);
+  font-weight: var(--dga-font-weight-medium);
+  color: var(--dga-color-ink-subtle);
 }
 
 .dga-diff-row__actions {
@@ -97,7 +114,10 @@
 
 /* Body text stays ink; only the gutter is tinted, so the passage keeps its
    4.5:1 against the side background. */
-.dga-diff-row .dga-untrusted-text { color: var(--dga-color-ink); }
+.dga-diff-row .dga-untrusted-text {
+  color: var(--dga-color-ink);
+  font-family: inherit;
+}
 
 /* The change word is the non-colour carrier of direction: keep it readable at
    small size and never let a translation be clipped. */

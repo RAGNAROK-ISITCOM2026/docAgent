@@ -1,7 +1,10 @@
 "use client";
 
+import type { CSSProperties } from "react";
 import Link from "next/link";
 import { RunProgressTimeline, type RunState, type RunStep, type RunStepState } from "@/components/ui";
+// Icons are not re-exported by components/ui.ts; the glyph comes from the design system directly.
+import { LockIcon } from "@/ds";
 import { useRunStream } from "@/hooks/use-run-stream";
 import { translator } from "@/lib/i18n/client";
 import type { Locale } from "@/lib/i18n/config";
@@ -53,10 +56,12 @@ export function RunProgressPanel({ run, locale }: { run: Run; locale: Locale }) 
   const last = view.steps.at(-1);
 
   return (
-    <section className="stack" aria-labelledby="run-title">
-      <div className="page-head">
-        <h2 id="run-title">{t("run.title")}</h2>
-        <div className="row">
+    <section className="stack run-view" aria-labelledby="run-title">
+      <div className="page-head run-head motion-rise">
+        <h2 id="run-title" className="run-title">
+          {t("run.title")}
+        </h2>
+        <div className="run-status-line">
           {/* The connection state is stated in words: a silent stream is not
               "loading". It needs no label - the word is the whole message. */}
           <span className={`dga-chip stream-${status}`} role="status" aria-live="polite">
@@ -72,19 +77,27 @@ export function RunProgressPanel({ run, locale }: { run: Run; locale: Locale }) 
       </div>
 
       {view.gapDetected ? <p className="blocked">{t("run.stream.gap")}</p> : null}
-      {run.review_required ? <p className="notice">{t("run.reviewRequired")}</p> : null}
+      {/* The human-review gate is policy, not progress: it carries a lock so it
+          reads as a stop even without its colour. */}
+      {run.review_required ? (
+        <div className="run-gate motion-rise" style={{ "--i": 1 } as CSSProperties}>
+          <LockIcon className="dga-icon run-gate__icon" />
+          <p>{t("run.reviewRequired")}</p>
+        </div>
+      ) : null}
       {view.approvalRequired ? (
-        <p className="notice" role="status">
-          {t("run.approvalRequired")}
-        </p>
+        <div className="run-gate motion-rise" role="status" style={{ "--i": 1 } as CSSProperties}>
+          <LockIcon className="dga-icon run-gate__icon" />
+          <p>{t("run.approvalRequired")}</p>
+        </div>
       ) : null}
 
       {steps.length === 0 ? (
-        <div className="state-card">
+        <div className="state-card motion-rise" style={{ "--i": 2 } as CSSProperties}>
           <p className="muted">{t("run.stream.noEvents")}</p>
         </div>
       ) : (
-        <div className="panel">
+        <div className="panel run-timeline motion-rise" style={{ "--i": 2 } as CSSProperties}>
           <RunProgressTimeline
             state={state}
             steps={steps}
@@ -100,7 +113,7 @@ export function RunProgressPanel({ run, locale }: { run: Run; locale: Locale }) 
       ) : null}
 
       <p>
-        <Link className="dga-button dga-button--primary" href={`/review/${run.run_id}`}>
+        <Link className="dga-button dga-button--primary press" href={`/review/${run.run_id}`}>
           {t("run.openReview")}
         </Link>
       </p>

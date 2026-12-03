@@ -39,8 +39,18 @@ export function DecisionForm({
   const router = useRouter();
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
 
+  const reviewerOnly = (
+    <p className="review-decision__lock">
+      <svg viewBox="0 0 16 16" aria-hidden="true" className="review-glyph">
+        <rect x="3" y="7" width="10" height="7" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+        <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      </svg>
+      {t("review.decision.forbidden")}
+    </p>
+  );
+
   if (!canReview) {
-    return <p className="notice">{t("review.decision.forbidden")}</p>;
+    return <div className="review-decision review-decision--locked">{reviewerOnly}</div>;
   }
 
   async function submit(decision: ReviewDecision) {
@@ -70,10 +80,8 @@ export function DecisionForm({
   }
 
   return (
-    <section className="panel stack" aria-labelledby="decision-title">
-      <div className="section-head">
-        <h3 id="decision-title">{t("review.decision.title")}</h3>
-      </div>
+    <section className="review-decision" aria-labelledby="decision-title">
+      <h2 id="decision-title" className="review-rail__title">{t("review.decision.title")}</h2>
 
       <ReviewActions
         reasons={REASONS}
@@ -89,6 +97,8 @@ export function DecisionForm({
           {phase.kind === "error" ? t(phase.messageKey) : null}
         </p>
       </div>
+
+      {reviewerOnly}
     </section>
   );
 }
