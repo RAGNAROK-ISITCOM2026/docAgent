@@ -1,0 +1,247 @@
+# infra/observability/prometheus/rules/api.rules.yaml
+#
+# API plane: availability, error rate, auth/ACL refusal spikes, quota refusals, privacy jobs.
+#
+# STATUS: written, never loaded. No Prometheus server exists and api exposes no /metrics.
+#
+# ---------------------------------------------------------------------------------------------
+# DELIBERATELY ABSENT: an API latency alert.
+#
+# infra/capacity/thresholds.md section 7 records that NO latency target exists anywhere in this
+# repository -- API_P95_READ_MS, API_P95_WRITE_MS and WS_FIRST_EVENT_P95_MS are all
+# TODO(measure). A latency alert without a measured target either never fires or fires
+# constantly, and inventing a round number here would hide the gap instead of showing it.
+#
+# Add DocAgentApiLatencyP95High only after scripts/load-test.sh has run on the target VPS and
+# the targets are filled in. docs/runbooks/README.md lists an "API P95" alert whose threshold
+# does not yet exist; that inconsistency is known and tracked, not papered over.
+# ---------------------------------------------------------------------------------------------
+#
+# Label discipline: `http.route` is the ROUTE TEMPLATE, never a resolved path -- a resolved path
+# carries a document_id and would create one series per document. `error_code` is a typed code
+# from packages/contracts, never an exception message. No unbounded label appears here.
+
+groups:
+
+  - name: docagent-api-availability
+    interval: 15s
+    rules:
+
+      - alert: DocAgentApiDown
+        expr: up{job="api"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          service: api
+        annotations:
+          summary: 'api is down -- the request path is unavailable'
+          description: >-
+            CPU priority goes to the API by design (cpu_shares 2048, twice any other unit). If
+            api is down while workers run, check whether a worker breached its memory row and
+            took the host with it.
+          runbook: docs/runbooks/04-api-memory-pressure.md
+
+      - alert: DocAgentEdgeAuthDown
+        expr: up{job="edge-auth"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          service: edge-auth
+        annotations:
+          summary: 'edge-auth is down -- nothing is reachable from the internet'
+          description: >-
+            edge-auth is the only unit that publishes a port. With it down the platform is fully
+            offline, which is an outage and not a security event.
+
+  - name: docagent-api-errors
+    interval: 15s
+    rules:
+
+      - alert: DocAgentApiErrorRateHigh
+        expr: >-
+          sum(rate(docagent_http_requests_total{status_class="5xx"}[5m]))
+            / sum(rate(docagent_http_requests_total[5m])) > 0.05
+        for: 10m
+        labels:
+          severity: critical
+          service: api
+        annotations:
+          summary: '5xx rate above 5% of requests'
+          description: >-
+            Server-side failures, not client refusals. Quota and back-pressure refusals are
+            429-class and are counted separately on purpose -- a refusal is the system working.
+
+      - alert: DocAgentApiErrorRateElevated
+        expr: >-
+          sum(rate(docagent_http_requests_total{status_class="5xx"}[5m]))
+            / sum(rate(docagent_http_requests_total[5m])) > 0.01
+        for: 30m
+        labels:
+          severity: warning
+          service: api
+        annotations:
+          summary: '5xx rate above 1% of requests for 30 minutes'
+
+      - alert: DocAgentUpstreamTimeouts
+        expr: increase(docagent_upstream_timeouts_total[15m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Upstream timeouts to {{ $labels.service }}'
+          description: >-
+            A timeout never degrades into acceptance. An antivirus timeout means the document
+            stays in quarantine; a provider timeout fails the run with a typed error and there
+            is NO automatic fallback to another provider.
+
+  # ------------------------------------------------------------- security signals
+  # These are the alerts the "security & audit" dashboard reads. They are counts of
+  # REFUSALS -- the system working -- so a spike is a signal about the caller, not a fault.
+  - name: docagent-api-security
+    interval: 15s
+    rules:
+
+      - alert: DocAgentAuthDeniedSpike
+        expr: >-
+          sum(rate(docagent_auth_denied_total[5m]))
+            > 3 * sum(rate(docagent_auth_denied_total[1h] offset 1h))
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Authentication denials tripled against the previous hour'
+          description: >-
+            Per-IP rate limits at the edge are 10 login attempts/minute. A spike past that
+            baseline suggests credential stuffing. Note the limiter only works if
+            "userland-proxy": false is set on the host, or every client looks like one address.
+          runbook: docs/runbooks/00-escalation-and-oncall.md
+
+      # An ACL refusal is correct behaviour. A SPIKE is either a broken client or
+      # someone enumerating another tenant's documents.
+      - alert: DocAgentAclRefusalSpike
+        expr: >-
+          sum(rate(docagent_acl_refused_total[5m]))
+            > 3 * sum(rate(docagent_acl_refused_total[1h] offset 1h))
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'ACL refusals tripled against the previous hour'
+          description: >-
+            The ACL and tenant filter are checked before every read, retrieval, export and
+            approval, and the results are re-checked after. A refusal spike is investigated as a
+            possible enumeration attempt.
+          runbook: docs/runbooks/08-suspected-cross-tenant-leak.md
+
+      # A cross-tenant access that SUCCEEDS must be impossible. One is an incident.
+      - alert: DocAgentCrossTenantAccessObserved
+        expr: increase(docagent_cross_tenant_access_total[5m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: 'A cross-tenant access was observed -- treat as a breach until disproven'
+          description: >-
+            Composite foreign keys plus row-level security FORCEd on every table should make
+            this unreachable. If it fires, the predicate or the RLS policy has a hole.
+          runbook: docs/runbooks/08-suspected-cross-tenant-leak.md
+
+      - alert: DocAgentPlatformAdminContentAccess
+        expr: increase(docagent_platform_admin_content_access_total[5m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: 'platform_admin accessed tenant content'
+          description: >-
+            platform_admin has no tenant content access by default. Each occurrence must match a
+            tenant-authorized, time-boxed, logged exception. If it does not, it is an incident.
+
+      - alert: DocAgentToolCallRejectedSpike
+        expr: increase(docagent_tool_calls_rejected_total[15m]) > 10
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Tool Broker rejected more than 10 calls in 15 minutes'
+          description: >-
+            Retrieved document content and RAG passages are untrusted data. A burst of rejected
+            calls can indicate prompt injection attempting a tool outside the allowlist.
+
+  - name: docagent-api-quotas
+    interval: 30s
+    rules:
+
+      # A refusal is the contract working: "we did not take this job" is recoverable,
+      # "we took it and lost it" is not. Volume still matters.
+      - alert: DocAgentQuotaRefusalsHigh
+        expr: increase(docagent_tenant_quota_rejections_total[1h]) > 50
+        labels:
+          severity: warning
+        annotations:
+          summary: 'A tenant hit quota refusals more than 50 times in an hour'
+          description: >-
+            Caps are 50 MB upload, 500 pages, 1800s duration. Sustained refusal is a
+            conversation with the tenant about their plan, not a reason to raise the cap quietly.
+
+  # ----------------------------------------------------------------- privacy jobs
+  # Never report "erased" without proof. A stuck erasure leaves a request open with
+  # access blocked, which is a user-visible obligation with a legal clock on it.
+  - name: docagent-privacy
+    interval: 60s
+    rules:
+
+      - alert: DocAgentErasureJobStuck
+        expr: >-
+          docagent_erasure_jobs{state="in_progress"} > 0
+            and changes(docagent_erasure_jobs[1h]) == 0
+        for: 1h
+        labels:
+          severity: critical
+        annotations:
+          summary: 'An erasure job has not progressed in an hour'
+          description: >-
+            A failed store leaves the request open and access blocked. Absence of proof is a
+            failure, never an unverified success.
+          runbook: docs/runbooks/10-erasure-job-stuck.md
+
+      - alert: DocAgentErasureVerificationFailed
+        expr: increase(docagent_erasure_verification_failures_total[1h]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: 'An erasure verification query returned a non-zero residual count'
+          description: >-
+            Every erasure target has a count-only verification query whose expected result is 0.
+            Non-zero means data the subject asked to have erased is still present.
+          runbook: docs/runbooks/10-erasure-job-stuck.md
+
+      - alert: DocAgentRetentionPurgeFailed
+        expr: increase(docagent_retention_purge_failures_total[24h]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: 'A retention purge sweep failed'
+          description: >-
+            Data past its retention is held with no retention basis. Same class of problem as a
+            residual backup archive.
+
+      - alert: DocAgentRightsRequestAging
+        expr: docagent_rights_requests_open_age_days > 25
+        labels:
+          severity: warning
+        annotations:
+          summary: 'An open rights request is {{ $value }} days old'
+          description: >-
+            GDPR response deadlines are a legal clock, not a backlog metric. 25 days warns
+            before the one-month limit.
+          runbook: docs/runbooks/10-erasure-job-stuck.md
+
+      - alert: DocAgentQuarantineBacklog
+        expr: >-
+          docagent_documents_quarantined > 0
+            and changes(docagent_documents_quarantined[6h]) == 0
+        for: 6h
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Documents have been stuck in quarantine for 6 hours'
+          description: >-
+            Antivirus unavailable means the document STAYS in quarantine -- fail closed. A
+            standing backlog usually means the scanner is down, not that the files are malicious.

@@ -1,0 +1,249 @@
+# infra/observability/prometheus/rules/vps.rules.yaml
+#
+# Host capacity, per-unit memory, disk, backup health and collector health.
+#
+# STATUS: written, never loaded. No Prometheus server exists and no target exposes /metrics.
+# These rules have not been unit-tested against sample data.
+#
+# Every threshold is READ FROM a committed number, never invented here:
+#   free-RAM floor 1024 MiB            -> infra/capacity/budget.md section 1
+#   per-unit mem_limit rows            -> infra/capacity/budget.md section 2
+#   backup schedule / size floors      -> infra/backup/scope.md sections 3-4
+#   30-day retention                   -> infra/backup/retention.md section 1
+#
+# No alert here carries a label outside infra/observability/allowlist.json. Annotations name
+# units, paths and counts only: no filename, no object key, no tenant name, no subject.
+
+groups:
+
+  # ----------------------------------------------------------------- host capacity
+  - name: docagent-host
+    interval: 30s
+    rules:
+
+      # The floor is the whole capacity contract. Below it, the kernel starts choosing
+      # victims instead of us -- see budget.md's oom_score_adj ordering.
+      - alert: DocAgentFreeRamBelowFloor
+        expr: node_memory_MemAvailable_bytes < 1024 * 1024 * 1024
+        for: 5m
+        labels:
+          severity: critical
+          service: alloy
+        annotations:
+          summary: 'Free system RAM below the 1024 MiB floor'
+          description: >-
+            Available RAM has been under the contract floor for 5 minutes. The kill order is
+            alloy, then worker-ocr, then worker-agent. Do not raise a mem_limit to fix this:
+            re-derive the table (budget.md section 4) or move a component off-VPS.
+          runbook: docs/runbooks/04-api-memory-pressure.md
+
+      # Warn before the floor, so there is time to act rather than react.
+      - alert: DocAgentFreeRamApproachingFloor
+        expr: node_memory_MemAvailable_bytes < 1280 * 1024 * 1024
+        for: 15m
+        labels:
+          severity: warning
+          service: alloy
+        annotations:
+          summary: 'Free system RAM within 256 MiB of the floor'
+          runbook: docs/runbooks/04-api-memory-pressure.md
+
+      - alert: DocAgentCpuSaturated
+        expr: >-
+          (1 - avg without (cpu, mode) (rate(node_cpu_seconds_total{mode="idle"}[5m]))) > 0.90
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Host CPU above 90% for 15 minutes'
+          description: >-
+            cpu_shares gives api twice any other unit's weight; sustained saturation means the
+            oversubscription in budget.md section 2 is no longer theoretical.
+
+  # ------------------------------------------------------- per-unit memory vs budget
+  - name: docagent-unit-memory
+    interval: 30s
+    rules:
+
+      # A unit over its own budget row is a move-off-VPS trigger (budget.md section 5)
+      # when it persists. 80% is the warning, 100% is the breach.
+      - alert: DocAgentUnitMemoryOverBudget
+        expr: >-
+          docagent_unit_memory_rss_bytes / on (service) docagent_unit_memory_limit_bytes > 1.0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Unit {{ $labels.service }} is over its budgeted mem_limit'
+          description: >-
+            Peak RSS above the budget.md section 2 row. Sustained for 7 days at normal load this
+            is a move-off-VPS trigger. Record the measurement before changing a limit.
+          runbook: docs/runbooks/04-api-memory-pressure.md
+
+      - alert: DocAgentUnitMemoryNearBudget
+        expr: >-
+          docagent_unit_memory_rss_bytes / on (service) docagent_unit_memory_limit_bytes > 0.80
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Unit {{ $labels.service }} above 80% of its budgeted mem_limit'
+
+      # memswap_limit == mem_limit everywhere, so the limit produces a clean OOM kill with a
+      # log line. That kill is the signal; it must never pass unnoticed.
+      - alert: DocAgentUnitOOMKilled
+        expr: increase(docagent_unit_oom_kills_total[15m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Unit {{ $labels.service }} was OOM-killed'
+          description: >-
+            Swap is disabled per container by design, so hitting mem_limit is a kill, not a
+            slowdown. Re-derive the limit from a measured peak; do not raise it blind.
+
+  # ------------------------------------------------------------------------ disk
+  - name: docagent-disk
+    interval: 60s
+    rules:
+
+      - alert: DocAgentDiskLow
+        expr: >-
+          node_filesystem_avail_bytes{fstype!~"tmpfs|overlay"}
+            / node_filesystem_size_bytes{fstype!~"tmpfs|overlay"} < 0.15
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Filesystem {{ $labels.mountpoint }} below 15% free'
+          description: >-
+            The single VersityGW volume is a single point of failure and also needs room for a
+            second full copy during a restore (infra/backup/restore/runbook.md section 6).
+
+      - alert: DocAgentDiskCritical
+        expr: >-
+          node_filesystem_avail_bytes{fstype!~"tmpfs|overlay"}
+            / node_filesystem_size_bytes{fstype!~"tmpfs|overlay"} < 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Filesystem {{ $labels.mountpoint }} below 5% free'
+
+      # 90-day projection is the move-off-VPS rule, stated numerically in budget.md section 5.
+      - alert: DocAgentDiskFillsWithin90Days
+        expr: >-
+          predict_linear(node_filesystem_avail_bytes{fstype!~"tmpfs|overlay"}[7d], 90 * 24 * 3600) < 0
+        for: 6h
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Filesystem {{ $labels.mountpoint }} projects to fill within 90 days'
+          runbook: docs/runbooks/14-move-qdrant-or-observability.md
+
+  # --------------------------------------------------------------- backup health
+  # Silence is treated as failure (infra/backup/README.md section 3). A scope that reports
+  # nothing is alerting, not idle.
+  - name: docagent-backup
+    interval: 60s
+    rules:
+
+      - alert: DocAgentBackupMissed
+        expr: >-
+          time() - docagent_backup_last_success_timestamp_seconds > 26 * 3600
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'No successful backup for scope {{ $labels.scope }} in 26 hours'
+          description: >-
+            Schedule is daily (infra/backup/scope.md section 4); 26h allows one window to slip
+            without flapping. An absent backup is a data-loss risk, not a cosmetic gap.
+          runbook: docs/runbooks/02-restore-from-backup.md
+
+      - alert: DocAgentBackupVerifyFailed
+        expr: increase(docagent_backup_verify_failures_total[1h]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Archive verification failed for scope {{ $labels.scope }}'
+          description: >-
+            An unverified archive is not a backup. The run is FAILED, never "taken".
+
+      - alert: DocAgentBackupSizeAnomaly
+        expr: >-
+          docagent_backup_archive_bytes < on (scope) docagent_backup_archive_min_bytes
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Archive for scope {{ $labels.scope }} is below its size floor'
+          description: >-
+            Floors are in infra/backup/scope.md section 3. At the floor is suspicious; below it
+            is a failure.
+
+      - alert: DocAgentBackupExpiryResidual
+        expr: docagent_backup_expiry_residual_count > 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: '{{ $value }} archive(s) survived their retention window'
+          description: >-
+            An archive past its 30-day retention is personal data held with no retention basis.
+            This is a privacy failure, not a cost one. See infra/backup/retention.md section 3.
+
+      - alert: DocAgentRestoreDrillStale
+        expr: >-
+          time() - docagent_restore_drill_last_pass_timestamp_seconds > 90 * 24 * 3600
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: 'No passing restore drill in 90 days'
+          description: >-
+            A restore procedure with no dated drill entry is treated as broken
+            (infra/backup/restore/drill-log.md).
+          runbook: docs/runbooks/02-restore-from-backup.md
+
+  # ------------------------------------------------------------ collector health
+  # The collector is the first thing the kernel kills (oom_score_adj 800). Losing telemetry
+  # must be visible, or the absence of alerts reads as health.
+  - name: docagent-collector
+    interval: 30s
+    rules:
+
+      - alert: DocAgentCollectorDown
+        expr: up{job="alloy"} == 0
+        for: 5m
+        labels:
+          severity: critical
+          service: alloy
+        annotations:
+          summary: 'Alloy collector is down -- every other alert here is now unreliable'
+          description: >-
+            With the collector down, no alert in this file can fire for the right reason. Treat
+            an alert-quiet period during a collector outage as unmonitored, never as healthy.
+
+      - alert: DocAgentCollectorDroppingRecords
+        expr: increase(otelcol_processor_dropped_log_records_total[15m]) > 0
+        labels:
+          severity: warning
+          service: alloy
+        annotations:
+          summary: 'Collector dropped records due to backpressure or queue limits'
+          description: >-
+            Distinct from allowlist drops, which are intentional and not counted here. This is
+            telemetry loss from a 192 MiB cap: lower an interval, never raise the cap past budget.
+
+      - alert: DocAgentCollectorExportFailing
+        expr: increase(otelcol_exporter_send_failed_log_records_total[15m]) > 0
+        for: 15m
+        labels:
+          severity: warning
+          service: alloy
+        annotations:
+          summary: 'Collector cannot ship to the external stack'
+          description: >-
+            Exporters default to loopback so a mis-deploy ships nowhere rather than somewhere
+            unvetted. If no external stack is configured yet, this firing is expected and is the
+            honest signal that observability is a known gap.
+          runbook: docs/runbooks/14-move-qdrant-or-observability.md

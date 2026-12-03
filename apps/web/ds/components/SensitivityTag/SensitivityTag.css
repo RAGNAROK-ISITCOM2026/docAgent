@@ -1,0 +1,18 @@
+.dga-sensitivity { border-radius: var(--dga-radius-md); }
+
+.dga-sensitivity__fallback {
+  font-weight: var(--dga-font-weight-regular);
+  font-style: italic;
+  /* Logical, so the gap sits after the label in both LTR and RTL. */
+  margin-inline-start: var(--dga-space-1);
+}
+
+.dga-sensitivity--public { color: var(--dga-color-sensitivity-public); }
+.dga-sensitivity--internal { color: var(--dga-color-sensitivity-internal); }
+.dga-sensitivity--confidential { color: var(--dga-color-sensitivity-confidential); }
+
+.dga-sensitivity--sensitive {
+  color: var(--dga-color-sensitivity-sensitive);
+  border-width: var(--dga-border-width-thick);
+  font-weight: var(--dga-font-weight-bold);
+}

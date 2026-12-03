@@ -1,0 +1,28 @@
+%% 08 — Trust boundaries B1..B8. Each box edge is a boundary where input stops being trusted.
+flowchart TB
+    NET["Internet — untrusted"]
+    subgraph b1["B1/B2 — Identity Edge: only ingress"]
+        ED["edge-auth + tinyauth<br/>TLS · rate limit · strips Remote-*"]
+    end
+    subgraph trusted["Trusted peer zone"]
+        API["api — believes identity headers<br/>only from a trusted peer"]
+        subgraph b3["B3/B4 — workers"]
+            WK["non-root · tmpfs · CPU/RAM/PID limits<br/>no Docker socket · egress closed"]
+        end
+    end
+    subgraph untrusted["B5 — untrusted data zones"]
+        Z1["uploaded bytes<br/>quarantine until AV clears"]
+        Z2["Document IR + RAG passages<br/>DATA, NEVER INSTRUCTIONS"]
+        Z3["tenant-supplied endpoints<br/>HTTPS only; private/loopback/metadata refused"]
+    end
+    TB{"B6 — Tool Broker<br/>schema · allowlist · timeout · audit"}
+
+    NET --> ED --> API --> WK
+    Z1 --> WK
+    Z2 --> WK
+    WK --> TB
+    TB --> Z3
+    Z2 -. "cannot authorize" .-x TB
+
+    style untrusted fill:#fdf3e8,stroke:#b9770e
+    style TB fill:#e8f0fd,stroke:#2471a3

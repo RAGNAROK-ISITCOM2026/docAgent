@@ -1,0 +1,428 @@
+{
+  "__comment": [
+    "DocAgent dashboard 1/6 - VPS health. P0.",
+    "",
+    "STATUS: written, never rendered. No Prometheus server and no target exposes /metrics,",
+    "so every panel is currently 'No data'. That is the honest state: an empty panel means",
+    "unmeasured, NEVER healthy. The first row says so on the dashboard itself, because an",
+    "operator reading green-by-absence is exactly the failure this project refuses.",
+    "",
+    "Answers one question: is the capacity contract (8 GB / 4 vCPU / 0 GPU, >= 1 GB free)",
+    "being honoured, and which unit is breaking it?",
+    "",
+    "No panel carries a label outside infra/observability/allowlist.json. Nothing here is",
+    "per-person: there is no user panel, no per-user table, no activity ranking.",
+    "This profile is NOT high availability - no redundancy, no failover, no quorum. The",
+    "text panel says that too, so no dashboard implies otherwise."
+  ],
+  "uid": "docagent-vps-health",
+  "title": "DocAgent / 1. VPS health",
+  "tags": ["docagent", "p0", "capacity"],
+  "timezone": "utc",
+  "editable": false,
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-6h", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "datasource",
+        "type": "datasource",
+        "query": "prometheus",
+        "current": {},
+        "hide": 0
+      }
+    ]
+  },
+  "panels": [
+    {
+      "type": "text",
+      "title": "Read this first",
+      "gridPos": { "h": 4, "w": 24, "x": 0, "y": 0 },
+      "options": {
+        "mode": "markdown",
+        "content": "**An empty panel means unmeasured, not healthy.** No baseline has been recorded on the target VPS: `infra/capacity/probe-log.md` holds only `unmeasured` records taken on a development machine. Limits in `infra/capacity/budget.md` are *allocations*, not observations.\n\n**This profile is not high availability.** No redundancy, no failover, no quorum. A VPS reboot is an outage, and the single VersityGW volume is a single point of failure.\n\n**No API latency panel exists** - `infra/capacity/thresholds.md` section 7 records that no latency target has been measured. A chart without a target invites a guess."
+      }
+    },
+
+    {
+      "type": "stat",
+      "title": "Free system RAM (floor: 1024 MiB)",
+      "description": "The capacity contract's hard floor. Below it the kernel chooses victims instead of us.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 6, "w": 6, "x": 0, "y": 4 },
+      "targets": [
+        { "refId": "A", "expr": "node_memory_MemAvailable_bytes", "legendFormat": "available" }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "noValue": "unmeasured",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "orange", "value": 1073741824 },
+              { "color": "green", "value": 1342177280 }
+            ]
+          }
+        }
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background" }
+    },
+    {
+      "type": "timeseries",
+      "title": "Free system RAM over time",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 6, "w": 12, "x": 6, "y": 4 },
+      "targets": [
+        { "refId": "A", "expr": "node_memory_MemAvailable_bytes", "legendFormat": "available" }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "noValue": "unmeasured",
+          "custom": { "fillOpacity": 10 },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 1073741824 }
+            ]
+          }
+        }
+      },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } }
+    },
+    {
+      "type": "stat",
+      "title": "Host CPU used",
+      "description": "4 vCPU. The CPU table oversubscribes to 6.5 deliberately; cpu_shares resolve contention with api at twice any other unit's weight.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 6, "w": 6, "x": 18, "y": 4 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "1 - avg without (cpu, mode) (rate(node_cpu_seconds_total{mode=\"idle\"}[5m]))"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "max": 1,
+          "min": 0,
+          "noValue": "unmeasured",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 0.75 },
+              { "color": "red", "value": 0.9 }
+            ]
+          }
+        }
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } }
+    },
+
+    {
+      "type": "row",
+      "title": "Per-unit memory against its budget row",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 10 },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "type": "bargauge",
+      "title": "RSS / mem_limit per unit",
+      "description": "Ratio against the unit's row in infra/capacity/budget.md section 2. Over 1.0 sustained 7 days at normal load is a move-off-VPS trigger.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 11 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "docagent_unit_memory_rss_bytes / on (service) docagent_unit_memory_limit_bytes",
+          "legendFormat": "{{service}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "max": 1.2,
+          "min": 0,
+          "noValue": "unmeasured",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 0.8 },
+              { "color": "red", "value": 1.0 }
+            ]
+          }
+        }
+      },
+      "options": { "displayMode": "gradient", "reduceOptions": { "calcs": ["max"] } }
+    },
+    {
+      "type": "timeseries",
+      "title": "Per-unit RSS",
+      "description": "Peak, not average. budget.md section 4 re-derives each limit as ceil(peak RSS x 1.3) rounded to 64m.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 11 },
+      "targets": [
+        { "refId": "A", "expr": "docagent_unit_memory_rss_bytes", "legendFormat": "{{service}}" }
+      ],
+      "fieldConfig": {
+        "defaults": { "unit": "bytes", "noValue": "unmeasured", "custom": { "fillOpacity": 5 } }
+      },
+      "options": { "legend": { "displayMode": "table", "placement": "right", "calcs": ["max"] } }
+    },
+    {
+      "type": "stat",
+      "title": "OOM kills (24h)",
+      "description": "memswap_limit == mem_limit everywhere, so hitting a limit is a clean kill with a log line. Kill order by design: alloy, worker-ocr, worker-agent.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 5, "w": 8, "x": 0, "y": 20 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "increase(docagent_unit_oom_kills_total[24h])",
+          "legendFormat": "{{service}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "unmeasured",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 1 }
+            ]
+          }
+        }
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } }
+    },
+
+    {
+      "type": "row",
+      "title": "Disk and growth",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 25 },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "type": "bargauge",
+      "title": "Filesystem free",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 26 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "node_filesystem_avail_bytes{fstype!~\"tmpfs|overlay\"} / node_filesystem_size_bytes{fstype!~\"tmpfs|overlay\"}",
+          "legendFormat": "{{mountpoint}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "max": 1,
+          "min": 0,
+          "noValue": "unmeasured",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "orange", "value": 0.15 },
+              { "color": "green", "value": 0.3 }
+            ]
+          }
+        }
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } }
+    },
+    {
+      "type": "timeseries",
+      "title": "Days until full (projected, 7d trend)",
+      "description": "A projection under 90 days is a move-off-VPS trigger (budget.md section 5).",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 26 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "node_filesystem_avail_bytes{fstype!~\"tmpfs|overlay\"} / clamp_min(-deriv(node_filesystem_avail_bytes{fstype!~\"tmpfs|overlay\"}[7d]) * 86400, 1)",
+          "legendFormat": "{{mountpoint}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "d",
+          "noValue": "unmeasured",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "orange", "value": 90 },
+              { "color": "green", "value": 180 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Backup archive size per scope",
+      "description": "Size floors in infra/backup/scope.md section 3 are anomaly floors, not targets. Below the floor is a failure.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 26 },
+      "targets": [
+        { "refId": "A", "expr": "docagent_backup_archive_bytes", "legendFormat": "{{scope}}" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "bytes", "noValue": "unmeasured" } }
+    },
+
+    {
+      "type": "row",
+      "title": "Backup and restore health",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 33 },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "type": "stat",
+      "title": "Hours since last successful backup",
+      "description": "Silence is treated as failure. Alert fires past 26h (one window may slip).",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 6, "w": 8, "x": 0, "y": 34 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(time() - docagent_backup_last_success_timestamp_seconds) / 3600",
+          "legendFormat": "{{scope}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "h",
+          "noValue": "never run",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 24 },
+              { "color": "red", "value": 26 }
+            ]
+          }
+        }
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } }
+    },
+    {
+      "type": "stat",
+      "title": "Days since last passing restore drill",
+      "description": "A restore procedure with no dated drill entry is treated as BROKEN. infra/backup/restore/drill-log.md is empty.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 6, "w": 8, "x": 8, "y": 34 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(time() - docagent_restore_drill_last_pass_timestamp_seconds) / 86400"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "d",
+          "noValue": "never drilled - procedure treated as broken",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 60 },
+              { "color": "red", "value": 90 }
+            ]
+          }
+        }
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } }
+    },
+    {
+      "type": "stat",
+      "title": "Archives surviving retention (must be 0)",
+      "description": "An archive past its 30-day retention is personal data held with no retention basis - a privacy failure, not a cost one.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 6, "w": 8, "x": 16, "y": 34 },
+      "targets": [{ "refId": "A", "expr": "docagent_backup_expiry_residual_count" }],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "unmeasured",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 1 }
+            ]
+          }
+        }
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background" }
+    },
+
+    {
+      "type": "row",
+      "title": "Collector health - if this is down, nothing above is reliable",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 40 },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "type": "stat",
+      "title": "Alloy up",
+      "description": "oom_score_adj 800 makes the collector the first process the kernel kills. An alert-quiet period during a collector outage is unmonitored, never healthy.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 6, "w": 8, "x": 0, "y": 41 },
+      "targets": [{ "refId": "A", "expr": "up{job=\"alloy\"}" }],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "unmeasured",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": { "text": "DOWN", "color": "red" },
+                "1": { "text": "up", "color": "green" }
+              }
+            }
+          ]
+        }
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background" }
+    },
+    {
+      "type": "timeseries",
+      "title": "Records dropped by backpressure (not allowlist drops)",
+      "description": "Allowlist drops are intentional and not counted. This is telemetry loss from the 192 MiB cap: lower an interval, never raise the cap past budget.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 6, "w": 8, "x": 8, "y": 41 },
+      "targets": [
+        { "refId": "A", "expr": "rate(otelcol_processor_dropped_log_records_total[5m])" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short", "noValue": "unmeasured" } }
+    },
+    {
+      "type": "timeseries",
+      "title": "Export failures to the external stack",
+      "description": "Exporters default to loopback so a mis-deploy ships nowhere rather than somewhere unvetted. Firing with no external stack configured is the honest signal that observability is a known gap.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 6, "w": 8, "x": 16, "y": 41 },
+      "targets": [
+        { "refId": "A", "expr": "rate(otelcol_exporter_send_failed_log_records_total[5m])" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short", "noValue": "unmeasured" } }
+    }
+  ]
+}

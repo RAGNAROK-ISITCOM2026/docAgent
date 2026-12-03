@@ -1,0 +1,99 @@
+{
+  "$comment": [
+    "THE single definition of every field permitted to enter telemetry. Services import this",
+    "file; the collector enforces it. A field that is not named here never leaves the VPS.",
+    "",
+    "Dropping unknown fields (rather than redacting known-bad ones) is deliberate: a new field",
+    "added upstream is withheld by default instead of leaking until someone notices.",
+    "",
+    "This file is DATA, not documentation. The prose, the rationale and the JSON log schema are",
+    "in alloy/allowlist.md. The drop mechanics are in alloy/redaction.md.",
+    "",
+    "Adding a field is a reviewed change requiring: the field name, why it is needed, proof it",
+    "cannot carry content, and its cardinality class. There is no runtime override and no",
+    "environment variable that widens this list in production."
+  ],
+  "version": 1,
+  "contract": "docagent.telemetry.allowlist/v1",
+  "status": "specified - never enforced against a running service",
+
+  "forbidden_always": {
+    "$comment": "Not a denylist applied after the allowlist - these are named so a reviewer can refuse an addition request on sight. The allowlist alone is the enforcement.",
+    "categories": [
+      "api key, token, password, cookie, session id, authorization header",
+      "document content or any excerpt of it",
+      "prompt text, LLM response text, user question text",
+      "filename, original upload name, object key, bucket path containing a document id",
+      "email address, phone number, postal address, national identifier",
+      "full name, free-text user input of any kind",
+      "raw request body, query parameter values, stack trace frames carrying locals",
+      "tenant display name, document title"
+    ],
+    "not_disableable_in_production": true
+  },
+
+  "cardinality_classes": {
+    "bounded": "Fixed, enumerable set known at build time. Safe as a metric label.",
+    "bounded_by_contract": "Grows only with signed tenants. Permitted as a metric label ONLY on the metrics listed in metric_label_exceptions, never combined with another non-bounded label.",
+    "unbounded": "One value per request, job or run. NEVER a metric label. Log and span attributes only."
+  },
+
+  "fields": {
+    "tenant_id":         { "type": "string", "cardinality": "bounded_by_contract", "logs": true, "spans": true, "metrics": "exceptions_only", "note": "Opaque id. Never the tenant's display name." },
+    "user_ref":          { "type": "string", "cardinality": "unbounded", "logs": true, "spans": true, "metrics": false, "note": "Pseudonym, pseudonymized AT THE EMISSION POINT, never here. The mapping lives in PostgreSQL and is removed on erasure." },
+    "job_id":            { "type": "string", "cardinality": "unbounded", "logs": true, "spans": true, "metrics": false },
+    "run_id":            { "type": "string", "cardinality": "unbounded", "logs": true, "spans": true, "metrics": false },
+    "correlation_id":    { "type": "string", "cardinality": "unbounded", "logs": true, "spans": true, "metrics": false },
+    "service":           { "type": "string", "cardinality": "bounded", "logs": true, "spans": true, "metrics": true, "enum": ["web", "edge-auth", "api", "worker-ocr", "worker-agent", "worker-github-docs", "migrations", "alloy", "backup"] },
+    "severity":          { "type": "string", "cardinality": "bounded", "logs": true, "spans": true, "metrics": false, "enum": ["debug", "info", "warn", "error", "fatal"] },
+    "event":             { "type": "string", "cardinality": "bounded", "logs": true, "spans": false, "metrics": false, "note": "Enumerated event code, never a free-text message. See alloy/allowlist.md section 3." },
+    "status":            { "type": "string", "cardinality": "bounded", "logs": true, "spans": true, "metrics": true, "enum": ["ok", "denied", "refused", "timeout", "failed", "quarantined", "needs_review", "suspended", "not_applicable"] },
+    "error_code":        { "type": "string", "cardinality": "bounded", "logs": true, "spans": true, "metrics": true, "note": "Typed code from packages/contracts. Never an exception message." },
+    "count":             { "type": "int",    "cardinality": "bounded", "logs": true, "spans": true, "metrics": false },
+    "duration_ms":       { "type": "int",    "cardinality": "bounded", "logs": true, "spans": true, "metrics": false },
+    "http.route":        { "type": "string", "cardinality": "bounded", "logs": true, "spans": true, "metrics": true, "note": "The ROUTE TEMPLATE (/api/v1/documents/{document_id}), never the resolved path. A resolved path carries an id; a template does not." },
+    "http.status_code":  { "type": "int",    "cardinality": "bounded", "logs": true, "spans": true, "metrics": true },
+    "queue":             { "type": "string", "cardinality": "bounded", "logs": true, "spans": true, "metrics": true, "enum": ["docagent.ocr", "docagent.agent", "docagent.export", "docagent.privacy"] },
+    "node":              { "type": "string", "cardinality": "bounded", "logs": true, "spans": true, "metrics": true, "note": "Workflow/graph node name, from a fixed set." },
+    "model":             { "type": "string", "cardinality": "bounded", "logs": false, "spans": true, "metrics": true, "note": "Provider model identifier. Bounded by the provider registry." },
+    "tokens_in":         { "type": "int",    "cardinality": "bounded", "logs": false, "spans": true, "metrics": false },
+    "tokens_out":        { "type": "int",    "cardinality": "bounded", "logs": false, "spans": true, "metrics": false },
+    "cost_micros":       { "type": "int",    "cardinality": "bounded", "logs": false, "spans": true, "metrics": false, "note": "Integer micros. Never a float, never a currency string." }
+  },
+
+  "metric_label_exceptions": {
+    "$comment": "The ONLY metrics permitted to carry tenant_id as a label. Each is required for a per-tenant budget or quota decision that cannot be made from an aggregate. Adding a metric here requires naming the decision it supports.",
+    "allowed": [
+      "docagent_provider_cost_micros_total",
+      "docagent_provider_budget_consumed_ratio",
+      "docagent_tenant_quota_rejections_total",
+      "docagent_queue_backpressure_active"
+    ],
+    "rule": "A metric in this list carries tenant_id plus AT MOST one other bounded label. tenant_id x http.route, tenant_id x model, or tenant_id x node is forbidden: the product is unbounded."
+  },
+
+  "llm_span": {
+    "$comment": "Spec 10 and the project rule: an LLM trace carries identifiers, model, token count, duration, cost and error code - NOTHING else. Enumerated separately so a test can assert the exact set.",
+    "permitted_attributes": ["tenant_id", "user_ref", "job_id", "run_id", "correlation_id", "service", "model", "tokens_in", "tokens_out", "duration_ms", "cost_micros", "error_code"],
+    "assertion": "A unit test MUST fail if an LLM span carries any attribute outside this list, and specifically if it carries any key matching /prompt|response|completion|message|content|text|question/i."
+  },
+
+  "log_body": {
+    "$comment": "The log record body is dropped outright by the collector (alloy/config.alloy). Structured fields carry everything permitted; a free-text body is where content leaks in practice.",
+    "dropped": true
+  },
+
+  "aggregation_floor": {
+    "$comment": "Spec 08A-I and 13: user-activity and agentic metrics are aggregated only, never per person.",
+    "min_population": 5,
+    "rule": "A user-activity metric computed over fewer than min_population distinct subjects is not emitted. No per-employee scoring, ranking or comparison, ever."
+  },
+
+  "retention_days": {
+    "$comment": "Mirrors db/schema/retention.md. Telemetry is NOT a long-term store.",
+    "logs": 30,
+    "traces": 30,
+    "metrics": 30,
+    "audit_and_security_log": 365
+  }
+}

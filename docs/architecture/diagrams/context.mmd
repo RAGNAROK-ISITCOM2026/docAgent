@@ -1,0 +1,35 @@
+%% 01 — System context. LOGICAL relations only: an arrow is a dependency, never a timeline.
+%% Status: specified + partly implemented. Nothing deployed.
+flowchart TB
+    subgraph people["Actors"]
+        U["reader / editor / reviewer<br/>auditor / tenant_admin"]
+        PA["platform_admin<br/>(no tenant content by default)"]
+        OP["Operator (SSH)"]
+        SVC["Machine client (service_id)"]
+    end
+
+    subgraph vps["One VPS — 8 GB / 4 vCPU / 0 GPU"]
+        EDGE["Identity Edge<br/>TLS, Tinyauth, header hygiene"]
+        CORE["Web/BFF · API & Policy · Realtime<br/>workers · data stores · Alloy"]
+    end
+
+    subgraph ext["External"]
+        LLM["LLM providers<br/>only if tenant-activated"]
+        EMB["Embedding providers (P2)"]
+        AV["Antivirus<br/>unavailable ⇒ quarantine"]
+        BK["Off-host backup"]
+        OBS["External Grafana/Loki (P3 option)"]
+        GH["GitHub Documentation<br/>disabled by default"]
+    end
+
+    U --> EDGE
+    PA --> EDGE
+    SVC --> EDGE
+    OP -.-> vps
+    EDGE --> CORE
+    CORE --> LLM
+    CORE --> EMB
+    CORE --> AV
+    CORE --> BK
+    CORE -.-> OBS
+    CORE -.-> GH

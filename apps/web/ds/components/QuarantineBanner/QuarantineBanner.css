@@ -1,0 +1,48 @@
+.dga-quarantine {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--dga-space-3);
+  padding: var(--dga-space-4);
+  border: var(--dga-border-width-thick) solid var(--dga-color-severity-high);
+  border-radius: var(--dga-radius-lg);
+  background-color: var(--dga-color-surface);
+  color: var(--dga-color-ink);
+}
+
+.dga-quarantine__icon {
+  /* Match the title's optical size rather than the body text. */
+  font-size: var(--dga-font-size-xl);
+  color: var(--dga-color-severity-high);
+  margin-block-start: 2px;
+}
+
+.dga-quarantine__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dga-space-1);
+}
+
+.dga-quarantine__title {
+  margin: 0;
+  font-size: var(--dga-font-size-md);
+  font-weight: var(--dga-font-weight-bold);
+  color: var(--dga-color-severity-high);
+}
+
+.dga-quarantine__text {
+  margin: 0;
+  font-size: var(--dga-font-size-sm);
+  line-height: var(--dga-line-height-relaxed);
+}
+
+/* An infected or unverified-encryption hold is the harder stop. */
+.dga-quarantine[data-reason="infected"],
+.dga-quarantine[data-reason="encryption_unverified"] {
+  border-color: var(--dga-color-severity-critical);
+}
+.dga-quarantine[data-reason="infected"] .dga-quarantine__title,
+.dga-quarantine[data-reason="infected"] .dga-quarantine__icon,
+.dga-quarantine[data-reason="encryption_unverified"] .dga-quarantine__title,
+.dga-quarantine[data-reason="encryption_unverified"] .dga-quarantine__icon {
+  color: var(--dga-color-severity-critical);
+}

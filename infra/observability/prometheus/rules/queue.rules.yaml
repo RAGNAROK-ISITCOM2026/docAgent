@@ -1,0 +1,180 @@
+# infra/observability/prometheus/rules/queue.rules.yaml
+#
+# Queue depth, back-pressure, DLQ growth, consumer lag, job duration.
+#
+# STATUS: written, never loaded. No Prometheus server exists and RabbitMQ exposes nothing yet.
+#
+# Thresholds are READ FROM infra/capacity/thresholds.md, never invented here:
+#   QUEUE_BACKPRESSURE_THRESHOLD   200 messages per job queue   (section 1)
+#   RABBITMQ_MAX_QUEUE_LENGTH      1000 messages (hard limit)   (section 1)
+#   OCR_MAX_DURATION_SECONDS       1800                         (section 2)
+#   AGENT_RUN_TIMEOUT_SECONDS      600                          (section 2)
+#   Job retry attempts             3, then DLQ                  (section 4)
+#
+# thresholds.md section 7 notes that 200 is a generous ceiling that should come DOWN once
+# pages-per-minute is measured. These rules must be re-derived in the same change.
+#
+# `queue` is a bounded label (4 values); `tenant_id` appears only on the backpressure metric
+# listed in allowlist.json metric_label_exceptions. No unbounded label anywhere.
+
+groups:
+
+  - name: docagent-queue-depth
+    interval: 15s
+    rules:
+
+      # 200 is the politeness threshold: the platform stops ACCEPTING work here.
+      # Reaching it is normal under load; staying there is a capacity problem.
+      - alert: DocAgentQueueBackpressureActive
+        expr: docagent_queue_backpressure_active == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Back-pressure active on {{ $labels.queue }} for 5 minutes'
+          description: >-
+            api is refusing new jobs with a typed 429-class error naming the queue and a retry
+            hint. This is the designed behaviour, not a fault -- but sustained refusal means
+            arrival rate exceeds throughput. With worker-ocr at concurrency 1, 200 queued
+            documents is already hours of backlog.
+          runbook: docs/runbooks/03-ocr-queue-saturation.md
+
+      - alert: DocAgentQueueDepthHigh
+        expr: docagent_queue_messages_ready > 200
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Queue {{ $labels.queue }} above the back-pressure threshold (200)'
+          runbook: docs/runbooks/03-ocr-queue-saturation.md
+
+      # 1000 is the survival limit: RabbitMQ itself starts rejecting and messages
+      # dead-letter instead of consuming the 384 MiB budget.
+      - alert: DocAgentQueueNearHardLimit
+        expr: docagent_queue_messages_ready > 800
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Queue {{ $labels.queue }} within 20% of the 1000-message hard limit'
+          description: >-
+            Above 1000, RabbitMQ rejects and dead-letters. Shed load or add consumers now; do
+            not raise the limit, which would trade a queue problem for an OOM.
+          runbook: docs/runbooks/03-ocr-queue-saturation.md
+
+      # Never silently let the queue grow. A monotonic rise with no drain is the shape
+      # that precedes an incident.
+      - alert: DocAgentQueueGrowingUndrained
+        expr: >-
+          deriv(docagent_queue_messages_ready[30m]) > 0
+            and docagent_queue_messages_delivered_rate == 0
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Queue {{ $labels.queue }} is growing with zero delivery'
+          description: >-
+            Messages arriving, nothing consuming. Check the worker is running, healthy, and that
+            its prefetch is not stuck on an in-flight message.
+
+  - name: docagent-dlq
+    interval: 30s
+    rules:
+
+      # A growing DLQ is an alert, not a normal state (thresholds.md section 1).
+      - alert: DocAgentDlqGrowing
+        expr: increase(docagent_dlq_messages_total[1h]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Dead-letter queue {{ $labels.queue }} grew in the last hour'
+          description: >-
+            A message reaches the DLQ after 3 retries with exponential backoff, or after its
+            24h TTL. Each DLQ message is a job a user believes was accepted. Triage, never
+            purge blind.
+          runbook: docs/runbooks/05-rabbitmq-dlq-triage.md
+
+      - alert: DocAgentDlqBacklog
+        expr: docagent_dlq_messages > 50
+        for: 30m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Dead-letter queue {{ $labels.queue }} holds {{ $value }} messages'
+          runbook: docs/runbooks/05-rabbitmq-dlq-triage.md
+
+  - name: docagent-consumers
+    interval: 30s
+    rules:
+
+      - alert: DocAgentNoConsumer
+        expr: docagent_queue_consumers == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Queue {{ $labels.queue }} has no consumer'
+          description: >-
+            Jobs accepted into a queue nobody reads will expire to the DLQ after 24h. Either the
+            worker is down or it never subscribed.
+
+      # OCR concurrency is 1 and prefetch is 1 by capacity contract, not by tuning. A
+      # worker holding more than one unacked message means the setting was lost.
+      - alert: DocAgentOcrPrefetchViolation
+        expr: docagent_queue_messages_unacked{queue="docagent.ocr"} > 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'worker-ocr holds more than one unacknowledged message'
+          description: >-
+            OCR_CONCURRENCY and RABBITMQ_PREFETCH are both pinned to 1 in compose.yaml. More
+            than one in flight means the peak RAM assumption behind worker-ocr's 1536m row no
+            longer holds.
+
+      # Heartbeat age must exceed the longest single page batch, or a healthy worker is
+      # killed mid-job (thresholds.md section 2).
+      - alert: DocAgentWorkerHeartbeatStale
+        expr: >-
+          time() - docagent_worker_heartbeat_timestamp_seconds > 120
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Worker {{ $labels.service }} heartbeat older than 120s'
+          description: >-
+            WORKER_HEARTBEAT_MAX_AGE_SECONDS is 120 while OCR_MAX_DURATION_SECONDS is 1800.
+            That is only safe because the worker loop touches the heartbeat PER PAGE. If this
+            fires on a healthy long file, raise the max age -- do not weaken the probe.
+
+  - name: docagent-job-duration
+    interval: 30s
+    rules:
+
+      - alert: DocAgentOcrJobOverDurationCap
+        expr: docagent_ocr_job_duration_seconds > 1800
+        labels:
+          severity: warning
+        annotations:
+          summary: 'An OCR job exceeded the 1800s per-file cap'
+          description: >-
+            OCR_MAX_DURATION_SECONDS is the cap worker-ocr enforces. Exceeding it means the cap
+            is not being applied, not that the file was large.
+
+      - alert: DocAgentAgentRunOverTimeout
+        expr: docagent_agent_run_duration_seconds > 600
+        labels:
+          severity: warning
+        annotations:
+          summary: 'An agent run exceeded AGENT_RUN_TIMEOUT_SECONDS (600s)'
+
+      - alert: DocAgentJobRetriesExhausted
+        expr: increase(docagent_job_retries_exhausted_total[1h]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Jobs exhausted their 3 retries on {{ $labels.queue }}'
+          description: >-
+            Retry is 3 attempts, exponential backoff 30s base capped at 10 min, then DLQ --
+            never an infinite loop.
+          runbook: docs/runbooks/05-rabbitmq-dlq-triage.md

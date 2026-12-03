@@ -1,0 +1,28 @@
+%% 02 — Component map. LOGICAL relations only: an arrow is a dependency, never a timeline.
+%% Status: components built per 03-logical-services.md. Nothing deployed.
+flowchart LR
+    BR["browser"]
+    EDGE["edge-auth<br/>+ tinyauth"]
+    WEB["web<br/>Next.js / BFF"]
+    API["api<br/>API & Policy · Realtime<br/>Documents · LLM GW · Privacy"]
+    OCR["worker-ocr"]
+    AG["worker-agent<br/>orchestrator · agents · rag · export"]
+    PG[("postgres<br/>source of truth")]
+    RD[("redis<br/>cache only, TTL")]
+    MQ[["rabbitmq<br/>references only"]]
+    OBJ[("versitygw<br/>document bytes")]
+
+    BR --> EDGE --> WEB --> API
+    EDGE --> API
+    API --> PG
+    API --> RD
+    API --> OBJ
+    API --> MQ
+    MQ --> OCR
+    MQ --> AG
+    OCR --> PG
+    OCR --> OBJ
+    AG --> PG
+    AG --> OBJ
+    AG -. "run events" .-> API
+    API -. "SSE /runs/{id}/events<br/>WS /ws" .-> BR

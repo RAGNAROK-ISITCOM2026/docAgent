@@ -1,0 +1,167 @@
+# Contract register — every artefact in `packages/contracts`, its consumer, and its gaps
+
+> Deployment unit: n-a
+> Spec sections: 02, 02A, 03, 05, 06, 07, 12
+> Phase: P0-P2
+
+**Status: derived from the working tree, not from a deployment.** Every row below was read out of
+`../../packages/contracts/`. A row saying a schema exists means the file exists and parses; it
+never means anything is running.
+
+This is the index of the register. It answers one question per artefact: *does this contract
+exist, who consumes it, and where does reality diverge from the plan?* The prose explanation of
+each group lives in the sibling documents. The machine-readable source of truth is
+[`../../packages/contracts/`](../../packages/contracts/); when a row here disagrees with a schema
+file, the schema wins and this row is a bug.
+
+Package version: `VERSION` = **1.0.0**.
+
+## 1. How to read the status column
+
+| Status | Meaning |
+| --- | --- |
+| **consumed** | The schema exists and at least one non-generated file in the repository reads the generated artefact or re-implements the shape deliberately. |
+| **published, unconsumed** | The schema exists and generates an artefact, but nothing in `apps/` or `services/` imports it yet. |
+| **mirrored in code** | No consumer imports the generated model; a service hand-writes the shape on purpose, with the reason recorded in section 5. |
+| **missing** | The plan names the contract; no file exists. |
+
+## 2. OpenAPI
+
+| Artefact | Status | Notes |
+| --- | --- | --- |
+| [`openapi/api-v1.yaml`](../../packages/contracts/openapi/api-v1.yaml) | consumed | 3.1.0, 17 operations over 14 paths. Consumed as generated TypeScript through the `@docagent/contracts/api-v1` subpath by `apps/web/lib/contracts.ts` and `packages/ui/src/contracts.ts`. |
+| `openapi/components/` | **missing** | `packages/contracts/README.md` section 2 plans a `components/` directory for reusable parameters, responses and the error model. The directory does not exist: those components are inline under `components:` in `api-v1.yaml`. The plan and the tree disagree; see [review-notes/0001-pass-2-contract-register.md](review-notes/0001-pass-2-contract-register.md). |
+
+Operation inventory and the spec 12 mapping: [`rest-actions.md`](rest-actions.md).
+
+## 3. JSON Schemas
+
+| Schema | Status | Primary consumer named by the plan |
+| --- | --- | --- |
+| [`schemas/common/identity.json`](../../packages/contracts/schemas/common/identity.json) | published, unconsumed | Every request and message; referenced by all four queue schemas and by the agent invocation header. |
+| [`schemas/common/error.json`](../../packages/contracts/schemas/common/error.json) | consumed | Referenced by `api-v1.yaml` as `components.schemas.Error`. See [`error-model.md`](error-model.md) for the code-set divergence. |
+| [`schemas/common/provenance.json`](../../packages/contracts/schemas/common/provenance.json) | consumed | Referenced by `api-v1.yaml` as `components.schemas.Provenance`, and by `claim.json`, `finding.json`, `editor.out.json`, `verifier.in.json`, `verifier.out.json`. |
+| [`schemas/document-ir.json`](../../packages/contracts/schemas/document-ir.json) | published, unconsumed | `services/worker-ocr` produces the IR; it does not import the generated model. |
+| [`schemas/evidence-pack.json`](../../packages/contracts/schemas/evidence-pack.json) | published, unconsumed | `services/worker-agent/rag`. Its `$defs/evidenceProfile` is referenced by `structurer.in.json`. |
+| [`schemas/claim.json`](../../packages/contracts/schemas/claim.json) | published, unconsumed | Referenced by `analyzer.out.json`, `auditor.in.json`, `editor.in.json`, `verifier.in.json`. |
+| [`schemas/finding.json`](../../packages/contracts/schemas/finding.json) | published, unconsumed | Referenced by `auditor.out.json`. No REST operation returns a finding yet — see [`rest-actions.md`](rest-actions.md) section 4. |
+| [`schemas/execution-plan.json`](../../packages/contracts/schemas/execution-plan.json) | mirrored in code | `services/worker-agent/orchestrator/decision.py` re-implements the `grantsNothing` guard as an explicit forbidden-field set. |
+| [`schemas/export-manifest.json`](../../packages/contracts/schemas/export-manifest.json) | published, unconsumed | `services/worker-agent/export`. |
+| [`schemas/agui-event.json`](../../packages/contracts/schemas/agui-event.json) | published, unconsumed | The event vocabulary. `api-v1.yaml` does **not** reference this file: it declares its own inline `AguiEvent` object. See [`sse-and-agui-events.md`](sse-and-agui-events.md) section 5. |
+
+## 4. Agent schemas
+
+`schemas/agents/_agent-envelope.json` holds the shared `$defs`: `limits`, `invocation`, `usage`,
+`outcome`, `documentRef`, `subject`, `sectionSpec`. Per-agent detail is in
+[`agent-contracts.md`](agent-contracts.md).
+
+| Agent | `.in.json` | `.out.json` | In the graph `agent` enum? |
+| --- | --- | --- | --- |
+| Structurer | yes | yes | yes |
+| Analyzer | yes | yes | yes |
+| Auditor | yes | yes | yes |
+| Editor | yes | yes | yes |
+| Verifier | yes | yes | yes |
+| **Evaluator** | **missing** | **missing** | **yes** |
+| **Ingestion/OCR** | **missing** | **missing** | no |
+| **Retriever** | **missing** | **missing** | no |
+| **Human Reviewer** | **missing** | **missing** | no |
+| Supervisor | not applicable | not applicable | no — it is the graph, not a node |
+| Decision Maker | not applicable | `execution-plan.json` | no — its output *is* the plan |
+
+Three of those four gaps are not the same kind of gap, and the register would be misleading if it
+merged them:
+
+- **Evaluator is a hard gap.** `evaluator` is a member of the closed `agent` enum in both
+  `execution-plan.json#/$defs/step` and `agui-event.json#/$defs/serverEvent`. A validated plan may
+  therefore name an `evaluator` step, and the event stream may announce it, while no input or
+  output contract for it exists. Nothing stops a plan the schemas accept from reaching a node whose
+  contract is undefined.
+- **Ingestion/OCR and Retriever are category mismatches.** Neither is a member of the `agent`
+  enum. Their contracts exist, but as service contracts rather than agent contracts:
+  `queues/ocr.jobs.json` plus `schemas/document-ir.json` for Ingestion/OCR, and
+  `schemas/evidence-pack.json` for the Retriever. `README.md` section 4 (P1) lists them as agents
+  needing an in/out pair; the schema set models them as services. The plan text and the schema set
+  disagree about what they are.
+- **Human Reviewer has a shape but not a schema.** The decision shape exists only inline, as
+  `components.schemas.ReviewDecision` in `api-v1.yaml` (`decision`, `reason_key`, `note`). It is
+  not a reusable JSON Schema, so `finding.json`'s `review_record_id` and `export-manifest.json`'s
+  `review` block cannot point at a definition of what a review record is.
+
+## 5. Queue contracts
+
+| Queue schema | Status | Queue name in `infra/` |
+| --- | --- | --- |
+| [`queues/_queue-envelope.json`](../../packages/contracts/queues/_queue-envelope.json) | consumed | n-a — shared `$defs/noContentFields` guard |
+| [`queues/ocr.jobs.json`](../../packages/contracts/queues/ocr.jobs.json) | mirrored in code | `docagent.ocr` |
+| [`queues/agent.runs.json`](../../packages/contracts/queues/agent.runs.json) | mirrored in code | `docagent.agent` |
+| [`queues/export.jobs.json`](../../packages/contracts/queues/export.jobs.json) | published, unconsumed | `docagent.export` |
+| [`queues/privacy.erasure.json`](../../packages/contracts/queues/privacy.erasure.json) | published, unconsumed | `docagent.privacy` |
+| `queues/rag.index.json` | **missing** | no queue name reserved |
+
+**Why two queue consumers hand-write their model instead of importing the generated one.**
+`services/worker-agent/orchestrator/runs.py` and `services/worker-ocr/worker_ocr/jobs.py` both
+parse their queue message by hand. This is deliberate and it is a privacy requirement, not a
+shortcut: a pydantic `ValidationError` echoes the rejected input in its message, so a generated
+model that refuses a message carrying `question` or `ocr_text` would copy a user question or a
+document excerpt into the log line that reports the refusal. Both modules therefore reject the
+forbidden field names *before* any model sees the payload, and report **field names only** — never
+a value. `runs.py` states this in its module docstring and names `worker_ocr/jobs.py` as the same
+case. The mirrored constant is `FORBIDDEN_FIELDS`, which tracks
+`_queue-envelope.json#/$defs/noContentFields` by hand; a change to the guard must be applied in
+three places, and that cost is accepted in exchange for a refusal that cannot leak.
+
+Detail, including DLQ behaviour: [`queue-contracts.md`](queue-contracts.md).
+
+## 6. Generation and the drift gate
+
+| Artefact | State |
+| --- | --- |
+| `generated/ts/` | 25 `.d.ts` files, committed. `api-v1.d.ts` is reached through the `./api-v1` export in `package.json`. |
+| `generated/python/` | 30 `.py` files, committed. **No `__init__.py` at the mapped package root**, and `pyproject.toml` declares `packages = ["docagent_contracts"]` with `package-dir = { docagent_contracts = "generated/python" }` and no subpackage discovery — so the `schemas` and `queues` subtrees are not declared as packages. Nothing in `services/` imports `docagent_contracts`, so the declaration has never had to work. |
+| `scripts/generate` | Wrapper over `scripts/contracts-generate.sh`. Exit 2 on a missing generator, never 0 over an unverified tree. |
+| `scripts/check-drift` | `exec generate --check`. Writes nothing. |
+| `contract-drift` CI gate | `.github/workflows/ci.yml` job `contract-drift`, conditional on `source-presence.outputs.contracts`; `gate-summary` counts a non-success result as a failure. Branch protection must still be configured to *require* the gate — a repository setting, not a file. |
+| `tests/` | 9 structural tests: JSON parses, `$ref`s resolve, strictness, provenance mandatory, no content on bus or stream, claim support marker, execution plan grants nothing, document IR shape, agent contracts. |
+
+## 7. Schema-versus-code divergences found
+
+Each of these is a real disagreement between a published contract and the code that implements the
+same idea. None is resolved here; recording them is the point.
+
+1. **`structurer.out.json` versus `ReportStructure`** (`services/shared/docagent_shared/report.py`,
+   line 75). The schema requires `structure_id`, `template_id`, `sections`, `rationale_key`,
+   `fallback_used`, `outcome`. The pydantic model requires `structure_id`, `template_id`,
+   `sections`, `intent`, `domain`, `rationale_key`, and defaults `adapted` to `()`. So:
+   `intent` and `domain` are required by the model and **absent from the schema**; `fallback_used`
+   and `outcome` are required by the schema and **absent from the model**. The two shapes cannot
+   round-trip in either direction. A payload the schema accepts fails the model for a missing
+   `intent`; a payload the model accepts fails the schema for a missing `fallback_used`. The model
+   is `extra="forbid"`, so neither can absorb the other's fields.
+2. **`error.json` code enum versus `docagent_shared.errors`.** The schema's `code` enum has 29
+   values and its description says it "Mirrors `docagent_shared.errors`". That module defines 12
+   exception codes. One of them, `docagent_error` (the base class), is **not** in the enum; 18 enum
+   values have no exception class. Detail and the full diff: [`error-model.md`](error-model.md).
+3. **Implemented operations absent from the OpenAPI document.** `services/api` serves
+   `GET /admin/models`, `PUT /admin/providers/{provider_id}`,
+   `DELETE /admin/providers/{provider_id}` (`app/llm/router.py`, prefix `/admin`) and the
+   WebSocket route `/ws` (`app/realtime/ws_router.py`). None appears in `api-v1.yaml`. The
+   Definition of Done in `README.md` section 6 requires "no undocumented endpoint in `/api/v1`".
+4. **`api-v1.yaml` duplicates the AG-UI event shape** instead of `$ref`-ing
+   `schemas/agui-event.json`. The inline `AguiEvent` has 6 properties; the schema file has 15 on
+   its server-event variant, a second client-command variant, and the `noContentFields` guard. Two
+   definitions of one wire shape is exactly what the single-source-of-truth rule forbids.
+5. **Permission actions with no operation.** `services/api/app/policy/permissions.py` defines
+   `document:rectify`, `document:delete`, `qa:ask`, `quota:admin`, `acl:admin`, `audit:read` and
+   `platform:operate`. No `api-v1.yaml` operation and no implemented route exercises any of them.
+   They are enforceable but unreachable.
+
+## 8. Related
+
+- [`README.md`](README.md) — this folder's responsibility and plan
+- [`rest-actions.md`](rest-actions.md) · [`sse-and-agui-events.md`](sse-and-agui-events.md) · [`queue-contracts.md`](queue-contracts.md) · [`agent-contracts.md`](agent-contracts.md)
+- [`tool-broker-contract.md`](tool-broker-contract.md) · [`error-model.md`](error-model.md) · [`versioning-and-deprecation.md`](versioning-and-deprecation.md)
+- [`retrieval-and-evidence-contracts.md`](retrieval-and-evidence-contracts.md) · [`github-docs-subgraph-contracts.md`](github-docs-subgraph-contracts.md) · [`deprecation-notices.md`](deprecation-notices.md)
+- [`review-notes/`](review-notes/) — one note per reviewed contract change
+- [`../glossary.md`](../glossary.md) — Document IR, Evidence Pack, Decision Maker, Tool Broker
+- [`../spec-index.md`](../spec-index.md) — which spec section is expanded where

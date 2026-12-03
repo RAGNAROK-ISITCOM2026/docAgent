@@ -1,0 +1,50 @@
+.dga-badge {
+  gap: var(--dga-space-2);
+  border-radius: var(--dga-radius-md);
+}
+
+.dga-badge__count {
+  font-weight: var(--dga-font-weight-regular);
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+
+.dga-badge--supported {
+  color: var(--dga-color-support-supported-ink);
+  background-color: var(--dga-color-support-supported-bg);
+  border-color: var(--dga-color-support-supported-ink);
+}
+
+.dga-badge--partial {
+  color: var(--dga-color-support-partial-ink);
+  background-color: var(--dga-color-support-partial-bg);
+  border-color: var(--dga-color-support-partial-ink);
+}
+
+/* The finding state: solid fill, thickest border, heaviest type, widest
+   tracking. Deliberately louder than every other chip in the system.
+
+   The border takes `-on-fill`, the same token as the label, because it sits on
+   this badge's own fill rather than on the surface behind it. `-ink` is the
+   token validated against `-bg` (the soft variant), and against this fill it is
+   near-invisible: 1.35:1 in light and 1.19:1 in dark, both far under the 3:1
+   floor of 1.4.11 - so the loudest badge in the system was rendering as a plain
+   fill with no edge. `-on-fill` measures 6.57:1 and 9.47:1 against the same
+   fill, and ds-contrast.test.ts already gates that pair. */
+.dga-badge--unsupported {
+  color: var(--dga-color-support-unsupported-on-fill);
+  background-color: var(--dga-color-support-unsupported-fill);
+  border: var(--dga-border-width-finding) solid var(--dga-color-support-unsupported-on-fill);
+  padding-block: var(--dga-space-1);
+  padding-inline: var(--dga-space-3);
+  font-size: var(--dga-font-size-sm);
+  font-weight: var(--dga-font-weight-bold);
+  letter-spacing: var(--dga-letter-spacing-wide);
+  box-shadow: var(--dga-elevation-1);
+}
+
+/* Forced-colours mode flattens our fill, so restore the hierarchy with border
+   weight, which forced-colours preserves. */
+@media (forced-colors: active) {
+  .dga-badge--unsupported { border-width: var(--dga-border-width-finding); }
+}

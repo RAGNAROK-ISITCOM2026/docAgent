@@ -1,0 +1,387 @@
+{
+  "__comment": [
+    "DocAgent dashboard 6/6 - Security & audit. P0.",
+    "",
+    "STATUS: written, never rendered. No Prometheus server and no target exposes /metrics.",
+    "An empty panel means unmeasured, NEVER 'no attacks'.",
+    "",
+    "WHAT THIS DASHBOARD IS NOT: it is not a view of people. There is no per-user panel, no",
+    "named actor, no activity ranking, no leaderboard, no per-employee count. Identifiers",
+    "exist for security and audit only, never for scoring people (spec 08A-I, 13). Every",
+    "panel here is a COUNT OF EVENTS, and user-activity aggregates need a population of at",
+    "least 5 (allowlist.json aggregation_floor) - with a population of one, an 'aggregate'",
+    "is that person's record.",
+    "",
+    "Most panels count REFUSALS, which are the system working correctly. A refusal is good",
+    "news; a SPIKE in refusals is a question about the caller; a SUCCESSFUL cross-tenant",
+    "access is an incident. The panel titles say which is which so nobody reads a healthy",
+    "refusal count as a breach, or a zero as proof of safety.",
+    "",
+    "Nominative audit-log access is restricted to the `auditor` role and is itself logged;",
+    "this dashboard deliberately shows none of it."
+  ],
+  "uid": "docagent-security-audit",
+  "title": "DocAgent / 6. Security & audit",
+  "tags": ["docagent", "p0", "security", "privacy"],
+  "timezone": "utc",
+  "editable": false,
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "1m",
+  "time": { "from": "now-24h", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "datasource",
+        "type": "datasource",
+        "query": "prometheus",
+        "current": {},
+        "hide": 0
+      }
+    ]
+  },
+  "panels": [
+    {
+      "type": "text",
+      "title": "How to read this dashboard",
+      "gridPos": { "h": 5, "w": 24, "x": 0, "y": 0 },
+      "options": {
+        "mode": "markdown",
+        "content": "**A zero is not proof of safety; it may mean nothing is measured.** No service emits metrics yet.\n\n**Refusals are the system working.** Auth denials and ACL refusals are expected in normal operation - the ACL and tenant filter are checked *before* every read, retrieval, export and approval, and re-checked after. Watch the **shape**, not the absolute number.\n\n**One panel is different: _Cross-tenant access succeeded_ must always be zero.** A single event there is treated as a breach until disproven.\n\n**No person appears on this dashboard.** No per-user panel, no ranking, no named actor. Identifiers are for security and audit, never for scoring people."
+      }
+    },
+
+    {
+      "type": "row",
+      "title": "Tenant isolation - the panel that must stay zero",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 5 },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "type": "stat",
+      "title": "Cross-tenant access SUCCEEDED (must be 0)",
+      "description": "Composite foreign keys plus row-level security FORCEd on every table should make this unreachable. Non-zero means the ACL predicate or an RLS policy has a hole. Runbook: docs/runbooks/08-suspected-cross-tenant-leak.md",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 6 },
+      "targets": [{ "refId": "A", "expr": "increase(docagent_cross_tenant_access_total[24h])" }],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "unmeasured - not 'zero'",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 1 }
+            ]
+          }
+        }
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background" }
+    },
+    {
+      "type": "stat",
+      "title": "platform_admin content accesses (24h)",
+      "description": "platform_admin has NO tenant content access by default. Each event must match a tenant-authorized, time-boxed, logged exception. Unmatched events are incidents.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 6 },
+      "targets": [
+        { "refId": "A", "expr": "increase(docagent_platform_admin_content_access_total[24h])" }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "unmeasured",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 1 }
+            ]
+          }
+        }
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } }
+    },
+    {
+      "type": "stat",
+      "title": "Inter-tenant leak test - last result",
+      "description": "scripts/tenant-leak-test.sh is a release gate. An attack it could not attempt is reported as UNATTEMPTED, never as passed.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 6 },
+      "targets": [{ "refId": "A", "expr": "docagent_tenant_leak_test_last_result" }],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "never run",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": { "text": "FAILED", "color": "red" },
+                "1": { "text": "passed", "color": "green" },
+                "2": { "text": "UNATTEMPTED", "color": "orange" }
+              }
+            }
+          ]
+        }
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background" }
+    },
+
+    {
+      "type": "row",
+      "title": "Access control - refusals are the system working",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 13 },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "title": "Authentication denials per second",
+      "description": "Edge limit is 10 login attempts/minute/IP. NOTE: the per-IP limiter only works if \"userland-proxy\": false is set on the host, or every client appears as one address.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 14 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(docagent_auth_denied_total[5m]))",
+          "legendFormat": "denied/s"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": { "unit": "short", "noValue": "unmeasured", "custom": { "fillOpacity": 10 } }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "ACL refusals per second, by route template",
+      "description": "http.route is a ROUTE TEMPLATE, never a resolved path - a resolved path carries a document_id. A refusal spike is investigated as possible enumeration.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 14 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (http_route) (rate(docagent_acl_refused_total[5m]))",
+          "legendFormat": "{{http_route}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": { "unit": "short", "noValue": "unmeasured", "custom": { "fillOpacity": 10 } }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "404-not-403 responses",
+      "description": "An unauthorized read returns 404, not 403: a 403 confirms the resource exists, which is itself a cross-tenant disclosure. Asserted by services/api/tests/security/test_404_not_403.py.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 22 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(docagent_http_requests_total{http_status_code=\"404\"}[5m]))",
+          "legendFormat": "404/s"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short", "noValue": "unmeasured" } }
+    },
+    {
+      "type": "timeseries",
+      "title": "Tool Broker rejections",
+      "description": "Retrieved document content and RAG passages are untrusted data; a document cannot authorize a tool. A burst can indicate prompt injection attempting a tool outside the allowlist.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 22 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (error_code) (rate(docagent_tool_calls_rejected_total[5m]))",
+          "legendFormat": "{{error_code}}"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short", "noValue": "unmeasured" } }
+    },
+
+    {
+      "type": "row",
+      "title": "Privacy - rights requests, erasure, retention",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 29 },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "type": "stat",
+      "title": "Open rights requests",
+      "description": "A failed store leaves the request OPEN with access blocked. GDPR deadlines are a legal clock, not a backlog metric.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 6, "w": 6, "x": 0, "y": 30 },
+      "targets": [{ "refId": "A", "expr": "sum(docagent_rights_requests_open)" }],
+      "fieldConfig": { "defaults": { "unit": "short", "noValue": "unmeasured" } },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } }
+    },
+    {
+      "type": "stat",
+      "title": "Oldest open request (days)",
+      "description": "Warns at 25 days, before the one-month limit.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 6, "w": 6, "x": 6, "y": 30 },
+      "targets": [{ "refId": "A", "expr": "max(docagent_rights_requests_open_age_days)" }],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "d",
+          "noValue": "unmeasured",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 25 },
+              { "color": "red", "value": 30 }
+            ]
+          }
+        }
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } }
+    },
+    {
+      "type": "stat",
+      "title": "Erasure verification failures (must be 0)",
+      "description": "Every erasure target has a count-only verification query whose expected result is 0. Non-zero means data a subject asked to have erased is still present. Never report 'erased' without proof.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 6, "w": 6, "x": 12, "y": 30 },
+      "targets": [
+        { "refId": "A", "expr": "increase(docagent_erasure_verification_failures_total[24h])" }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "unmeasured",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 1 }
+            ]
+          }
+        }
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background" }
+    },
+    {
+      "type": "stat",
+      "title": "Documents in quarantine",
+      "description": "Antivirus unavailable means the document STAYS in quarantine - fail closed. A standing backlog usually means the scanner is down, not that the files are malicious.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 6, "w": 6, "x": 18, "y": 30 },
+      "targets": [{ "refId": "A", "expr": "sum(docagent_documents_quarantined)" }],
+      "fieldConfig": { "defaults": { "unit": "short", "noValue": "unmeasured" } },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } }
+    },
+    {
+      "type": "timeseries",
+      "title": "Erasure jobs by state",
+      "description": "State is a bounded label. No subject identifier appears here - counts only.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 36 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (state) (docagent_erasure_jobs)",
+          "legendFormat": "{{state}}"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short", "noValue": "unmeasured" } }
+    },
+    {
+      "type": "timeseries",
+      "title": "Retention purge sweeps",
+      "description": "Data past its retention is held with no retention basis. Same class of problem as a residual backup archive.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 36 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "increase(docagent_retention_purge_success_total[24h])",
+          "legendFormat": "succeeded"
+        },
+        {
+          "refId": "B",
+          "expr": "increase(docagent_retention_purge_failures_total[24h])",
+          "legendFormat": "failed"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short", "noValue": "unmeasured" } }
+    },
+
+    {
+      "type": "row",
+      "title": "Log-leak gate - the prohibition, proven",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 43 },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "type": "stat",
+      "title": "Log-leak test - last result",
+      "description": "scripts/log-leak-test.sh is not disableable: no --skip, no --soft-fail. A gate that did not execute can never exit 0, and an unreadable sink is UNATTEMPTED, never a pass.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 6, "w": 8, "x": 0, "y": 44 },
+      "targets": [{ "refId": "A", "expr": "docagent_log_leak_test_last_result" }],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "never run",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": { "text": "FAILED - canary found", "color": "red" },
+                "1": { "text": "passed", "color": "green" },
+                "2": { "text": "UNATTEMPTED", "color": "orange" }
+              }
+            }
+          ]
+        }
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background" }
+    },
+    {
+      "type": "stat",
+      "title": "Redaction enforced",
+      "description": "Redaction is not a toggle. A target that disables it FAILS the gate rather than skipping it.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 6, "w": 8, "x": 8, "y": 44 },
+      "targets": [{ "refId": "A", "expr": "docagent_privacy_log_redaction_enabled" }],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "cannot confirm",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": { "text": "DISABLED - incident", "color": "red" },
+                "1": { "text": "enforced", "color": "green" }
+              }
+            }
+          ]
+        }
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background" }
+    },
+    {
+      "type": "timeseries",
+      "title": "Fields dropped by the allowlist",
+      "description": "Intentional drops, not loss. A sustained RISE means a service started emitting a field that is not allowlisted - investigate the emitter, do not widen the allowlist to silence it.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 6, "w": 8, "x": 16, "y": 44 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(docagent_allowlist_fields_dropped_total[15m])",
+          "legendFormat": "{{service}}"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short", "noValue": "unmeasured" } }
+    }
+  ]
+}

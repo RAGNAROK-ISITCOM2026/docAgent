@@ -1,0 +1,29 @@
+%% 07 — Ordered sequence. This IS a time order, unlike the other diagrams here.
+%% Status: endpoints and worker code exist; never executed on a running stack.
+sequenceDiagram
+    autonumber
+    participant BR as browser
+    participant ED as edge-auth
+    participant API as api
+    participant MQ as rabbitmq
+    participant WO as worker-ocr
+    participant WA as worker-agent
+
+    BR->>ED: request (TLS terminates here)
+    Note over ED: strip every client Remote-*<br/>then forward-auth via tinyauth
+    ED->>API: + Remote-User, Remote-Groups, Remote-Email-Hash
+    Note over ED,API: BROKEN: Remote-Tenant and Remote-ACL-Version<br/>are never forwarded; X-Correlation-Id is stripped.<br/>API refuses (bad_tenant). See 06.
+    API->>API: ACL + tenant filter BEFORE the write
+    API->>MQ: OCR job — reference only, never content
+    MQ->>WO: consume
+    WO->>WO: validate · antivirus · native text, else OCR
+    WO-->>API: Document IR + provenance + needs_review
+    API->>MQ: agent run — Decision Maker picked the workflow
+    MQ->>WA: consume
+    WA->>WA: deterministic graph; Tool Broker gates every tool
+    WA-->>API: run events
+    API-->>BR: SSE /runs/{id}/events or WS /ws
+    Note over WA: review_gate halts the run
+    BR->>API: POST /runs/{id}/review (reviewer)
+    BR->>API: POST /exports
+    Note over API: NO RENDERER EXISTS — request cannot be fulfilled

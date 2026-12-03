@@ -1,0 +1,129 @@
+import Link from "next/link";
+import { SectionStatusBadge } from "@/components/ui";
+import { Composer } from "./Composer";
+import { asMessageKey } from "@/lib/sanitize";
+import type { Report, Run } from "@/lib/contracts";
+import type { Locale } from "@/lib/i18n/config";
+import type { Translate } from "@/lib/i18n/client";
+
+/**
+ * The margin of the reader: what the agents did to the document beside the document itself.
+ *
+ * Three registers, in the order a reviewer needs them — what the system can do, what it did on
+ * this document, and what it found — then the composer that starts the next run.
+ *
+ * It decides nothing. Every status is the contract's own enum rendered through the catalogue,
+ * and the capability list names the agents the repository actually ships.
+ */
+const CAPABILITIES = [
+  "analyse",
+  "improve",
+  "coherence",
+  "structure",
+  "exploit",
+] as const;
+
+export function Assistant({
+  documentId,
+  run,
+  report,
+  locale,
+  t,
+  canRun,
+}: {
+  documentId: string;
+  run: Run | null;
+  report: Report | null;
+  locale: Locale;
+  t: Translate;
+  canRun: boolean;
+}) {
+  const sections = report?.sections ?? [];
+
+  return (
+    <aside className="aside-panel" aria-labelledby="assistant-title">
+      <h2 className="aside-title" id="assistant-title">
+        {t("assistant.title")}
+      </h2>
+
+      <section className="aside-section">
+        <h3 className="aside-heading">{t("assistant.capabilities")}</h3>
+        <ul className="activity">
+          {CAPABILITIES.map((capability) => (
+            <li key={capability}>
+              <span className="activity-dot" aria-hidden="true" />
+              <span className="activity-name">{t(`assistant.capability.${capability}`)}</span>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section className="aside-section">
+        <h3 className="aside-heading">{t("assistant.activity")}</h3>
+        {run === null ? (
+          <p className="muted">{t("assistant.activity.empty")}</p>
+        ) : (
+          <>
+            <ul className="activity">
+              <li data-state={run.state === "failed" ? "failed" : "done"}>
+                <span className="activity-dot" aria-hidden="true" />
+                <span>
+                  <span className="activity-name">{t(`run.state.${run.state}`)}</span>
+                  <br />
+                  <span className="activity-state">
+                    {t("run.toolCalls")}: {run.tool_calls_used ?? 0}
+                  </span>
+                </span>
+              </li>
+            </ul>
+            <p>
+              <Link className="dga-button dga-button--sm" href={`/runs/${run.run_id}`}>
+                {t("run.title")}
+              </Link>
+            </p>
+          </>
+        )}
+      </section>
+
+      <section className="aside-section">
+        <h3 className="aside-heading">{t("assistant.findings")}</h3>
+        {sections.length === 0 ? (
+          <p className="muted">{t("assistant.findings.empty")}</p>
+        ) : (
+          <ul className="activity">
+            {sections.map((section) => {
+              const titleKey = asMessageKey(section.title_key);
+              return (
+                <li key={section.section_id}>
+                  <span className="activity-dot" aria-hidden="true" />
+                  <span className="stack-tight">
+                    <span className="activity-name">
+                      {titleKey ? t(titleKey) : section.section_id}
+                    </span>
+                    <SectionStatusBadge
+                      status={section.status}
+                      citationCount={section.citations.length}
+                    />
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {report !== null && run !== null ? (
+          <p>
+            <Link className="dga-button dga-button--sm" href={`/review/${run.run_id}`}>
+              {t("run.openReview")}
+            </Link>
+          </p>
+        ) : null}
+      </section>
+
+      {canRun ? (
+        <section className="aside-section">
+          <Composer documentId={documentId} locale={locale} />
+        </section>
+      ) : null}
+    </aside>
+  );
+}

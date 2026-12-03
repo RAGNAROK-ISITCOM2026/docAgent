@@ -1,0 +1,34 @@
+%% 04 — 14 logical services → 7 groupings. Names are compose service keys.
+%% "data services" and "observability" are GROUPINGS, not compose service names.
+flowchart TB
+    subgraph edge["edge-auth"]
+        E1["edge-auth"]
+        E2["tinyauth"]
+    end
+    subgraph webg["web"]
+        W1["web — Web/BFF"]
+    end
+    subgraph apig["api"]
+        A1["api — API & Policy · Realtime<br/>Documents · LLM Gateway · Privacy"]
+        A2["migrations (one-shot)"]
+    end
+    subgraph ocrg["worker-ocr"]
+        O1["Ingestion & OCR"]
+    end
+    subgraph agg["worker-agent"]
+        G1["Orchestrator · Agent Runtime<br/>Knowledge/RAG · Export"]
+    end
+    subgraph datag["data services (grouping)"]
+        D1["postgres"]
+        D2["redis"]
+        D3["rabbitmq"]
+        D4["versitygw"]
+    end
+    subgraph obsg["observability (grouping)"]
+        B1["alloy — config only<br/>NOT in compose.yaml"]
+    end
+
+    UNMAPPED["GitHub Documentation<br/>no unit — absent, disabled by default"]
+
+    style B1 fill:#fdf3e8,stroke:#b9770e
+    style UNMAPPED fill:#fdf3e8,stroke:#b9770e
