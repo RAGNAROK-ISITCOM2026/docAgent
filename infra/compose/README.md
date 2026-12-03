@@ -253,9 +253,9 @@ them: `PRIVACY_LOG_REDACTION`, `WORKER_HEARTBEAT_PATH`, `WORKER_HEARTBEAT_MAX_AG
   Dockerfiles. `worker-github-docs` is written as 10008 and marked `TODO(uid)`.
 - **`edge-auth` is two targets, not one image.** `infra/docker/edge-auth.Dockerfile` has a
   `caddy` and an `nginx` target; compose builds `target: ${EDGE_PROXY:-caddy}` and tags
-  `docagent/edge-auth-${EDGE_PROXY}`. In production the repository name carries the variant:
-  `ghcr.io/<owner>/docagent-edge-auth-{caddy|nginx}`. CI must build and push **both** variants or
-  publish which one it built.
+  `docagent/edge-auth-${EDGE_PROXY}`. In production the image name carries the variant too:
+  `docagent/edge-auth-{caddy|nginx}:<git-sha>`, built locally on the VPS. CI builds the one
+  variant named by `EDGE_PROXY` and publishes which one it built in `images.digests.env`.
 - **A `dev` build stage must be added** for `web`, `api`, `worker-ocr` and `worker-agent`;
   `compose.dev.yaml` selects it with `build.target: dev`. **No such stage exists today** — the
   landed Dockerfiles have `builder`/`runtime` only, so the dev merge validates but would fail to
@@ -273,12 +273,22 @@ them: `PRIVACY_LOG_REDACTION`, `WORKER_HEARTBEAT_PATH`, `WORKER_HEARTBEAT_MAX_AG
 
 ### 3.7 Contract with `.github/` (the CI author)
 
-- Registry path `ghcr.io/<lowercased repository_owner>/docagent-<unit>`, pushed **by digest**.
+- **No container registry for DocAgent images.** `build` and `deploy` run on the same
+  self-hosted VPS runner, so the image built and scanned in stage 3 is already in the local
+  Docker daemon when stage 4 runs compose. No `docker login`, no `docker push`, no `ghcr.io/...`
+  or Docker Hub reference for any DocAgent unit, and no `packages:` permission in the workflow.
+  Every DocAgent service in `compose.prod.yaml` therefore carries `pull_policy: never`: a missing
+  image fails the deploy instead of reaching for the public Docker Hub namespace `docagent/...`,
+  which is not ours. Only the third-party images are fetched, and only by digest.
+- Production image name per unit is the same local tag the build stage produced,
+  `docagent/<unit>:<git-sha>` — immutable per commit, and the only tag the build emits.
 - The build stage writes one artifact, `infra/env/images.digests.env`, with exactly the variables
-  listed in the header of [`compose.prod.yaml`](./compose.prod.yaml). Deploy consumes it with
-  `--env-file`; **rollback is the same command with the previous run's file**.
-- Every digest variable uses `${VAR:?message}`, so a missing digest aborts the deploy with a named
-  error instead of falling back to a tag.
+  listed in the header of [`compose.prod.yaml`](./compose.prod.yaml): `GIT_SHA`, `EDGE_PROXY` and
+  the third-party digests from `pins.lock`. The name is historical — it no longer carries a
+  DocAgent digest. Deploy consumes it with `--env-file`; **rollback is the same command with the
+  previous run's file**, whose `GIT_SHA` names a tag still present in that daemon.
+- Every variable uses `${VAR:?message}`, so a missing `GIT_SHA`, `EDGE_PROXY` or third-party
+  digest aborts the deploy with a named error instead of falling back to a tag.
 - Deploy must pass `--no-build`. `compose.yaml` keeps a `build:` block so CI can build, and an
   override cannot unset it.
 - The four hardening assertions, as runnable `jq` one-liners against `docker compose config

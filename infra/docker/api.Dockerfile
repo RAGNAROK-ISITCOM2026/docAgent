@@ -118,7 +118,7 @@ COPY --from=builder --chown=0:0 /opt/venv /opt/venv
 # layout that existed only inside the image would be a third thing to keep in step.
 # Only packages/db/migrations reaches the build context; .dockerignore keeps packages/db/fixtures (synthetic
 # document bytes), packages/db/queries and packages/db/schema out.
-COPY --chown=0:0 packages/db/migrations /srv/db/migrations
+COPY --chown=0:0 packages/db/migrations /srv/packages/db/migrations
 WORKDIR /srv
 
 # WEB_CONCURRENCY=2 and the heap-free pool fit the 1280m / 1.5 CPU budget in infra/README.md.

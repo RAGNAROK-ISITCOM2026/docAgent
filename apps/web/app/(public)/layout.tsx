@@ -43,8 +43,11 @@ export default async function PublicLayout({ children }: { children: ReactNode }
             <ThemeSwitch theme={theme} locale={locale} />
             <LocaleSwitch locale={locale} />
           </div>
-          {/* `/login` is edge-auth's own route; the app issues no credential. */}
-          <Link className="public-signin press" href="/login">
+          {/* A protected route, not `/login`: Tinyauth only receives a `redirect_uri` when the
+              edge's forward_auth builds the 302. Linking `/login` directly reaches it bare, and
+              it then sends the visitor to `/continue?redirect_uri=` and on to its own `/logout`
+              page -- signed in, but stranded. The app still issues no credential. */}
+          <Link className="public-signin press" href="/workspace">
             {t("home.nav.signIn")}
           </Link>
           <Link className="dga-button dga-button--primary" href="/workspace">

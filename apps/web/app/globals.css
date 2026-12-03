@@ -249,6 +249,14 @@ dd > code {
   padding-inline: clamp(var(--dga-space-4), 3vw, 2.25rem);
 }
 
+/* The workbench is a tool surface, not a reading surface: its panels carry their own
+   measure, so capping the whole column leaves dead space to the right of the work on a wide
+   screen instead of giving the document list and the side panel room. The 80rem cap below
+   stays for prose pages, which do need a measure. */
+.app-shell--workbench .app-main {
+  max-inline-size: none;
+}
+
 /* A public page has no rail, so its measure is centred. */
 .app-main--centred {
   margin-inline: auto;
@@ -4502,4 +4510,75 @@ legend {
   .citation-print::after {
     content: " (" attr(data-page) "/" attr(data-block) ")";
   }
+}
+
+
+/* ---------- rail account strip (Marginalia) ----------
+   The rail ends with who you are and the one control that ends the session. It sits below the
+   disclosure and the legal links because it is chrome about the viewer, not about the work. */
+.rail-account {
+  display: flex;
+  align-items: center;
+  gap: var(--dga-space-3);
+  padding-block-start: var(--dga-space-3);
+  border-block-start: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+  font-size: 0.8125rem;
+}
+
+.rail-avatar {
+  flex: none;
+  display: grid;
+  place-items: center;
+  inline-size: 1.625rem;
+  block-size: 1.625rem;
+  border-radius: 50%;
+  background: var(--dga-color-surface-sunken);
+  color: var(--dga-color-ink);
+  font-size: 0.6875rem;
+  font-weight: 600;
+}
+
+.rail-identity {
+  min-inline-size: 0;
+  line-height: 1.35;
+}
+
+.rail-identity-name {
+  display: block;
+  font-weight: 500;
+  /* An id can be long; truncate rather than wrap the rail wider than its column. */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rail-identity-roles {
+  display: block;
+  color: var(--dga-color-ink-subtle);
+  font-size: 0.75rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rail-signout {
+  flex: none;
+  display: grid;
+  place-items: center;
+  inline-size: 2rem;
+  block-size: 2rem;
+  margin-inline-start: auto;
+  border: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+  border-radius: 6px;
+  color: var(--dga-color-ink-muted);
+}
+
+.rail-signout:hover {
+  color: var(--dga-color-ink);
+  border-color: var(--dga-color-border);
+}
+
+/* The icon points out of the door; in RTL the door is on the other side. */
+[dir="rtl"] .rail-signout svg {
+  transform: scaleX(-1);
 }

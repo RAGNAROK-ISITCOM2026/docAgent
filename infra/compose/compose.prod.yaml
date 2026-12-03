@@ -1,27 +1,31 @@
-# Production override. Images by DIGEST only; never a moving tag, never a local build.
+# Production override. No container registry for DocAgent images; never a moving tag, never a
+# build at deploy time.
 #
-#   docker compose -f compose.yaml -f compose.observability.yaml -f compose.prod.yaml \
-#     --env-file ../env/images.digests.env pull
 #   docker compose -f compose.yaml -f compose.observability.yaml -f compose.prod.yaml \
 #     --env-file ../env/images.digests.env up -d --no-build
 #
 # `--no-build` matters: compose.yaml carries a build: block so CI can build, and this file cannot
-# unset it. Passing --build in production would replace a reviewed digest with whatever the
-# working tree happens to contain.
+# unset it. Passing --build in production would replace a reviewed, scanned image with whatever
+# the working tree happens to contain.
 #
-# STATUS: specified, NOT deployed. No digest has been produced; no deploy has run.
+# STATUS: specified, NOT deployed. No image set has been produced; no deploy has run.
 #
-# DIGEST INJECTION -- the contract with CI.
-# The build stage pushes each image by digest to GHCR and writes ONE file as a job artifact:
+# NO REGISTRY FOR DOCAGENT IMAGES -- the contract with CI.
+# `build` and `deploy` run on the SAME self-hosted VPS runner (.github/workflows/ci-cd.yml
+# stages 3 and 4), so an image built and scanned in stage 3 is already in the local Docker
+# daemon when stage 4 runs compose. There is no `docker login`, no `docker push`, no
+# `ghcr.io/...` or Docker Hub reference for any DocAgent unit, and no `packages:` permission in
+# the workflow. The deployable set therefore exists only on the machine that built it, which is
+# why every DocAgent service below carries `pull_policy: never`: a missing image must fail the
+# deploy loudly rather than let compose reach for the public Docker Hub namespace `docagent/...`,
+# which is not ours.
+#
+# IMAGE SELECTION.
+# The build stage writes ONE file, consumed with `--env-file`:
 #     infra/env/images.digests.env     (generated, never committed, must be git-ignored)
-# containing exactly these interpolation variables, one KEY=value per line:
-#     GHCR_OWNER                       lowercased ${{ github.repository_owner }}
-#     WEB_IMAGE_DIGEST                 sha256:...
-#     API_IMAGE_DIGEST                 sha256:...
-#     WORKER_OCR_IMAGE_DIGEST          sha256:...
-#     WORKER_AGENT_IMAGE_DIGEST        sha256:...
-#     EDGE_AUTH_IMAGE_DIGEST           sha256:...  digest of the SELECTED proxy variant
-#     EDGE_PROXY                       caddy | nginx -- must match the built variant
+# Its name is historical -- it no longer carries a DocAgent digest -- and it holds exactly:
+#     GIT_SHA                          the immutable per-commit tag of the scanned local set
+#     EDGE_PROXY                       caddy | nginx -- must match the variant that was built
 #     POSTGRES_IMAGE                   name:tag@sha256:...   from infra/docker/pins.lock
 #     REDIS_IMAGE                      name:tag@sha256:...
 #     RABBITMQ_IMAGE                   name:tag@sha256:...
@@ -29,9 +33,12 @@
 #     TINYAUTH_IMAGE                   name:tag@sha256:...
 #     ALLOY_IMAGE                      name:tag@sha256:...
 #     QDRANT_IMAGE                     name:tag@sha256:...   (profile qdrant only)
-# Every variable below uses the ${VAR:?message} form: a missing digest aborts the deploy with a
-# named error instead of silently falling back to a tag. ROLLBACK is therefore the same command
-# with the previous run's images.digests.env.
+# Only the third-party images come from the internet, and only by digest. Every variable below
+# uses the ${VAR:?message} form: a missing value aborts the deploy with a named error instead of
+# silently falling back to a tag.
+#
+# ROLLBACK is the same command with the previous run's images.digests.env, whose GIT_SHA names a
+# tag still present in this daemon. No pull, no registry, no rebuild.
 
 name: docagent
 
@@ -43,12 +50,17 @@ x-logging: &logging
     max-size: "10m"
     max-file: "3"
 
+# Every DocAgent unit: resolve the per-commit tag in the local daemon, and refuse to look
+# anywhere else. One anchor so a unit cannot silently opt back into a registry lookup.
+x-local-image: &local-image
+  pull_policy: never
+
 services:
   edge-auth:
     # The repository name carries the proxy variant, because caddy and nginx are two separate
     # images from two Dockerfile targets -- not one image with a runtime switch.
-    image: ghcr.io/${GHCR_OWNER:?set GHCR_OWNER in images.digests.env}/docagent-edge-auth-${EDGE_PROXY:-caddy}@${EDGE_AUTH_IMAGE_DIGEST:?set EDGE_AUTH_IMAGE_DIGEST in images.digests.env}
-    pull_policy: always
+    image: docagent/edge-auth-${EDGE_PROXY:?set EDGE_PROXY in images.digests.env}:${GIT_SHA:?set GIT_SHA in images.digests.env}
+    <<: *local-image
     logging: *logging
     environment:
       LOG_LEVEL: ${LOG_LEVEL:-info}
@@ -59,16 +71,16 @@ services:
     logging: *logging
 
   web:
-    image: ghcr.io/${GHCR_OWNER:?set GHCR_OWNER in images.digests.env}/docagent-web@${WEB_IMAGE_DIGEST:?set WEB_IMAGE_DIGEST in images.digests.env}
-    pull_policy: always
+    image: docagent/web:${GIT_SHA:?set GIT_SHA in images.digests.env}
+    <<: *local-image
     logging: *logging
     environment:
       NODE_ENV: production
       LOG_LEVEL: ${LOG_LEVEL:-info}
 
   api:
-    image: ghcr.io/${GHCR_OWNER:?set GHCR_OWNER in images.digests.env}/docagent-api@${API_IMAGE_DIGEST:?set API_IMAGE_DIGEST in images.digests.env}
-    pull_policy: always
+    image: docagent/api:${GIT_SHA:?set GIT_SHA in images.digests.env}
+    <<: *local-image
     logging: *logging
     environment:
       APP_ENV: production
@@ -78,15 +90,15 @@ services:
       PRIVACY_LOG_REDACTION: enforced
 
   migrations:
-    image: ghcr.io/${GHCR_OWNER:?set GHCR_OWNER in images.digests.env}/docagent-api@${API_IMAGE_DIGEST:?set API_IMAGE_DIGEST in images.digests.env}
-    pull_policy: always
+    image: docagent/api:${GIT_SHA:?set GIT_SHA in images.digests.env}
+    <<: *local-image
     logging: *logging
     environment:
       APP_ENV: production
 
   worker-ocr:
-    image: ghcr.io/${GHCR_OWNER:?set GHCR_OWNER in images.digests.env}/docagent-worker-ocr@${WORKER_OCR_IMAGE_DIGEST:?set WORKER_OCR_IMAGE_DIGEST in images.digests.env}
-    pull_policy: always
+    image: docagent/worker-ocr:${GIT_SHA:?set GIT_SHA in images.digests.env}
+    <<: *local-image
     logging: *logging
     environment:
       APP_ENV: production
@@ -94,8 +106,8 @@ services:
       PRIVACY_LOG_REDACTION: enforced
 
   worker-agent:
-    image: ghcr.io/${GHCR_OWNER:?set GHCR_OWNER in images.digests.env}/docagent-worker-agent@${WORKER_AGENT_IMAGE_DIGEST:?set WORKER_AGENT_IMAGE_DIGEST in images.digests.env}
-    pull_policy: always
+    image: docagent/worker-agent:${GIT_SHA:?set GIT_SHA in images.digests.env}
+    <<: *local-image
     logging: *logging
     environment:
       APP_ENV: production

@@ -146,6 +146,8 @@
   "analysis.verification.supported": "verified: supported",
   "analysis.verification.unsupported": "verified: unsupported",
   "analysis.verification.unverified": "unverified",
+  "app.account.label": "Account",
+  "app.account.signOut": "Sign out",
   "app.ai.disclosure": "Produced by an AI. Check every citation before use.",
   "app.error.body": "The action did not complete. Try again, or report the correlation id.",
   "app.error.correlation": "Correlation id",

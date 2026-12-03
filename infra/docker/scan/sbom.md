@@ -40,8 +40,11 @@ sbom/<unit>/<image-digest>.scan.json      # scanner report, same build
 
 - Stored as a CI artefact of the `build` job, keyed by image digest, retained **400 days**
   (one audit cycle plus a margin).
-- Attached to the image in the registry as an attestation (`cosign attest`) so the SBOM travels
-  with the digest and cannot be silently swapped.
+- There is no registry to attach an attestation to: DocAgent images are built, scanned and
+  deployed on one VPS runner and never pushed. The SBOM is bound to the image by the local image
+  id recorded alongside it in the CI artefact, and signed as a file (`cosign sign-blob`) so it
+  cannot be silently swapped. If a registry is ever introduced, replace this with
+  `cosign attest` against the published digest.
 - The digest, SBOM id and scan result of every deployed image are recorded in the release notes
   for the deploy stage, and are what the rollback procedure refers to.
 

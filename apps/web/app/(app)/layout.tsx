@@ -20,10 +20,12 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   const cookie = (await cookies()).get(THEME_COOKIE)?.value;
   const theme = isTheme(cookie) ? cookie : DEFAULT_THEME;
   const session = await serverSession();
-  // A request without trusted forwarded identity gets no shell. `/login` is edge-auth's own
-  // route (Tinyauth, behind Caddy's forward_auth), so this points at the existing login rather
-  // than improvising one: the app still issues no credential and grants nothing.
-  if (session === null) redirect("/login");
+  // A request without trusted forwarded identity gets no shell. It goes to the landing page,
+  // never to `/login`: reached directly, Tinyauth has no `redirect_uri` and strands the visitor
+  // on its own `/logout` page. Only the edge's forward_auth can supply that parameter, and it
+  // already does for anything arriving through the edge -- so this branch is the direct-to-Next
+  // case, where `/login` is not even routable. The app still issues no credential.
+  if (session === null) redirect("/");
 
   // Affordance only. A hidden link is a courtesy, never a control: the BFF and the API both
   // re-decide, and `/admin` itself renders a refusal rather than relying on this.
@@ -68,6 +70,34 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
               <Link href="/ai-disclosure">{t("app.footer.aiDisclosure")}</Link>
             </li>
           </ul>
+
+          {/* The account strip. Sign-out is a plain link to the edge, exactly as sign-in is a
+              plain link to a protected route: the app issues no credential and so cannot
+              revoke one. Only `edge-auth` can end the session, and routing through it keeps
+              that the single place a session dies. The initial is derived from the id the
+              edge forwarded; no email and no display name reaches this layout. */}
+          <div className="rail-account">
+            <span aria-hidden="true" className="rail-avatar">
+              {session.userId.slice(0, 1).toUpperCase()}
+            </span>
+            <span className="rail-identity">
+              <span className="rail-identity-name">{session.userId}</span>
+              <span className="rail-identity-roles">{session.roles.join(", ")}</span>
+            </span>
+            <a
+              className="rail-signout da-press da-hover"
+              href="/auth/logout"
+              aria-label={t("app.account.signOut")}
+              title={t("app.account.signOut")}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                <path d="M16 17l5-5-5-5" />
+                <path d="M21 12H9" />
+              </svg>
+            </a>
+          </div>
         </div>
       </div>
 

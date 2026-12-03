@@ -92,9 +92,12 @@ and never appear in a layer, an `ENV`, or the history — the pattern is documen
 `base/python-base.Dockerfile`.
 
 **Build outputs** — one image per unit tagged `docagent/<unit>:<git-sha>`, plus an SBOM artefact
-and a scan report. Registry path `ghcr.io/<owner>/docagent-<unit>` with the owner taken from
-`${{ github.repository_owner }}`, lowercased, never hardcoded. Production compose references the
-**digest**, never a moving tag.
+and a scan report. **No registry.** The image is built, scanned and deployed on the same
+self-hosted VPS runner, so it never leaves that machine's local Docker daemon: there is no
+`docker push`, no `ghcr.io/...` and no Docker Hub repository for any DocAgent unit. Production
+compose references that same per-commit tag with `pull_policy: never`, so a missing image fails
+the deploy rather than resolving against the public Docker Hub namespace `docagent/...`, which is
+not ours. `<git-sha>` is the only tag the build emits — never a moving one.
 
 ### 3.1 Build order and commands
 
@@ -146,8 +149,8 @@ docker buildx build -f infra/docker/edge-auth.Dockerfile --target nginx \
 Build context is always the **repo root**. Target platform is `linux/amd64` only.
 
 **Why the base is resolved by tag and recorded by digest.** A locally built image has no
-registry digest, so `FROM docagent/python-base@sha256:...` cannot be resolved without pushing
-the base first. The unit Dockerfiles therefore use `FROM docagent/python-base:${GIT_SHA}` — an
+registry digest, and nothing here is pushed to one, so `FROM docagent/python-base@sha256:...`
+cannot be resolved at all. The unit Dockerfiles therefore use `FROM docagent/python-base:${GIT_SHA}` — an
 immutable, per-commit reference built in the same pipeline run — and carry the base's digest in
 `org.opencontainers.image.base.digest` via `BASE_DIGEST`, so provenance stays digest-exact and
 auditable. Upstream third-party bases are pinned by digest literally in the Dockerfile and

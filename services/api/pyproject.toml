@@ -35,7 +35,7 @@ adapters = ["asyncpg>=0.30", "aio-pika>=9.4", "redis>=5.0"]
 # `migrations` unit with `alembic upgrade head`, and alembic was declared nowhere, so that
 # container could never start. Its own extra rather than a main dependency because the running
 # API never imports it — only the migration job does.
-migrations = ["alembic>=1.13"]
+migrations = ["alembic>=1.13", "psycopg[binary]>=3.2"]
 # Requested by teammate B (handoff B-13) for `privacy.key_custody.AesGcmKeyCustody`. An extra,
 # not a main dependency, and for the reason B asked: it is imported lazily inside `seal`/`unseal`
 # so the privacy rules stay importable and the whole suite stays runnable with no crypto library

@@ -1,0 +1,208 @@
+/* Marginalia motion vocabulary.
+   Every animation here explains something: an entrance orders the page, a sweep shows a
+   passage being cited, a draw traces a connection, a pulse says "still live". Decoration that
+   explains nothing does not belong in this file.
+
+   Durations and easings come from the token layer so a change lands everywhere at once.
+   `prefers-reduced-motion` collapses all of it at the end of this file rather than per rule,
+   so a new animation added above is covered without anyone remembering to opt in. */
+
+:root {
+  --da-ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --da-ease-inout: cubic-bezier(0.65, 0, 0.35, 1);
+}
+
+/* ---------- interaction ---------- */
+
+.da-hover {
+  transition:
+    background-color var(--dga-duration-fast) var(--da-ease-out),
+    color var(--dga-duration-fast) var(--da-ease-out);
+}
+.da-hover:hover {
+  background-color: var(--dga-color-surface-hover, rgb(255 255 255 / 4%));
+  color: var(--dga-color-ink);
+}
+
+/* A press needs to feel answered. 0.98 is enough to read as contact without moving layout. */
+.da-press {
+  transition:
+    transform var(--dga-duration-fast) var(--da-ease-out),
+    background-color var(--dga-duration-fast) var(--da-ease-out),
+    border-color var(--dga-duration-fast) var(--da-ease-out),
+    box-shadow var(--dga-duration-base) var(--da-ease-out);
+}
+.da-press:active {
+  transform: scale(0.98);
+}
+
+.da-lift {
+  transition:
+    transform var(--dga-duration-base) var(--da-ease-out),
+    box-shadow var(--dga-duration-base) var(--da-ease-out),
+    border-color var(--dga-duration-base) var(--da-ease-out);
+}
+.da-lift:hover {
+  transform: translateY(-2px);
+  border-color: var(--dga-color-border-strong);
+}
+
+/* An underline that grows from the start edge rather than fading in: it reads as a pen stroke,
+   and it is the one hover affordance that survives a monochrome print. */
+.da-underline {
+  background-image: linear-gradient(currentColor, currentColor);
+  background-repeat: no-repeat;
+  background-position: 0 100%;
+  background-size: 0% 1px;
+  transition: background-size var(--dga-duration-base) var(--da-ease-out);
+}
+.da-underline:hover {
+  background-size: 100% 1px;
+}
+
+.da-field {
+  transition:
+    border-color var(--dga-duration-fast) var(--da-ease-out),
+    box-shadow var(--dga-duration-fast) var(--da-ease-out);
+}
+
+/* ---------- keyframes ---------- */
+
+@keyframes da-rise {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes da-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes da-sweep {
+  from { background-size: 0% 100%; }
+  to { background-size: 100% 100%; }
+}
+@keyframes da-draw {
+  from { stroke-dashoffset: var(--len, 400); }
+  to { stroke-dashoffset: 0; }
+}
+@keyframes da-grow-x {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+@keyframes da-grow-y {
+  from { transform: scaleY(0); }
+  to { transform: scaleY(1); }
+}
+@keyframes da-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+@keyframes da-shimmer {
+  from { background-position: -200% 0; }
+  to { background-position: 200% 0; }
+}
+@keyframes da-shake {
+  10%, 90% { transform: translateX(-1px); }
+  20%, 80% { transform: translateX(2px); }
+  30%, 50%, 70% { transform: translateX(-4px); }
+  40%, 60% { transform: translateX(4px); }
+}
+
+/* ---------- entrance: set style="--i: N" for a 70ms stagger ---------- */
+
+.da-rise {
+  animation: da-rise var(--dga-duration-slower) var(--da-ease-out) both;
+  animation-delay: calc(var(--i, 0) * 70ms + var(--d, 0ms));
+}
+.da-fade {
+  animation: da-fade var(--dga-duration-slower) var(--da-ease-out) both;
+  animation-delay: calc(var(--i, 0) * 70ms + var(--d, 0ms));
+}
+
+/* The product's core gesture: a highlighter drawn across a passage the system is citing. It
+   runs once, after the text has settled, because the point is "this sentence, because of that
+   source" - not decoration on arrival. */
+.da-mark {
+  background-image: linear-gradient(var(--dga-color-mark, rgb(250 204 21 / 22%)), var(--dga-color-mark, rgb(250 204 21 / 22%)));
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+  border-radius: 2px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  animation: da-sweep 900ms var(--da-ease-inout) both;
+  animation-delay: var(--d, 700ms);
+}
+
+/* An SVG connector tracing itself. Give the path `--len` equal to its stroke-dasharray. */
+.da-draw {
+  stroke-dasharray: var(--len, 400);
+  animation: da-draw 1100ms var(--da-ease-inout) both;
+  animation-delay: var(--d, 0ms);
+}
+
+.da-grow-x {
+  transform-origin: left center;
+  animation: da-grow-x 900ms var(--da-ease-out) both;
+  animation-delay: var(--d, 0ms);
+}
+.da-grow-y {
+  transform-origin: top center;
+  animation: da-grow-y 900ms var(--da-ease-out) both;
+  animation-delay: var(--d, 0ms);
+}
+
+/* "Still running" - a worker is alive and this is not a frozen screen. */
+.da-live {
+  animation: da-pulse 2s ease-in-out infinite;
+}
+
+.da-skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--dga-color-surface-sunken) 25%,
+    var(--dga-color-surface) 50%,
+    var(--dga-color-surface-sunken) 75%
+  );
+  background-size: 200% 100%;
+  animation: da-shimmer 1.6s linear infinite;
+}
+
+/* A refusal the user must notice. Used once, on a rejected action - never on a page. */
+.da-shake {
+  animation: da-shake 420ms var(--da-ease-out) both;
+}
+
+/* Scroll reveal where the browser supports it; elsewhere the content is simply there. */
+@supports (animation-timeline: view()) {
+  .da-reveal {
+    animation: da-rise linear both;
+    animation-timeline: view();
+    animation-range: entry 0% cover 22%;
+  }
+}
+
+/* One switch for the whole vocabulary. A reader who asks for less motion gets the layout and
+   none of the movement - not a slower version of it. */
+@media (prefers-reduced-motion: reduce) {
+  .da-hover,
+  .da-press,
+  .da-lift,
+  .da-underline,
+  .da-field,
+  .da-rise,
+  .da-fade,
+  .da-mark,
+  .da-draw,
+  .da-grow-x,
+  .da-grow-y,
+  .da-live,
+  .da-skeleton,
+  .da-shake,
+  .da-reveal {
+    animation: none !important;
+    transition-duration: 1ms !important;
+  }
+  .da-lift:hover { transform: none; }
+  .da-press:active { transform: none; }
+  .da-underline:hover { background-size: 100% 1px; }
+  .da-mark { background-size: 100% 100%; }
+}

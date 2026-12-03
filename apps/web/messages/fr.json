@@ -146,6 +146,8 @@
   "analysis.verification.supported": "vérifiée : étayée",
   "analysis.verification.unsupported": "vérifiée : non étayée",
   "analysis.verification.unverified": "non vérifiée",
+  "app.account.label": "Compte",
+  "app.account.signOut": "Se déconnecter",
   "app.ai.disclosure": "Résultat produit par une IA. Vérifiez chaque citation avant usage.",
   "app.error.body": "L'action n'a pas abouti. Réessayez ou signalez l'identifiant de corrélation.",
   "app.error.correlation": "Identifiant de corrélation",

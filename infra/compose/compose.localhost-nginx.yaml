@@ -1,0 +1,154 @@
+# Local run of the production stack behind the Nginx edge.
+#
+# Same images and the same hardening as a VPS deployment; the only differences are listed
+# here so they can be read in one place rather than inferred from a diff:
+#
+#   1. The rendered Nginx config is mounted instead of the template tree. `compose.yaml`
+#      binds `apps/edge-auth/nginx` directly, but those files are envsubst TEMPLATES -- Nginx
+#      has no variable support, so mounting the source yields `${WEB_UPSTREAM_URL}` as a
+#      literal. Render first with `scripts/render-edge-nginx.sh`.
+#   2. The scratch tmpfs mounts carry uid/gid 10005. `compose.yaml` sets mode 0770 with no
+#      owner, so they land root-owned and the non-root proxy cannot create
+#      /var/cache/nginx/client_temp -- `nginx -t` fails with EACCES before it ever serves.
+#   3. Ports are published on 8080/8443 rather than 80/443, so no privileged bind is needed
+#      on a workstation. Still the ONLY ports entry: every other service stays unreachable
+#      except through the edge.
+#   4. A self-signed certificate for localhost. Expect a browser warning; that is the correct
+#      behaviour for a certificate no one issued.
+#
+# Usage:
+#   scripts/render-edge-nginx.sh <render-dir>      # with the EDGE_* / *_UPSTREAM_URL vars set
+#   docker compose -f compose.yaml -f compose.localhost-nginx.yaml up -d
+
+x-service-urls: &service-urls
+  DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:?source infra/env/data.env first}:${POSTGRES_PASSWORD:?}@postgres:5432/${POSTGRES_DB:?}
+  REDIS_URL: redis://:${REDIS_PASSWORD:?}@redis:6379/0
+  RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:?}:${RABBITMQ_DEFAULT_PASS:?}@rabbitmq:5672/${RABBITMQ_DEFAULT_VHOST:-%2F}
+
+services:
+  edge-auth:
+    image: docagent/edge-nginx:${GIT_SHA:-dev}
+    build:
+      target: nginx
+    ports: !override
+      - target: 8443
+        published: "${EDGE_HTTPS_PORT:-8443}"
+        protocol: tcp
+      - target: 8080
+        published: "${EDGE_HTTP_PORT:-8080}"
+        protocol: tcp
+    volumes: !override
+      - type: bind
+        source: ${EDGE_RENDER_DIR:?set EDGE_RENDER_DIR to the output of render-edge-nginx.sh}/nginx.conf
+        target: /etc/nginx/nginx.conf
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${EDGE_RENDER_DIR}/conf.d
+        target: /etc/nginx/conf.d
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${EDGE_RENDER_DIR}/snippets
+        target: /etc/nginx/snippets
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${EDGE_TLS_DIR:?set EDGE_TLS_DIR to a directory holding edge.crt and edge.key}
+        target: /etc/nginx/tls
+        read_only: true
+        bind: { create_host_path: false }
+    tmpfs: !override
+      - /tmp:size=16m,mode=0700,uid=10005,gid=10005,noexec,nosuid,nodev
+      - /run:size=8m,mode=0700,uid=10005,gid=10005,noexec,nosuid,nodev
+      - /var/run:size=8m,mode=0700,uid=10005,gid=10005,noexec,nosuid,nodev
+      - /var/cache/nginx:size=16m,mode=0700,uid=10005,gid=10005,noexec,nosuid,nodev
+
+# compose.yaml pins 172.27-172.29 because a VPS running only this stack can. A workstation
+# usually cannot. On this machine every /16 from 172.17 to 172.31 is already held by other
+# projects, so no /24 inside Docker's default pool is free at all, and Docker refuses the whole
+# `up` with "Pool overlaps with other one on this address space" rather than picking another.
+# The addresses carry no meaning to the application -- only the three-network SEPARATION does,
+# and that is preserved exactly: internal stays internal:true, only edge-auth joins the edge,
+# and egress stays opt-in.
+  # First run of this stack exposed two services whose read-only rootfs has no writable path
+  # for a file they must create at startup. Both are the same shape as the nginx tmpfs gap:
+  # the directory exists in the image, the mount shadows it, and the non-root user cannot
+  # write. A tmpfs with the right owner is the fix; widening the rootfs would not be.
+  postgres:
+    tmpfs:
+      # "could not open lock file /var/run/postgresql/.s.PGSQL.5432.lock: Permission denied"
+      - /var/run/postgresql:size=8m,mode=0700,uid=70,gid=70,noexec,nosuid,nodev
+
+  rabbitmq:
+    tmpfs:
+      # "cannot_log_to_file ... erofs" - the broker refuses to start if it cannot open its log.
+      - /var/log/rabbitmq:size=16m,mode=0700,uid=999,gid=999,noexec,nosuid,nodev
+
+  versitygw:
+    # data.env names these VGW_ROOT_ACCESS_KEY / VGW_ROOT_SECRET_KEY, but the binary reads
+    # ROOT_ACCESS_KEY_ID|ROOT_ACCESS_KEY and ROOT_SECRET_ACCESS_KEY|ROOT_SECRET_KEY (its
+    # --help lists them). So the credentials were present under names it never looks at and
+    # it exited with "root user access and secret key must be provided" on every start.
+    # Bridged here rather than renamed in data.env: the VGW_ prefix is consistent with every
+    # other name in that file, and the mismatch belongs with the service that causes it.
+    environment:
+      ROOT_ACCESS_KEY: ${VGW_ROOT_ACCESS_KEY:?set VGW_ROOT_ACCESS_KEY in the compose env}
+      ROOT_SECRET_KEY: ${VGW_ROOT_SECRET_KEY:?set VGW_ROOT_SECRET_KEY in the compose env}
+      # data.env sets VGW_PORT=7070; the binary wants a listen address, so a bare port
+      # fails with "missing port in address". Bound to all interfaces INSIDE the container
+      # only - the service publishes nothing and is reachable only on docagent-internal.
+      VGW_PORT: "0.0.0.0:${VGW_PORT_NUMBER:-7070}"
+
+  tinyauth:
+    # edge-auth.env sets LOG_LEVEL=debug, but this image decodes log-level as an INT
+    # (zerolog: -1 trace, 0 debug, 1 info, 2 warn, 3 error) and exits on anything else:
+    # "cannot parse 'log-level' as int". 1 = info, which is the right level for a service
+    # that must never log an identity.
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://127.0.0.1:3000/api/healthcheck"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    environment:
+      LOG_LEVEL: "${TINYAUTH_LOG_LEVEL:-1}"
+      # Same mismatch as versitygw, one service over: edge-auth.env names these
+      # TINYAUTH_SECRET / TINYAUTH_USERS, and the binary reads SECRET / USERS. They were
+      # present under names it never looks at, so it failed validation on a REQUIRED field
+      # that had in fact been supplied.
+      SECRET: ${TINYAUTH_SECRET:?set TINYAUTH_SECRET in infra/env/edge-auth.env}
+      USERS: ${TINYAUTH_USERS:-}
+      # It is served under /auth/ by the edge, so its own URL must carry that base path or
+      # its form actions and assets 404 - the TODO(verify) at caddy/Caddyfile:140 said so.
+      APP_URL: "${TINYAUTH_APP_URL:-http://localhost:8088/auth}"
+
+  # api.env and worker-agent.env hold HOST addresses (127.0.0.1 on the dev stack's published
+  # ports) because that is what a developer running uvicorn directly needs. Inside a container
+  # 127.0.0.1 is the container itself, so every connection was refused. These rebuild the same
+  # URLs from the compose service names. The credentials are interpolated from data.env, which
+  # the operator sources before `up`; no value is written to a file or printed here.
+  migrations:
+    environment: *service-urls
+
+  api:
+    environment:
+      <<: *service-urls
+      API_SQL_REPOSITORIES: "true"
+
+  worker-agent:
+    environment: *service-urls
+
+networks:
+  docagent-internal:
+    ipam: !override
+      config:
+        - subnet: ${NET_INTERNAL_SUBNET:-10.89.0.0/24}
+  docagent-edge:
+    ipam: !override
+      config:
+        - subnet: ${NET_EDGE_SUBNET:-10.89.1.0/24}
+  docagent-egress:
+    ipam: !override
+      config:
+        - subnet: ${NET_EGRESS_SUBNET:-10.89.2.0/24}

@@ -246,6 +246,9 @@ synthesize_env() {
         # fails on the placeholder rather than on a genuinely unpinned image.
         *IMAGE_DIGEST|*_DIGEST) pin="$ZERO_SHA256" ;;
         GHCR_OWNER|*_OWNER)     pin="example-owner" ;;
+        # The per-commit tag of the locally built set. It must be a VALID tag, or the
+        # render fails on an unparseable reference instead of on a hardening control.
+        GIT_SHA)                pin="ci-verify-synthetic" ;;
         # The edge config mount path is apps/edge-auth/$EDGE_PROXY, so a placeholder
         # here renders a mount that does not exist.
         EDGE_PROXY)             pin="caddy" ;;
@@ -644,19 +647,35 @@ emit("compose-no-docker-socket", not socket_hits, "; ".join(socket_hits))
 emit("compose-no-sensitive-host-mount", not mount_hits, "; ".join(mount_hits))
 emit("compose-no-host-namespace", not ns_hits, "; ".join(ns_hits))
 
-# No :latest and, in production, a digest for every image.
-latest_hits, digest_hits = [], []
+# No :latest, and in production every image is pinned -- third-party by digest, DocAgent by
+# the per-commit local tag.
+#
+# DocAgent images are never pushed to a registry: build and deploy run on the same VPS runner,
+# so the deployable set exists only in that daemon and has no registry digest to pin to. The
+# control that replaces digest-pinning for them is `pull_policy: never` plus a tag that is not
+# floating: together those mean one name can only ever resolve to the bytes already on the
+# machine, which is what digest-pinning exists to guarantee. A third-party image still has to
+# carry a digest, because it IS fetched over the network.
+latest_hits, digest_hits, local_hits = [], [], []
 for name, spec in services.items():
     image = spec.get("image") or ""
     if not image:
         continue
     if image.endswith(":latest") or ":latest@" in image:
         latest_hits.append(f"{name}:{image}")
-    if is_prod and "@sha256:" not in image:
+    if not is_prod:
+        continue
+    if image.startswith("docagent/"):
+        # Locally built, never pulled. Refuse any pull_policy that would let compose look
+        # outside this daemon -- the public Docker Hub namespace `docagent/...` is not ours.
+        if spec.get("pull_policy") != "never":
+            local_hits.append(f"{name}:{image} pull_policy={spec.get('pull_policy') or 'unset'}")
+    elif "@sha256:" not in image:
         digest_hits.append(f"{name}:{image}")
 emit("compose-no-latest", not latest_hits, "; ".join(latest_hits))
 if is_prod:
     emit("compose-images-digest-pinned", not digest_hits, "; ".join(digest_hits))
+    emit("compose-local-images-never-pulled", not local_hits, "; ".join(local_hits))
 
 if is_prod:
     ro_hits, cap_hits, nnp_hits, limit_hits, capadd_hits = [], [], [], [], []

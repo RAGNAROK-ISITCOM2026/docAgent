@@ -146,6 +146,8 @@
   "analysis.verification.supported": "متحقَّق: مدعوم",
   "analysis.verification.unsupported": "متحقَّق: غير مدعوم",
   "analysis.verification.unverified": "غير مُتحقَّق",
+  "app.account.label": "الحساب",
+  "app.account.signOut": "تسجيل الخروج",
   "app.ai.disclosure": "نتيجة أنتجها الذكاء الاصطناعي. تحقَّق من كل إحالة قبل الاستخدام.",
   "app.error.body": "لم يكتمل الإجراء. أعد المحاولة أو أبلِغ عن معرّف الارتباط.",
   "app.error.correlation": "معرّف الارتباط",

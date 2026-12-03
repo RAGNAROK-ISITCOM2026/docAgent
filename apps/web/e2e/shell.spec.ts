@@ -63,7 +63,13 @@ test.describe("locale negotiation", () => {
   });
 
   test("an explicit cookie beats Accept-Language", async ({ browser }) => {
-    const ctx = await browser.newContext({ extraHTTPHeaders: { "accept-language": "ar" } });
+    // `locale` is what actually sets the header: Chromium overrides an `accept-language` given
+    // through extraHTTPHeaders with its own, so that alone left this asserting "cookie beats
+    // en-US" while claiming to test Arabic.
+    const ctx = await browser.newContext({
+      locale: "ar",
+      extraHTTPHeaders: { "accept-language": "ar" },
+    });
     await ctx.addCookies([
       { name: "docagent_locale", value: "fr", url: BASE_URL },
     ]);

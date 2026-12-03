@@ -63,12 +63,38 @@ a container it did not create.
 
 ## Known gaps, in the order they bite
 
-1. ~~**No tenant reaches the api.**~~ Resolved, and the original entry had the mechanism
-   backwards: `services/api/app/core/identity.py` treats `Remote-Tenant` as **never trusted**
-   and resolves the tenant server-side from the principal through `TenantMembershipPort`. The
-   web unit is correct to send only `Remote-User` / `Remote-Groups` / `Remote-Email-Hash`.
-2. ~~**No seed data.**~~ Resolved: `tenants` / `users` / `memberships` each hold one row, and
-   `users.external_subject` matches `DEV_LOGIN_USERNAME`, so the dev login resolves to a tenant.
+1. **No tenant reaches the api** — real, but not for the reason first recorded here. The
+   original entry said `identity.py` requires `Remote-Tenant`; it does the opposite, treating
+   that header as **never trusted** and resolving the tenant from the principal through
+   `TenantMembershipPort`. The web unit is correct to send only `Remote-User` /
+   `Remote-Groups` / `Remote-Email-Hash`. The refusal is `no_tenant_membership` (HTTP 403) and
+   its cause is gap 2: there is no membership row to resolve. The workspace shell renders; the
+   document list panel reads "Action not authorised".
+2. **Seed data is manual, and the fixtures drift from the schema.** `compose.dev.yaml`
+   references `docagent.devtools.seed`; the module does not exist, and nothing in
+   `scripts/dev-stack.sh` loads fixtures. Load them by hand, in order:
+
+   ```sh
+   set -a; . infra/env/data.env; set +a
+   for f in packages/db/fixtures/synthetic/0*.sql; do
+     docker exec -i docagent-dev-pg psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+       -v ON_ERROR_STOP=1 -q < "$f" || echo "FAILED: $f"
+   done
+   ```
+
+   Two traps, both hit on 2026-12-03:
+   - **`004_jobs_runs.sql` needs migrations 0014/0015.** It uses the post-`0015_state_vocabulary`
+     spellings (`dead_lettered`, `completed`), so against an older database it violates
+     `jobs_dead_letter_consistent`. Run `alembic -c packages/db/migrations/alembic.ini upgrade
+     head` first — `dev-stack.sh up` does, but a database seeded between releases may be behind.
+   - **Seeds 001-011 create no principal for the dev login.** They only create `idp-subject-*`
+     users for the inter-tenant matrix, while Tinyauth sends `DEV_LOGIN_USERNAME` as
+     `Remote-User`. `020_dev_login.sql` adds that binding; without it every tenant-scoped call
+     answers 403 `no_tenant_membership`.
+
+   Still open: `003_documents.sql` predates `0008_acl_and_corpus` and writes no `document_acl`
+   rows. A document with no grant row is denied by design, so the workspace list renders the
+   empty state rather than the four seeded documents.
 3. **Tinyauth v3 has no group support**, so `Remote-Groups` cannot come from the forward-auth
    response. The dev edge injects `DEV_REMOTE_GROUPS`; production needs a real group source.
 4. **Tinyauth v3 cannot be served under a base path.** Its login SPA reads
