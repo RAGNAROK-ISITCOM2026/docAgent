@@ -82,6 +82,13 @@ cp infra/env/api.env.example          /etc/docagent/api.env       # repeat per u
 cp apps/edge-auth/.env.example         /etc/docagent/edge-auth.env
 ```
 
+The deploy job copies `<unit>.env` for all seven units (`edge-auth web api worker-ocr worker-agent
+data observability`) from this directory into its checkout for the run, and shreds the copies
+when it ends. The directory is `/etc/docagent` unless the repository variable `DOCAGENT_ENV_DIR`
+names another. Files must be readable by the runner user (for example `root:<runner-group>`,
+mode `0640`). They cannot live in `infra/env/` on the runner: `actions/checkout` runs
+`git clean -ffdx` and deletes ignored files on every run.
+
 Fill values **outside the repository**, from the secret store. Set at minimum
 `EDGE_PUBLIC_HOSTNAME`, `EDGE_ACME_EMAIL` (Caddy) or the certificate paths (Nginx),
 `EDGE_TRUSTED_PROXY_CIDR`, `TINYAUTH_SESSION_SECRET`, and the database / Redis / RabbitMQ / S3
