@@ -91,10 +91,23 @@
 
 # (forward_auth_browser) - for the web surface. A human gets sent to the login page.
 #
-# The redirect carries NO redirect_uri parameter, by choice. Reflecting the original URI
-# would create an open-redirect surface and would hand the requested path - which can
-# identify a document - to Tinyauth's own logs. Post-login landing is the web unit's
-# default route.
+# The redirect carries a FIXED redirect_uri, never the requested URI. Reflecting the
+# request would be an open-redirect surface and would hand the requested path - which can
+# identify a document - to Tinyauth's own logs. A constant has neither problem.
+#
+# Omitting the parameter entirely was the earlier choice here, on the assumption that
+# "post-login landing is the web unit's default route". It is not: Tinyauth v3 strands the
+# user on its own /logout page after a successful sign-in, so nobody ever reaches the app.
+# Observed live on the dev edge - apps/edge-auth/caddy-dev/README.md section 6.
+#
+# The host comes from EDGE_PUBLIC_HOSTNAME, the one name this proxy serves, and never from
+# {host}, which is client-supplied. The parameter value is NOT percent-encoded, matching
+# the form verified against the pinned Tinyauth version on the dev edge.
+#
+# TODO(verify): the /auth/login path assumes Tinyauth is served under the /auth base path,
+# as the site block in caddy/Caddyfile does. Tinyauth v3 cannot do this - its login SPA
+# reads window.location.pathname - so when that routing is corrected to root paths (see
+# caddy-dev/Caddyfile), this path becomes /login. Both must change together.
 (forward_auth_browser) {
 	forward_auth {$TINYAUTH_FORWARD_AUTH_URL} {
 		uri /api/auth/nginx
@@ -108,7 +121,12 @@
 
 		@denied status 401 403
 		handle_response @denied {
-			redir /auth/login 302
+			# NOT `redir`: inside handle_response it does not terminate the chain, so the
+			# request still reaches the upstream - an authentication bypass. Observed on the
+			# dev edge; header + respond is the form that terminates. The API branch below
+			# already uses that shape, for the same reason.
+			header Location "/auth/login?redirect_uri=https://{$EDGE_PUBLIC_HOSTNAME}/workspace"
+			respond 302
 		}
 	}
 }

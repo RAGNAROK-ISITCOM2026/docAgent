@@ -86,8 +86,10 @@ second browser install is required. Two suites, both run against the **edge**:
 
 - `apps/web/e2e/shell.spec.ts` — hardening headers, CSP shape, FR/AR locale negotiation and
   RTL, forged locale cookie, client-asserted identity, fail-closed BFF responses.
-- `apps/web/e2e/authenticated.spec.ts` — unauthenticated redirect, typed 401 on the API,
-  forged `Remote-User` stripped at the edge, then a real Tinyauth login reaching the shell.
+- `apps/web/e2e/authenticated.spec.ts` — unauthenticated redirect, the login redirect's
+  `redirect_uri` being a fixed route rather than the requested path, typed 401 on the API,
+  forged `Remote-User` stripped at the edge, then a real Tinyauth login landing on
+  `/workspace` by itself.
 
 **Playwright MCP server.** It defaults to the `chrome` channel and looks for
 `/opt/google/chrome/chrome`, which an Arch workstation with Brave does not have; the server then

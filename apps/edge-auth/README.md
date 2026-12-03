@@ -229,9 +229,25 @@ is no bypass mode, no "allow on auth timeout", no emergency open route.
 
 Both implementations send `X-Forwarded-Uri` as the **path only**, never the full URI: a
 query string can carry a search term or a filename, and forwarding it would copy that into
-Tinyauth's own logs. The login redirect carries **no** `redirect_uri` parameter, which
-removes an open-redirect surface and keeps the requested path out of Tinyauth entirely; the
-post-login landing page is the web unit's default route.
+Tinyauth's own logs. The login redirect carries a **fixed** `redirect_uri` — the literal
+`https://<EDGE_PUBLIC_HOSTNAME>/workspace`, built from the hostname this proxy serves and
+never from `$host`, `{host}` or the requested URI. A reflected value would be an
+open-redirect surface and would copy a document-identifying path into Tinyauth; a constant
+is neither.
+
+Omitting the parameter altogether was the earlier choice, on the assumption that the
+post-login landing page is the web unit's default route. **It is not.** Tinyauth v3 strands
+the user on its own `/logout` page after a successful sign-in, so nobody reaches the app at
+all. Observed live on the dev edge (`caddy-dev/README.md` section 6) and corrected in both
+implementations: `(forward_auth_browser)` in `caddy/snippets/identity.caddy`, and
+`@login_redirect` in `nginx/snippets/errors.conf` reading `$post_login_url` from the
+rendered `conf.d/docagent.conf`. Both emit the identical **relative** `Location`
+(`absolute_redirect off` on the Nginx side), so `EDGE_PROXY` cannot change the response.
+
+One caveat carried over: the `/auth/login` path in both assumes Tinyauth is served under the
+`/auth` base path. Tinyauth v3 cannot do that — its login SPA reads
+`window.location.pathname` — so when that routing is corrected to root paths, this path
+becomes `/login` in both files.
 
 ### 3.5 Access log — a GDPR P0 gate, not a preference
 
@@ -383,14 +399,31 @@ every upstream and returned to the client.
 - [x] Session cookie policy: `Secure`, `HttpOnly`, `SameSite=Lax`, host-scoped, finite TTL,
       no "remember me".
 - [x] Writable-path inventory published for the compose worker (3.6).
+- [x] Post-login landing is a **fixed** route in both implementations.
+      `/auth/login?redirect_uri=https://<EDGE_PUBLIC_HOSTNAME>/workspace`, built from the served
+      hostname and never from the request. Caddy: `(forward_auth_browser)`; Nginx:
+      `@login_redirect` reading `$post_login_url` from the rendered site file, with
+      `absolute_redirect off` so the Location stays relative and `$host` cannot enter it.
+      Verified 2026-12-03: `caddy adapt` emits
+      `Location: /auth/login?redirect_uri=https://<host>/workspace`, and a live Nginx probe
+      returns exactly the same string for `GET /runs/abc` **and** for a request carrying a
+      forged `Host: evil.example.com`. Asserted in `apps/web/e2e/authenticated.spec.ts`.
 - [ ] **`caddy validate` / `nginx -t` pass.**
       **Now known to FAIL, not merely unrun.** A Caddy 2.9.1 binary *is* available (inside the
       running `docagent-dev-edge` container) and `caddy validate` reports `Valid configuration`
       for `caddy-dev/Caddyfile` — but the **production** `caddy/Caddyfile` cannot adapt on the
       pinned stock image, because `caddy list-modules` there shows no rate-limit module and
       `caddy/Caddyfile:40` declares `order rate_limit before basicauth`. Blocked behind the
-      xcaddy item below. `nginx -t` is still unrun: no nginx binary or image on this host.
-      [NEEDS-HOST]
+      xcaddy item below.
+
+      **`nginx -t` now PASSES.** On 2026-12-03, `conf.d/docagent.conf` and `nginx.conf` were
+      rendered with `envsubst` using the documented `NGINX_ENVSUBST_FILTER` and placeholder
+      values, mounted with `snippets/` and a self-signed certificate into `nginx:1.27-alpine`,
+      and `nginx -t` reported `syntax is ok` / `test is successful` — the only warning being
+      `ssl_stapling ignored` for the self-signed test certificate. This is the first time the
+      Nginx half of this unit has ever been parsed. It validates syntax and the
+      `set`/named-location wiring with substituted values; it does **not** validate the pinned
+      image, the operator certificate, or upstream reachability.
 - [x] Tinyauth sub-request path confirmed against the pinned version.
       The path is **`/api/auth/nginx`**, and all three configs use that same string:
       `caddy-dev/Caddyfile:93`, `caddy/snippets/identity.caddy:100` and `:120`, and
@@ -400,7 +433,8 @@ every upstream and returned to the client.
       `401 application/problem+json`, `/healthz` → `200` unauthenticated, `/login` → `200`. A
       wrong path would have returned 404 and denied everything, so the correct 401/302 split is
       the confirmation. The `TODO(verify)` at `nginx/conf.d/docagent.conf:152` can be retired —
-      but note this confirms only the **path**; the Nginx file itself has still never been parsed.
+      but note this confirms only the **path**. The Nginx file has since been parsed
+      successfully; see the `nginx -t` item above.
 - [ ] Caddy `handle_response`-inside-`forward_auth` confirmed against the pinned version
       (the highest-risk unvalidated construct in this unit — the fallback is documented in
       `caddy/snippets/identity.caddy`).
@@ -408,8 +442,16 @@ every upstream and returned to the client.
       `caddy-dev/README.md` section 5 records the concrete finding — `redir` inside
       `handle_response` does **not** terminate the chain, so the request still reaches the
       upstream, which is an authentication bypass; `header Location` + `respond` is required.
-      Confirm the production construct against 2.9.1 and fold that finding into
-      `caddy/snippets/identity.caddy`. [NEEDS-HOST]
+      That finding is now folded into `caddy/snippets/identity.caddy`: both
+      `handle_response` blocks use `header Location` + `respond`, and neither uses `redir`.
+
+      Adaptation is also confirmed against Caddy 2.9.1 (2026-12-03): `snippets/identity.caddy`
+      imported into a minimal site that uses `(forward_auth_browser)` and
+      `(forward_auth_api)` gives `caddy validate` → `Valid configuration`, and `caddy adapt`
+      shows the generated `reverse_proxy` keeping its 2xx `copy_headers` path alongside the
+      `headers` + `static_response` handlers for 401/403 — so the documented fallback is not
+      needed. Still unexercised at **runtime** on the production file, which cannot start until
+      the rate-limit module is in the image.
 - [ ] Caddy image built with `caddy-ratelimit`.
       **Hard blocker, now confirmed.** `infra/docker/edge-auth.Dockerfile` uses stock
       `caddy:2.9.1-alpine`, and `caddy list-modules` in that image lists no rate-limit module.

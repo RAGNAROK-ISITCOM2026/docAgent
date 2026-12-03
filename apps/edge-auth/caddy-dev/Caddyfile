@@ -145,9 +145,11 @@
 					#
 					# redirect_uri is a FIXED landing route, never the requested URI. Reflecting
 					# the request would be an open redirect and would copy a path that can
-					# identify a document into Tinyauth's logs -- the reason caddy/Caddyfile
-					# omits the parameter entirely. A constant has neither problem, and without
-					# it Tinyauth strands the user on its own /logout page after signing in.
+					# identify a document into Tinyauth's logs. A constant has neither problem,
+					# and without it Tinyauth strands the user on its own /logout page after
+					# signing in. The VPS edge now does the same thing, building the value from
+					# EDGE_PUBLIC_HOSTNAME instead of an environment variable -- see
+					# (forward_auth_browser) in caddy/snippets/identity.caddy.
 					header Location "{$DEV_POST_LOGIN_URL}"
 					respond 302
 				}

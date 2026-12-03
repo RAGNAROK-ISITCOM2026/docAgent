@@ -33,6 +33,24 @@ test.describe("unauthenticated, through the edge", () => {
     expect(location).not.toContain("/workspace?");
   });
 
+  test("the login redirect carries a fixed redirect_uri, not the requested path", async ({
+    request,
+  }) => {
+    // Asked for from a path that is NOT the landing route, because requesting /workspace
+    // cannot tell a fixed value apart from a reflected one. A reflected redirect_uri is an
+    // open redirect and copies a document-identifying path into Tinyauth's logs; an absent
+    // one strands the user on Tinyauth's own /logout page after signing in.
+    const res = await request.get(`${EDGE}/runs/00000000-0000-0000-0000-000000000000`, {
+      maxRedirects: 0,
+    });
+    expect(res.status()).toBe(302);
+    const location = res.headers()["location"] ?? "";
+    const target = new URL(location, EDGE).searchParams.get("redirect_uri") ?? "";
+    // Resolved against EDGE so the assertion holds whether the edge writes an absolute
+    // redirect_uri (what both edges do today) or a relative one.
+    expect(new URL(target, EDGE).pathname).toBe("/workspace");
+  });
+
   test("the API answers a typed 401, never an HTML login page", async ({ request }) => {
     const res = await request.get(`${EDGE}/api/v1/documents`, { maxRedirects: 0 });
     expect(res.status()).toBe(401);
@@ -50,9 +68,12 @@ test.describe("unauthenticated, through the edge", () => {
 });
 
 test.describe("authenticated, through the edge", () => {
-  test("login reaches the workspace shell", async ({ page }) => {
+  test("login itself lands on the workspace shell", async ({ page }) => {
     await login(page);
-    await page.goto(`${EDGE}/workspace`);
+    // Deliberately no page.goto: the landing must come from the edge's fixed redirect_uri.
+    // Navigating here would let this test pass even when sign-in strands the user on
+    // Tinyauth's own /logout page, which is exactly what happens with no redirect_uri.
+    expect(new URL(page.url()).pathname).toBe("/workspace");
     await expect(page.locator("#main")).toBeVisible();
     await expect(page.getByText(/introuvable/i)).toHaveCount(0);
   });
