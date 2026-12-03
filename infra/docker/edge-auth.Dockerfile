@@ -70,7 +70,7 @@ CMD ["nginx", "-g", "daemon off;"]
 
 # ------------------------------------------------------------------ caddy ----
 # pins.lock: caddy -- TODO(pin)
-FROM caddy:2.9.1-alpine@sha256:b4e3952384eb9524a887633ce65c752dd7c71314d2c2acf98cd5c715aaa534f0 AS caddy
+FROM caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 AS caddy
 
 ARG GIT_SHA
 ARG SOURCE_DATE_EPOCH
