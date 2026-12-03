@@ -27,7 +27,7 @@
     "test": "../../.venv/bin/python -m pytest"
   },
   "devDependencies": {
-    "json-schema-to-typescript": "^15.0.0",
+    "json-schema-to-typescript": "^16.0.0",
     "openapi-typescript": "^7.4.0"
   },
   "engines": {
