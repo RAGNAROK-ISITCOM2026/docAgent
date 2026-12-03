@@ -28,45 +28,39 @@ the platform's largest design gap, so the contracts here are deliberately explic
 - Erasure orchestration across storages — `../../api/app/privacy/`.
 - Answer drafting — `../agents/` (Analyzer, Auditor, Verifier cite what is supplied).
 
-## 2. Planned structure
+## 2. Structure
+
+The folder is flat. The four-package tree earlier drafts of this README described
+(`indexing/ query/ store/ evaluation/`) was never built and is no longer the plan: every module
+here is pure and port-injected, so the packages would have added nesting without a boundary.
+This is recorded design drift, not missing work.
 
 ```
 rag/
-  indexing/
-    reader.py              # loads validated Document IR by document/version
-    chunker.py             # sections and headings first, then paragraphs and tables
-    strategy.py            # versioned chunking strategy: id, params, changelog
-    profiles.yaml          # chunk size/overlap per document profile, not one global value
-    metadata.py            # builds and validates the mandatory metadata contract
-    embedder.py            # embedding adapter: provider, model, version, dimension
-    upsert.py              # Qdrant upsert, idempotent on chunk_id
-    reindex.py             # new version -> build, validate, cut over, then delete old
-    jobs.py                # RabbitMQ consumer for rag.index jobs
-  query/
-    normalize.py           # trim, language detection, optional rewrite only when useful
-    acl.py                 # tenant/corpus/document filter built before the search
-    search.py              # filtered dense search; optional sparse/hybrid behind a flag
-    rerank.py              # optional cross-encoder, off until measured
-    threshold.py           # minimum relevance; otherwise "insufficient evidence"
-    evidence_pack.py       # size-bounded pack: passage, score, page, block, hash
-  store/
-    qdrant_client.py       # collection per embedding profile, payload index on filters
-    collections.py         # naming, dimension, distance, migration plan
-    deletion.py            # delete points by tenant_id + document_id, then verify
-  evaluation/
-    datasets.py            # fr / Modern Standard Arabic / bilingual question sets
-    metrics.py             # context precision/recall, hit rate, MRR/NDCG, citation accuracy
-    ragas_runner.py        # RAGAS + Faithfulness harness
-  tests/
-    test_chunking.py       # tables and paragraphs stay whole, overlap respected
-    test_metadata.py       # a chunk without a mandatory field is refused
-    test_tenant_filter.py  # cross-tenant leak attempt returns nothing
-    test_postcheck.py      # ACL re-checked after results, stale chunk dropped
-    test_freshness.py      # old points deleted only after the new index validates
-    test_threshold.py      # low relevance yields "insufficient evidence", not a guess
-    test_injection.py      # instruction-shaped chunk text cannot authorize a tool
-    test_erasure.py        # erasure removes points, control search finds nothing
+  chunking.py              # semantic-block-v1: IR blocks in, provenance-bound chunks out
+  embeddings.py            # batched embedding through an injected EmbeddingPort, budget-capped
+  filters.py               # the mandatory tenant / corpus / ACL / sensitivity filter set
+  retrieval.py             # ACL pre-check -> filtered search -> ACL re-check -> threshold
+  reranking.py             # deterministic CPU-only lexical rerank; no model, no network
+  budget.py                # Evidence Pack size bound, with per-document fairness
+  evidence.py              # pack assembly and the text-free EvidenceProfile
+  tests/                   # test_chunking, test_embeddings, test_filters, test_retrieval,
+                           # test_reranking, test_budget, test_evidence
 ```
+
+Still absent, and deliberately absent rather than stubbed — see section 4:
+
+```
+  Qdrant adapter           # collections, payload indexes, upsert, delete-then-verify
+  indexing job             # rag.index / rag.delete consumers; nothing calls chunk_document yet
+  reindex + cut-over       # build, validate, cut over, then delete the old points
+  document profiles        # per-profile chunk size and overlap; callers pass raw numbers today
+  retrieval cache          # Redis, keyed tenant + user + ACL version + corpus, mandatory TTL
+  evaluation sets          # fr / Modern Standard Arabic / bilingual question sets and metrics
+```
+
+The query path is wired end to end in `../orchestrator/nodes.py` (`retrieve -> rerank ->
+apply_budget -> build_evidence_pack`). The indexing path is not wired to anything.
 
 ## 3. Interfaces & contracts
 
@@ -136,7 +130,7 @@ sensitivity, expiry
 ## 4. Implementation plan
 
 ### P2
-- [ ] Publish the chunk metadata contract and the Evidence Pack schema in `packages/contracts`.
+- [x] Publish the chunk metadata contract and the Evidence Pack schema in `packages/contracts`.
 - [ ] Implement heading- and section-first chunking; assert tables and paragraphs stay whole.
 - [ ] Implement document profiles with per-profile chunk size and overlap.
 - [ ] Version the chunking strategy and store its id on every chunk.
@@ -144,10 +138,10 @@ sensitivity, expiry
 - [ ] Implement the embedding adapter with model, version, provider and dimension recorded.
 - [ ] Create one Qdrant collection per embedding profile; add payload indexes on `tenant_id`,
       `document_id`, `version_id` and corpus visibility.
-- [ ] Apply tenant and ACL filters inside the search from the very first indexing.
+- [x] Apply tenant and ACL filters inside the search from the very first indexing.
 - [ ] Add the post-retrieval ACL re-check and drop results whose ACL version has moved.
-- [ ] Implement the relevance threshold and the explicit "insufficient evidence" answer.
-- [ ] Implement the Evidence Pack size bound (max passages, max characters per passage).
+- [x] Implement the relevance threshold and the explicit "insufficient evidence" answer.
+- [x] Implement the Evidence Pack size bound (max passages, max characters per passage).
 - [ ] Implement reindex-on-new-version with validate-then-cut-over, then delete old points.
 - [ ] Implement deletion by `tenant_id` + `document_id` followed by a control search.
 - [ ] Honour `sensitivity` and `expiry`: Sensitive documents use local embeddings by default;

@@ -17,10 +17,10 @@ export default async function RunPage({ params }: { params: Promise<{ runId: str
   if (!result.ok) {
     if (result.error.status === 404) notFound();
     return (
-      <section className="panel stack-tight" role="alert">
-        <h1>{t("app.error.title")}</h1>
+      <section className="state-card state-card--error" role="alert">
+        <h1 className="state-card__title">{t("app.error.title")}</h1>
         <p>{t(result.error.messageKey)}</p>
-        <p className="muted">
+        <p className="subtle">
           {t("app.error.correlation")}: <code>{result.error.correlationId}</code>
         </p>
       </section>

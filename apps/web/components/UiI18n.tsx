@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { I18nProvider, uiMessageKeys } from "@/components/ui";
 import { translator } from "@/lib/i18n/client";
 import type { Direction, Locale } from "@/lib/i18n/config";
@@ -26,7 +26,7 @@ export function UiI18n({
 }: {
   locale: Locale;
   dir: Direction;
-  children: React.ReactNode;
+  children: ReactNode;
 }) {
   const messages = useMemo(() => {
     const t = translator(locale);

@@ -313,8 +313,10 @@ them: `PRIVACY_LOG_REDACTION`, `WORKER_HEARTBEAT_PATH`, `WORKER_HEARTBEAT_MAX_AG
 - [ ] CI: network-reachability matrix test, healthcheck and startup-order test, back-pressure
       integration test, inter-tenant leak test, log-leak test.
 - [ ] Confirm the VersityGW flag/variable names and uid against the pinned release.
-- [ ] Ensure `infra/env/*.env` and `infra/env/images.digests.env` are git-ignored. **There is no
-      `.gitignore` in the repo today**, and creating one is outside this folder's scope.
+- [x] Ensure `infra/env/*.env` and `infra/env/images.digests.env` are git-ignored. The repo-root
+      `.gitignore` line 7 ignores `infra/env/*.env` with an `!infra/env/*.env.example` negation
+      on line 8; `git check-ignore -v` resolves both `infra/env/api.env` and
+      `infra/env/images.digests.env` to that rule.
 
 ### P1
 - [x] `worker-agent` with its own limits and prefetch (specified; the image does not exist).

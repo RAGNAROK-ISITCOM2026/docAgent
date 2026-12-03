@@ -30,6 +30,8 @@ scripts/
   # --- CI gates (work today) -------------------------------------------------
   ci-verify-hardening.sh        # container + workflow hardening baseline; 77 pass / 1 fail (pins)
   ci-verify-env-examples.sh     # env examples carry NAMES only; 8/8 pass
+  ci-verify-tenant-scoping.sh   # static: no repository call built without a tenant scope;
+                                #   130 files scanned, 0 findings; --self-test proves it goes red
   # --- quality gates (exit 2 until ruff/mypy/pytest-cov are added) ----------
   lint.sh                       # ruff format --check + ruff check, per package
   typecheck.sh                  # mypy, per package, targets discovered from pytest config
@@ -106,22 +108,22 @@ Benchmark, probe and drill scripts append a dated record to the relevant log
 ## 4. Implementation plan
 
 ### P0
-- [ ] `bootstrap-local.sh`, `stack-up.sh`, `stack-down.sh` with health-wait and clear failure output.
-- [ ] `lint.sh`, `typecheck.sh`, `test-unit.sh`, `test-integration.sh`, `test-security.sh`.
-- [ ] `migrate.sh`, `migrate-new.sh`, `migrate-check.sh`, `seed-synthetic.sh`.
+- [x] `bootstrap-local.sh`, `stack-up.sh`, `stack-down.sh` with health-wait and clear failure output.
+- [x] `lint.sh`, `typecheck.sh`, `test-unit.sh`, `test-integration.sh`, `test-security.sh`.
+- [x] `migrate.sh`, `migrate-new.sh`, `migrate-check.sh`, `seed-synthetic.sh`.
 - [ ] `ocr-benchmark.sh` on the representative corpus; record the baseline in `infra/capacity/`.
-- [ ] `vps-capacity-probe.sh` asserting the 1 GB free-RAM floor and per-unit RSS budgets.
-- [ ] `log-leak-test.sh`, `tenant-leak-test.sh`, `erasure-e2e-test.sh` — all three are release gates.
+- [x] `vps-capacity-probe.sh` asserting the 1 GB free-RAM floor and per-unit RSS budgets.
+- [x] `log-leak-test.sh`, `tenant-leak-test.sh`, `erasure-e2e-test.sh` — all three are release gates.
 - [ ] `backup-run.sh` and `restore-drill.sh`; execute the first restore drill in P0.
 - [ ] Wire every script above into CI; a red gate blocks the release.
 
 ### P1
-- [ ] `provider-registry-verify.sh` and `cost-report.sh`.
-- [ ] `test-e2e.sh` covering the full user journey including human review.
-- [ ] `queue-backpressure-probe.sh`.
+- [x] `provider-registry-verify.sh` and `cost-report.sh`.
+- [x] `test-e2e.sh` covering the full user journey including human review.
+- [x] `queue-backpressure-probe.sh`.
 
 ### P2
-- [ ] Extend `erasure-e2e-test.sh` to assert Qdrant point deletion by `tenant_id` + `document_id`.
+- [x] Extend `erasure-e2e-test.sh` to assert Qdrant point deletion by `tenant_id` + `document_id`.
 - [ ] Add a retrieval-quality run to the benchmark script using the evaluation test set.
 
 ### P3

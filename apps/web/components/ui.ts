@@ -1,4 +1,5 @@
-/** The single import point for the shared design system.
+/** The single import point for the design system, which now lives in `ds/` inside this app
+ *  rather than in a separate workspace package.
  *
  *  `packages/ui` owns the visual language; nothing is restyled here. Re-exporting through one
  *  file keeps a change to that package's exports map down to one file, and makes an accidental
@@ -22,7 +23,7 @@ export {
   SectionStatusBadge,
   SensitivityTag,
   uiMessageKeys,
-} from "@docagent/ui";
+} from "@/ds";
 
 export type {
   CitationTarget,
@@ -32,4 +33,4 @@ export type {
   RunState,
   RunStep,
   RunStepState,
-} from "@docagent/ui";
+} from "@/ds";

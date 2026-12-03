@@ -69,16 +69,16 @@ docs/
 ## 4. Implementation plan
 
 ### P0
-- [ ] Write `glossary.md` with every proper noun kept from the French source and its English gloss.
-- [ ] Write `spec-index.md` mapping each spec section 00..14 to the folders that expand it.
-- [ ] Write `status.md` with one row per capability and the three states, all starting at
+- [x] Write `glossary.md` with every proper noun kept from the French source and its English gloss.
+- [x] Write `spec-index.md` mapping each spec section 00..14 to the folders that expand it.
+- [x] Write `status.md` with one row per capability and the three states, all starting at
       "specified"; add the verifier and date columns and leave them empty until verified.
-- [ ] Add a pull-request checklist item: "document updated, or explicitly not applicable".
-- [ ] Seed `architecture/`, `adr/`, `contracts/`, `compliance/`, `runbooks/` with their own READMEs.
-- [ ] State the documentation language rule (English prose, French proper nouns preserved).
+- [x] Add a pull-request checklist item: "document updated, or explicitly not applicable".
+- [x] Seed `architecture/`, `adr/`, `contracts/`, `compliance/`, `runbooks/` with their own READMEs.
+- [x] State the documentation language rule (English prose, French proper nouns preserved).
 
 ### P1
-- [ ] Flip `status.md` rows to "implemented" only with a test or run reference attached.
+- [x] Flip `status.md` rows to "implemented" only with a test or run reference attached.
 - [ ] Add a per-document front matter block: spec sections, status, owner, last review date.
 - [ ] Link each ADR from the architecture document it changes.
 
@@ -97,6 +97,10 @@ docs/
   tenant identities, no API keys or endpoints that reveal a customer. Examples are synthetic.
 - **No credentials or values.** Environment variable NAMES only, never values.
 - Compliance documents state requirements; they never state that DocAgent is GDPR-compliant.
+- **Documentation language is English prose; French and domain proper nouns are preserved** —
+  Document IR, Evidence Pack, Decision Maker, Privacy Center, quarantine, and the component names
+  (OCRia-nano-1, LiteParse, Tinyauth, VersityGW). Renaming them in translation would break the link
+  back to the French source, which stays French. `glossary.md` carries each term's English gloss.
 - Terminology is fixed by `glossary.md`; a new term needs a glossary entry in the same change.
 - Architecture claims about the VPS budget (>= 1 GB free RAM, OCR concurrency 1, CPU priority to
   the API, back-pressure above the queue threshold) are quoted from the source, not invented.
@@ -104,13 +108,13 @@ docs/
 
 ## 6. Definition of Done
 
-- [ ] Every folder under `docs/` has a README following the shared skeleton.
-- [ ] `status.md` exists and distinguishes specified / implemented / deployed per capability.
-- [ ] `spec-index.md` covers all sections 00..14 with no gap.
-- [ ] `glossary.md` covers every preserved French proper noun.
-- [ ] No document contains personal data, secrets, or a compliance claim.
-- [ ] Every cross-reference resolves to an existing relative path.
-- [ ] Operator-facing documents are listed from `runbooks/README.md`.
+- [x] Every folder under `docs/` has a README following the shared skeleton.
+- [x] `status.md` exists and distinguishes specified / implemented / deployed per capability.
+- [x] `spec-index.md` covers all sections 00..14 with no gap.
+- [x] `glossary.md` covers every preserved French proper noun.
+- [x] No document contains personal data, secrets, or a compliance claim.
+- [x] Every cross-reference resolves to an existing relative path.
+- [x] Operator-facing documents are listed from `runbooks/README.md`.
 - [ ] Retention and erasure tables in `compliance/` are referenced by every storage document.
 
 ## 7. Related

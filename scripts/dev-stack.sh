@@ -70,9 +70,10 @@ up() {
     -p "127.0.0.1:${DEV_EDGE_PORT:-8080}:8080" \
     --add-host host.docker.internal:host-gateway \
     -e TINYAUTH_UPSTREAM="$TINYAUTH:3000" \
-    -e WEB_UPSTREAM="host.docker.internal:3100" \
+    -e WEB_UPSTREAM="host.docker.internal:3200" \
     -e API_UPSTREAM="host.docker.internal:8000" \
     -e DEV_REMOTE_GROUPS="$DEV_REMOTE_GROUPS" \
+    -e DEV_POST_LOGIN_URL="${DEV_POST_LOGIN_URL:?set DEV_POST_LOGIN_URL in infra/env/edge-auth.env}" \
     -v "$REPO_ROOT/apps/edge-auth/caddy-dev/Caddyfile:/etc/caddy/Caddyfile:ro" \
     caddy:2.9.1-alpine >/dev/null
 
@@ -84,7 +85,7 @@ up() {
   echo "  api  : set -a && . infra/env/api.env && set +a && \\"
   echo "         PYTHONPATH=services/api:services/shared \\"
   echo "         .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --app-dir services/api --reload"
-  echo "  web  : bun run dev"
+  echo "  web  : bun run dev          # http://127.0.0.1:3200"
   echo "  e2e  : bun run test:e2e"
 }
 

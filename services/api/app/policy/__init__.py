@@ -1,7 +1,11 @@
 """policy — the single decision point for "may this identity do this, to this, in this tenant?"."""
 
 from .service import (
+    ACL_DEPENDENT_NAMESPACES,
+    AclCacheInvalidator,
     AclRecord,
+    AclVersionRegistry,
+    AclVersionStore,
     Action,
     Decision,
     QuotaKind,
@@ -20,7 +24,11 @@ from .service import (
 )
 
 __all__ = [
+    "ACL_DEPENDENT_NAMESPACES",
+    "AclCacheInvalidator",
     "AclRecord",
+    "AclVersionRegistry",
+    "AclVersionStore",
     "Action",
     "Decision",
     "QuotaKind",

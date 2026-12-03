@@ -6,7 +6,7 @@ const CHROMIUM =
   process.env.DOCAGENT_E2E_CHROMIUM ??
   `${process.env.HOME}/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome`;
 
-const BASE_URL = process.env.DOCAGENT_E2E_BASE_URL ?? "http://localhost:3100";
+const BASE_URL = process.env.DOCAGENT_E2E_BASE_URL ?? "http://localhost:3200";
 
 export default defineConfig({
   testDir: "./e2e",

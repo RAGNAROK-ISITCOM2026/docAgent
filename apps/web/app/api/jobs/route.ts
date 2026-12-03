@@ -1,6 +1,7 @@
 import { call } from "@/lib/bff/client";
 import { pickQuery } from "@/lib/bff/headers";
 import { badRequest, respond, withSession } from "@/lib/bff/route";
+import { defaultCorpusId } from "@/lib/env";
 import {
   JOB_KIND_VALUES,
   isOneOf,
@@ -38,7 +39,9 @@ export const POST = withSession(async (session, request) => {
   if (!isOneOf(JOB_KIND_VALUES, kind)) return badRequest(session.correlationId);
 
   const documentId = input["document_id"];
-  const corpusId = input["corpus_id"];
+  // Decided server-side, like the upload's. A client-chosen corpus is a client-chosen ACL scope;
+  // the API re-checks it regardless, but the UI never offers one and neither does this handler.
+  const corpusId = defaultCorpusId();
   const subject = input["subject"];
   const idempotencyKey = input["idempotency_key"];
 
@@ -48,7 +51,7 @@ export const POST = withSession(async (session, request) => {
   const payload = {
     kind,
     ...(typeof documentId === "string" && ID.test(documentId) ? { document_id: documentId } : {}),
-    ...(typeof corpusId === "string" && ID.test(corpusId) ? { corpus_id: corpusId } : {}),
+    corpus_id: corpusId,
     ...(typeof subject === "string" && subject.length > 0 && subject.length <= 2000
       ? { subject }
       : {}),

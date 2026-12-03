@@ -19,8 +19,8 @@ One module per rule area, named `test_<area>.py`. Builders come from `../factori
 
 ## 3. Interfaces & contracts
 
-Imports only `app/*` plain-Python modules, `docagent_shared` and `pydantic`. No fastapi, no
-database, no network. `test_error_envelope.py` reads
+Imports only `app/*` plain-Python modules, `docagent_shared` and `pydantic`. No fastapi (installed
+but deliberately unused here), no database, no network. `test_error_envelope.py` reads
 `packages/contracts/schemas/common/error.json` directly, so a code that drifts from the contract
 fails here.
 
@@ -28,7 +28,7 @@ fails here.
 
 ### P0
 - [x] roles, ACL, caps, quarantine, envelope, quotas, idempotency, erasure, events, versions
-- [ ] router-level tests (need fastapi installed)
+- [ ] router-level tests (fastapi 0.165 is installed; `httpx`, which `TestClient` imports, is not)
 
 ## 5. Rules & constraints
 

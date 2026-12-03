@@ -23,10 +23,15 @@ export function LocaleSwitch({ locale }: { locale: Locale }) {
   };
 
   return (
-    <div className="row no-print">
-      <label htmlFor="locale-switch">{t("app.locale.label")}</label>
+    <div className="locale-switch no-print">
+      {/* The label is the control's name for a screen reader; on a narrow header the
+          select carries it visually, so the text is not repeated beside it. */}
+      <label className="dga-visually-hidden" htmlFor="locale-switch">
+        {t("app.locale.label")}
+      </label>
       <select
         id="locale-switch"
+        className="dga-control"
         name="locale"
         defaultValue={locale}
         disabled={pending}

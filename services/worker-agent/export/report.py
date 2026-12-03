@@ -214,7 +214,8 @@ def _build_body(
         excerpts.append(excerpt)
 
     if generator is None:
-        # Deterministic default: quoted evidence cannot hallucinate and needs no model on a 0-GPU VPS.
+        # Deterministic default: quoted evidence cannot hallucinate and needs no model
+        # on a 0-GPU VPS.
         lines.extend(f"{marker} {excerpt}" for marker, excerpt in zip(markers, excerpts))
         return "\n".join(lines)
 

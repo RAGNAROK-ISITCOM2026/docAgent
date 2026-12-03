@@ -33,7 +33,7 @@ What it runs
           Packages are iterated one at a time for the same reason pytest is: they are
           separate distributions with their own config and shadowing tests/conftest.py.
 
-  JS      only if a workspace manifest exists (package.json or pnpm-workspace.yaml). None
+  JS      only if a workspace manifest exists (package.json or bun.lock). None
           exists in this repo yet - apps/web and packages/* hold a README only - so the JS
           checks report "skip" with that reason. When a manifest lands, its lint script is
           required: a manifest without one is a missing prerequisite, not a pass.
@@ -223,14 +223,14 @@ if [[ "$SCOPE" == "python" ]]; then
 else
   log "javascript / typescript"
   JS_MANIFESTS=()
-  for m in package.json pnpm-workspace.yaml apps/web/package.json packages/ui/package.json; do
+  for m in package.json bun.lock apps/web/package.json packages/ui/package.json; do
     [[ -f "$m" ]] && JS_MANIFESTS+=("$m")
   done
   if [[ ${#JS_MANIFESTS[@]} -eq 0 ]]; then
     # Not a hidden gate: there is no JS source in this repo yet, so there is nothing a JS
     # linter could have caught. The check reappears the moment a manifest lands.
     record "js:workspace" skip \
-      "no package.json or pnpm-workspace.yaml yet; apps/web and packages/* hold a README only"
+      "no package.json or bun.lock yet; apps/web and packages/* hold a README only"
   else
     record "js:workspace" pass "manifests: ${JS_MANIFESTS[*]}"
     for manifest in "${JS_MANIFESTS[@]}"; do
@@ -242,21 +242,21 @@ else
           "${manifest} declares no \"lint\" script; a manifest without a lint gate is not a pass"
         continue
       fi
-      # A lint script that itself shells out to pnpm cannot run without pnpm, even when npm
+      # A lint script that itself shells out to bun cannot run without bun, even when npm
       # is available to start it. That is a missing prerequisite (exit 2), not a lint finding
       # (exit 1) - reporting it as a finding would send someone hunting for code to fix.
-      if grep -qE '"lint"[[:space:]]*:[^"]*"[^"]*\bpnpm\b' "$manifest" \
-         && ! resolve_tool pnpm >/dev/null; then
+      if grep -qE '"lint"[[:space:]]*:[^"]*"[^"]*\bbun\b' "$manifest" \
+         && ! resolve_tool bun >/dev/null; then
         record "js-lint:${name}" missing \
-          "${manifest}'s lint script invokes pnpm, which is not installed; the gate did not run"
+          "${manifest}'s lint script invokes bun, which is not installed; the gate did not run"
         continue
       fi
-      if RUNNER="$(resolve_tool pnpm)"; then
+      if RUNNER="$(resolve_tool bun)"; then
         RUN_ARGS=(--dir "$dir" lint)
       elif RUNNER="$(resolve_tool npm)"; then
         RUN_ARGS=(--prefix "$dir" run lint)
       else
-        record "js-lint:${name}" missing "neither pnpm nor npm installed; cannot run lint"
+        record "js-lint:${name}" missing "neither bun nor npm installed; cannot run lint"
         continue
       fi
       if "$RUNNER" "${RUN_ARGS[@]}" >&2; then

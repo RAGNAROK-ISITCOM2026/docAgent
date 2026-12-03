@@ -10,16 +10,19 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from typing import Any
 
+from docagent_shared import DocAgentError
 from fastapi import APIRouter, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import StreamingResponse
 
 from ..core.deps import ContextDep
 from ..core.logging import StructuredLogger
-from ..errors import InternalError, NotFound
+from ..errors import InternalError, NotFound, is_retryable
 from . import service
-from .authorization import Command, RunAccess, authorize_subscribe
+from .authorization import RunAccess, authorize_subscribe
+from .commands import dispatch, parse_command
 from .events import AguiEvent
 
 router = APIRouter(tags=["runs"])
@@ -82,29 +85,48 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
 
     await websocket.accept()
     journal = _state(websocket.app, "event_journal")
+    store = _state(websocket.app, "idempotency_store")
     try:
         while True:
             message = await websocket.receive_json()
-            kind = str(message.get("type", ""))
-            run_id = str(message.get("run_id", ""))
-            access = await _run_access(websocket.app, context, run_id)
-
-            if kind == "subscribe":
-                rows = await service.resume(
-                    context,
-                    access,
-                    last_sequence=int(message.get("last_sequence", 0)),
-                    journal=journal,
-                )
-                for row in rows[:SEND_QUEUE_LIMIT]:
-                    await websocket.send_json(row)
-            elif kind in {command.value for command in Command}:
-                # `approve` is re-authorized here, at the moment of approval.
-                service.accept_command(context, access, Command(kind))
-                await websocket.send_json({"event": "command_accepted", "run_id": run_id})
-            else:
+            try:
+                await _handle_frame(websocket, context, message, journal=journal, store=store)
+            except DocAgentError as error:
+                # One refused frame does not close the socket; the client is told which check
+                # refused it, as a code. Never the frame back, never a reason sentence.
                 await websocket.send_json(
-                    {"event": "step_failed", "run_id": run_id, "error_code": "validation_failed"}
+                    {
+                        "type": "command_rejected",
+                        "error_code": error.code,
+                        "retryable": is_retryable(error),
+                    }
                 )
     except WebSocketDisconnect:
         _log.info("realtime.disconnected")
+
+
+async def _handle_frame(
+    websocket: WebSocket,
+    context: Any,
+    message: object,
+    *,
+    journal: Any,
+    store: Any,
+) -> None:
+    if isinstance(message, dict) and message.get("type") == "subscribe":
+        run_id = str(message.get("run_id", ""))
+        access = await _run_access(websocket.app, context, run_id)
+        rows = await service.resume(
+            context, access, last_sequence=int(message.get("last_sequence", 0)), journal=journal
+        )
+        for row in rows[:SEND_QUEUE_LIMIT]:
+            await websocket.send_json(row)
+        return
+
+    # Everything else must be a contract-shaped command: pydantic-validated, authorized per run,
+    # and executed exactly once per `idempotency_key`.
+    frame = parse_command(message)
+    access = await _run_access(websocket.app, context, frame.run_id)
+    ack, _replayed = await dispatch(context, access, frame, store=store, now=datetime.now(UTC))
+    # A replay receives this same acknowledgement without the command running a second time.
+    await websocket.send_json(ack.model_dump(mode="json"))

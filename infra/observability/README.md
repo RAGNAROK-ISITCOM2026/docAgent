@@ -28,32 +28,43 @@ Grafana stack (Loki, Prometheus, Grafana; Tempo optional)**.
 
 ## 2. Planned structure
 
+`[x]` exists · `[ ]` planned. Nothing here has processed a real record.
+
 ```
 infra/observability/
-  README.md                 # this file
+  README.md                   # this file
+  allowlist.json        [x]   # THE single definition services import; the collector enforces it
   alloy/
-    config.alloy            # receive OTLP + JSON logs, drop non-allowlisted fields, ship
-    allowlist.md            # the ONLY permitted log fields; everything else is dropped
-    redaction.md            # drop rules applied before any export leaves the VPS
+    config.alloy        [x]   # receive OTLP + JSON logs, drop non-allowlisted fields, ship
+    allowlist.md        [x]   # the JSON log schema + the only permitted fields, with rationale
+    redaction.md        [x]   # drop rules applied before any export leaves the VPS
   prometheus/
-    scrape.md               # targets, intervals, retention on-VPS
+    scrape.md           [x]   # targets, intervals, retention; why no server runs on-VPS
     rules/
-      vps.rules.yaml        # RAM headroom, CPU saturation, disk
-      queue.rules.yaml      # queue depth, DLQ growth, back-pressure active
-      api.rules.yaml        # P95 latency, error rate, auth denied spikes
-      cost.rules.yaml       # provider spend vs tenant budget
+      vps.rules.yaml    [x]   # RAM floor, per-unit RSS, disk, backup health, collector health
+      queue.rules.yaml  [x]   # queue depth, DLQ growth, back-pressure, consumer lag
+      api.rules.yaml    [x]   # error rate, auth-denied + ACL-refusal spikes, privacy jobs
+      cost.rules.yaml   [ ]   # P1: provider spend vs tenant budget (no emitter exists yet)
   grafana/
     dashboards/
-      vps-health.json       # 1. RAM/CPU/disk, free-RAM floor, per-unit RSS
-      ocr-performance.json  # 2. pages/min, per-page duration, needs_review rate
-      agent-workflow.json   # 3. run states, retries, human override rate
-      llm-cost-latency.json # 4. provider cost, latency, error codes, fallback rate
-      rag-retrieval.json    # 5. hit rate, MRR/NDCG, citation accuracy, Faithfulness
-      security-audit.json   # 6. auth denied, ACL refusals, erasure jobs, admin access
+      vps-health.json       [x] # 1. RAM/CPU/disk, free-RAM floor, per-unit RSS
+      ocr-performance.json  [ ] # 2. P1: pages/min, per-page duration, needs_review rate
+      agent-workflow.json   [ ] # 3. P1: run states, retries, human override rate
+      llm-cost-latency.json [ ] # 4. P1: provider cost, latency, error codes, fallback rate
+      rag-retrieval.json    [ ] # 5. P2: hit rate, MRR/NDCG, citation accuracy, Faithfulness
+      security-audit.json   [x] # 6. auth denied, ACL refusals, erasure jobs, admin access
   tests/
-    log_leak_test.md        # inject fake personal data, fail if it surfaces
-  offvps-checklist.md       # DPA, region, encryption, access, proven erasure
+    log_leak_test.md    [x]   # spec for scripts/log-leak-test.sh; its drivers remain unbound
+  offvps-checklist.md   [x]   # DPA, region, encryption, access, proven erasure
 ```
+
+`allowlist.json` is the data; [`alloy/allowlist.md`](./alloy/allowlist.md) is its reasoning.
+**No drift check binds `config.alloy`'s three `keep_keys` lists to `allowlist.json`** — a
+file-level gap, not a host one.
+
+**No API latency alert is defined**, deliberately: [`../capacity/thresholds.md`](../capacity/thresholds.md)
+§7 records that every P95 target is still `TODO(measure)`, and an alert without a measured target
+either never fires or fires constantly.
 
 ## 3. Interfaces & contracts
 
@@ -87,15 +98,15 @@ nominative audit log access is restricted to the `auditor` role and is itself lo
 ## 4. Implementation plan
 
 ### P0
-- [ ] Define the JSON log schema and the field allowlist; ship the allowlist as configuration the
+- [x] Define the JSON log schema and the field allowlist; ship the allowlist as configuration the
       services import, so there is one definition.
-- [ ] Configure Alloy to drop every field not on the allowlist, before export.
+- [x] Configure Alloy to drop every field not on the allowlist, before export.
 - [ ] Pseudonymize user identifiers at the emission point, not at the collector.
-- [ ] Build the **VPS health** and **security & audit** dashboards.
+- [x] Build the **VPS health** and **security & audit** dashboards.
 - [ ] Implement `scripts/log-leak-test`: inject fictitious personal data through upload, OCR, an
       agent run and an export, then fail if any token appears in logs, traces or metric labels.
-- [ ] Wire `vps.rules.yaml`, `queue.rules.yaml` and `api.rules.yaml` alerts.
-- [ ] Set telemetry retention: logs and technical traces 30 days; audit and security log 12 months.
+- [x] Wire `vps.rules.yaml`, `queue.rules.yaml` and `api.rules.yaml` alerts.
+- [x] Set telemetry retention: logs and technical traces 30 days; audit and security log 12 months.
 
 ### P1
 - [ ] Build **OCR performance**, **Agent workflow** and **LLM provider cost/latency** dashboards.

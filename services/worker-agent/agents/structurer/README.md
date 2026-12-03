@@ -24,7 +24,9 @@ typed `SectionSpec`s — and nothing else. It renders nothing, retrieves nothing
 - Workflow choice, plan validation, review requirements — `../../orchestrator/`.
 - ACL, roles, quotas — `../../../api/app/policy/`. A structure grants no right.
 
-## 2. Planned structure
+## 2. Structure
+
+Everything below exists and is tested: **596 tests across the four test files**, all passing.
 
 ```
 structurer/
@@ -36,9 +38,12 @@ structurer/
   selector.py              # select_structure(), compute_structure_id()
   adapt.py                 # adapt_to_evidence(), the thresholds, the audit ids
   tests/
-    test_selector.py       # intent/domain paths, fallback chain, confidence gate,
+    test_selector.py       # 433: intent/domain paths, fallback chain, confidence gate,
                            # structure_id stability, injection inertness, log hygiene
-    test_adapt.py          # every degradation rule and its boundary, order preservation
+    test_adapt.py          # 25: every degradation rule and its boundary, order preservation
+    test_subject.py        # 105: per-language intent/domain, Arabic folding, entities,
+                           # lexicon table integrity, query-key resolution, log hygiene
+    test_templates.py      # 33: registry invariants, fallback chain, determinism, no-I/O
 ```
 
 ## 3. Interfaces & contracts
@@ -142,7 +147,9 @@ Tests run against the real registry, the real Pydantic models and the project ve
                            services/worker-agent/agents/structurer/tests/test_adapt.py -q
 ```
 
-(458 passed. The system interpreter is 3.14 without pydantic or pytest; use the venv.)
+(458 passed — that command covers two of the four files. The whole package is 596; the whole
+`services/worker-agent` unit is 1064 passed, 0 failed, re-verified 2026-12-03. The system
+interpreter is 3.14 without pydantic or pytest; use the venv.)
 
 ### P2 (done in this change)
 - [x] `adapt_to_evidence` with every rule in the table and its boundary tests.
@@ -156,9 +163,25 @@ Tests run against the real registry, the real Pydantic models and the project ve
 
 ### When P0 lands
 - [ ] Wire `select_structure` behind the Retriever/Structurer agent contract in `../base/`.
+      **`../base/` does not exist** — no `contract.py`, `runtime.py`, `context.py`, `untrusted.py`
+      or `tools.py` anywhere in this unit. Nothing to wire into yet.
 - [ ] Publish `ReportStructure` as a versioned JSON Schema in `packages/contracts`.
+      **Published but divergent:** `packages/contracts/schemas/agents/structurer.out.json` exists
+      with generated TS/Pydantic models and is covered by
+      `packages/contracts/tests/test_agent_contracts.py::test_pair_exists[structurer]`. It is not
+      this package's type: the schema requires `fallback_used` and `outcome`, which
+      `docagent_shared.report.ReportStructure` lacks, and omits `intent`/`domain`, which it has.
+      Neither side is generated from the other. Reconciling the two is the remaining work.
 - [ ] Record the structure-selection step in the orchestrator run state and its checkpoints.
+      **Run state yes, checkpoints no:** the `select_structure` node records a `NodeTrace` into
+      `SupervisorState` (`../../orchestrator/nodes.py`, pinned by
+      `orchestrator/tests/test_graph.py::test_graph_runs_end_to_end`). There is no checkpoint
+      store — `orchestrator/README.md` §4 still owns that P1 item — so nothing is persisted.
 - [ ] Emit metrics: fallback-level distribution, adaptation-id frequency, gate rate.
+      **One of three, offline only:** `evaluation/harness/structure_selection/run.py` computes
+      `baseline_fallback_rate` (the gate rate). It does not break down `exact` vs
+      `intent_general` vs `baseline`, does not count adaptation ids, and no result has been
+      recorded. Nothing is emitted at runtime — this package has no metrics port.
 
 ## 5. Rules & constraints
 

@@ -62,10 +62,12 @@ export function StartRun({
 
   return (
     <div className="stack-tight">
-      <button type="button" onClick={start} disabled={pending}>
+      <button className="dga-button" type="button" onClick={start} disabled={pending}>
         {pending ? t("workspace.run.starting") : t(labelKey)}
       </button>
-      <p role="alert">{messageKey ? t(messageKey) : null}</p>
+      <p role="alert" className={messageKey ? "dga-error-text" : ""}>
+        {messageKey ? t(messageKey) : null}
+      </p>
     </div>
   );
 }

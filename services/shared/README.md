@@ -192,18 +192,18 @@ live.
 ## 4. Implementation plan
 
 ### P0
-- [ ] Typed ids and the provenance type; make a citation that cannot resolve to
+- [x] Typed ids and the provenance type; make a citation that cannot resolve to
       `(version, hash, page, block)` impossible to construct.
 - [ ] Document IR models with stable `block_id` generation and a round-trip test.
 - [ ] Per-page quality and `needs_review`, so low-confidence OCR can never be rendered as certain.
-- [ ] Error code enum and exception hierarchy shared by all units.
+- [x] Error code enum and exception hierarchy shared by all units.
 - [ ] Storage adapters with mechanical invariants: tenant-scoped SQL, `tenant_id`-prefixed S3 keys,
       Redis keys containing `tenant_id + user_id + ACL version + corpus` with mandatory TTL,
       RabbitMQ payload guard that rejects anything larger or richer than a reference set.
 - [ ] Queue, exchange and key-prefix constants in one module; no unit may hardcode a name.
-- [ ] Contract generation from `../../packages/contracts` plus a CI drift check that fails on
+- [x] Contract generation from `../../packages/contracts` plus a CI drift check that fails on
       divergence in either direction.
-- [ ] Import-boundary test: `shared` imports nothing from `api`, `worker-ocr` or `worker-agent`, and
+- [x] Import-boundary test: `shared` imports nothing from `api`, `worker-ocr` or `worker-agent`, and
       contains no role, ACL or quota logic.
 
 ### P1
@@ -220,7 +220,7 @@ live.
 - [x] `ReportStructure`, `RenderedSection`, `Report` with the citation invariant.
 - [x] `DocAgentError` hierarchy with stable codes and the API error envelope.
 - [x] `EmbeddingPort`, `VectorStorePort`, `LoggerPort`, `ClockPort` as protocols only.
-- [ ] Generate these models from `packages/contracts` and wire the CI drift check.
+- [x] Generate these models from `packages/contracts` and wire the CI drift check.
 
 ### P2
 - [ ] Evidence Pack and chunk metadata contract, with the full mandatory metadata set above.

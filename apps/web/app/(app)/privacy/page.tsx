@@ -17,13 +17,19 @@ export default async function PrivacyCenterPage() {
 
   return (
     <div className="stack">
-      <h1>{t("privacy.title")}</h1>
-      <p className="notice">{t("privacy.intro")}</p>
+      <div className="page-head">
+        <p className="page-eyebrow">{t("app.nav.privacy")}</p>
+        <h1>{t("privacy.title")}</h1>
+        {/* It orients rather than warns, so it reads as the page's lead. */}
+        <p className="page-lead">{t("privacy.intro")}</p>
+      </div>
 
       <RightsRequestForm locale={locale} />
 
-      <section className="stack" aria-labelledby="requests-title">
-        <h2 id="requests-title">{t("privacy.list.title")}</h2>
+      <section className="stack-tight" aria-labelledby="requests-title">
+        <div className="section-head">
+          <h2 id="requests-title">{t("privacy.list.title")}</h2>
+        </div>
         {result.ok ? (
           <RightsRequestList requests={result.data ?? []} locale={locale} t={t} />
         ) : (

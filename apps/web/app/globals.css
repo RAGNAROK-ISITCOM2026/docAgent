@@ -1,6 +1,54 @@
-/* Layout only. Colour, type, spacing, radius and elevation are tokens from @docagent/ui; no
-   raw hex and no new scale is introduced here. Every box uses logical properties, so the same
-   rules lay out `dir="ltr"` and `dir="rtl"` without a mirrored stylesheet. */
+/* DocAgent — layout and composition.
+
+   Colour, type, space, radius and elevation are `--dga-*` tokens from @docagent/ui. No hex
+   here; a derived tint is `color-mix()` of a token. Every box uses logical properties, so
+   `dir="rtl"` lays out from the same rules.
+
+   THE IDEA — marginalia. A claim is worthless unless it is anchored to a coordinate in a
+   document, so the interface is built like a critical edition: text runs in a measure and its
+   apparatus — page, block, source, status — sits in the margin beside it.
+
+   TWO VOICES. Serif is the document speaking (display, passages, evidence, report prose).
+   Sans is the system speaking (navigation, tables, controls, status). Mono is a machine
+   reference. The split is an affordance, not decoration: document-derived text looks like
+   document-derived text.
+
+   ONE COLOUR DOES ONE JOB. Ink carries the mass. Vivid blue is the anchor — citations, the
+   connector, the active block — and appears nowhere else. Violet appears once, in the mark.
+
+   Order: reset · type · shell · rail · containers · surfaces · tables · forms · apparatus ·
+   states · hero · reader · responsive · motion · print.
+   ------------------------------------------------------------------------------------- */
+
+@import "tailwindcss";
+
+/* Tailwind's theme is bound to the design tokens rather than to its own palette, so a utility
+   can only reach a colour the contrast gate already measured. `--color-*` and friends are the
+   v4 theme namespace; the `--dga-*` values behind them are the single source of truth. */
+@theme inline {
+  --color-bg: var(--dga-color-bg);
+  --color-surface: var(--dga-color-surface);
+  --color-sunken: var(--dga-color-surface-sunken);
+  --color-ink: var(--dga-color-ink);
+  --color-ink-muted: var(--dga-color-ink-muted);
+  --color-ink-subtle: var(--dga-color-ink-subtle);
+  --color-accent: var(--dga-color-accent);
+  --color-accent-soft: var(--dga-color-accent-soft);
+  --color-edge: var(--dga-color-border-subtle);
+  --color-edge-strong: var(--dga-color-border);
+
+  --font-sans: var(--dga-font-sans);
+  --font-serif: var(--dga-font-serif);
+  --font-mono: var(--dga-font-mono);
+
+  --radius-md: var(--dga-radius-md);
+  --radius-lg: var(--dga-radius-lg);
+
+  --shadow-paper: var(--dga-elevation-paper);
+}
+
+/* Tailwind's preflight is not imported: `ds/styles/base.css` already owns the reset, the focus
+   ring and the control primitives, and two resets would fight. Utilities are additive here. */
 
 *,
 *::before,
@@ -9,9 +57,10 @@
 }
 
 html {
-  /* Arabic needs the extra leading at the same type size. */
   line-height: 1.6;
   -webkit-text-size-adjust: 100%;
+  /* An anchored block must not land under the sticky header. */
+  scroll-padding-block-start: var(--dga-space-16);
 }
 
 body {
@@ -22,55 +71,178 @@ body {
   font-family: var(--dga-font-sans);
 }
 
-:where(html[dir="rtl"]) body {
-  font-family: var(--dga-font-arabic, var(--dga-font-sans));
-}
-
 :focus-visible {
-  outline: var(--dga-focus-ring-width, 2px) solid var(--dga-color-accent);
-  outline-offset: 2px;
+  outline: var(--dga-focus-ring-width) solid var(--dga-color-focus);
+  outline-offset: var(--dga-focus-ring-offset);
 }
 
-/* --- app shell ----------------------------------------------------------- */
+/* --- type ---------------------------------------------------------------- */
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  margin: 0;
+  color: var(--dga-color-ink);
+  line-height: var(--dga-line-height-tight);
+  overflow-wrap: break-word;
+}
+
+/* Display and section titles are the document's voice. Serif wants a touch more
+   room between lines than the sans it sits beside. */
+h1,
+h2,
+h3 {
+  font-family: var(--dga-font-serif);
+  font-weight: var(--dga-font-weight-regular);
+  letter-spacing: var(--dga-letter-spacing-normal);
+}
+
+/* Display sizes take the slight negative tracking the token set already defines
+   and nothing was using: at 24px and up, a serif line set at zero reads loose
+   and unresolved, which is most of why the headings looked unfinished.
+   h3 and below stay at zero - the correction only earns its place at size.
+
+   Arabic is excluded because it is cursive: tracking pulls the joins apart and
+   damages the word shape, so it keeps zero at every size. `:lang()` follows the
+   `lang` the root layout sets from the negotiated locale. */
+:is(h1, h2):not(:lang(ar)) {
+  letter-spacing: var(--dga-letter-spacing-tight);
+}
+
+h1 {
+  font-size: var(--dga-font-size-3xl);
+  line-height: 1.15;
+}
+
+h2 {
+  font-size: var(--dga-font-size-2xl);
+  line-height: 1.2;
+}
+
+h3 {
+  font-size: var(--dga-font-size-xl);
+  line-height: 1.25;
+}
+
+/* Below h3 the heading is a system label, not a document voice. */
+h4,
+h5,
+h6 {
+  font-family: var(--dga-font-sans);
+  font-size: var(--dga-font-size-md);
+  font-weight: var(--dga-font-weight-semibold);
+}
+
+p {
+  margin: 0;
+}
+
+/* Default to a readable measure. Rows of values opt out below. */
+p,
+li {
+  max-inline-size: 74ch;
+}
+
+strong {
+  font-weight: var(--dga-font-weight-semibold);
+}
+
+a {
+  color: var(--dga-color-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-thickness: 1px;
+  border-radius: var(--dga-radius-sm);
+}
+
+a:hover {
+  text-decoration-thickness: 2px;
+}
+
+code,
+kbd,
+samp {
+  font-family: var(--dga-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.9em;
+  unicode-bidi: isolate;
+  overflow-wrap: anywhere;
+}
+
+/* An identifier inside running text gets a quiet ground; as a title it is the
+   title and carries none. */
+p > code,
+td > code,
+th > code,
+dd > code {
+  padding-block: 0.1em;
+  padding-inline: 0.35em;
+  border-radius: var(--dga-radius-sm);
+  background: var(--dga-color-surface-sunken);
+}
+
+/* Long-form legal and disclosure copy is read, not scanned: the document voice,
+   a narrow measure, generous leading. */
+.prose {
+  max-inline-size: 66ch;
+}
+
+.prose :is(p, li):not([class]) {
+  font-family: var(--dga-font-serif);
+  font-size: var(--dga-font-size-lg);
+  line-height: var(--dga-line-height-relaxed);
+}
+
+/* --- shell --------------------------------------------------------------- */
 
 .app-shell {
   display: grid;
-  grid-template-rows: auto 1fr auto;
+  grid-template-rows: auto 1fr;
   min-height: 100vh;
 }
 
-.app-header,
-.app-footer {
+.app-header {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: var(--dga-layer-sticky);
   display: flex;
   flex-wrap: wrap;
-  gap: var(--dga-space-4);
+  gap: var(--dga-space-3) var(--dga-space-6);
   align-items: center;
   justify-content: space-between;
   padding-block: var(--dga-space-3);
-  padding-inline: var(--dga-space-5);
-  background: var(--dga-color-surface);
-  border-block-end: 1px solid var(--dga-color-border);
+  padding-inline: var(--dga-space-6);
+  background: var(--dga-color-bg);
+  border-block-end: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
 }
 
-.app-footer {
-  border-block-end: 0;
-  border-block-start: 1px solid var(--dga-color-border);
+@supports (backdrop-filter: blur(1px)) {
+  .app-header {
+    background: color-mix(in srgb, var(--dga-color-bg) 88%, transparent);
+    backdrop-filter: blur(12px);
+  }
 }
 
-.app-nav ul {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--dga-space-4);
-  margin: 0;
-  padding: 0;
-  list-style: none;
+/* The authenticated surface is a workbench: a standing rail of destinations
+   beside the work, not a row of tabs above it. */
+.app-body {
+  display: grid;
+  grid-template-columns: 14rem minmax(0, 1fr);
+  align-items: start;
 }
 
 .app-main {
-  padding-block: var(--dga-space-6);
-  padding-inline: var(--dga-space-5);
-  /* A document surface is read for hours: a measure, not a full-width line. */
-  max-inline-size: 90rem;
+  min-inline-size: 0;
+  padding-block: var(--dga-space-8) var(--dga-space-12);
+  padding-inline: var(--dga-space-8);
+  max-inline-size: 86rem;
+}
+
+/* A public page has no rail, so its measure is centred. */
+.app-main--centred {
   margin-inline: auto;
   inline-size: 100%;
 }
@@ -79,10 +251,16 @@ body {
   position: absolute;
   inset-block-start: var(--dga-space-2);
   inset-inline-start: var(--dga-space-2);
-  z-index: 10;
-  padding: var(--dga-space-2) var(--dga-space-3);
+  z-index: var(--dga-layer-toast);
+  padding-block: var(--dga-space-2);
+  padding-inline: var(--dga-space-4);
+  border: var(--dga-border-width-thin) solid var(--dga-color-border);
+  border-radius: var(--dga-radius-md);
   background: var(--dga-color-surface);
   color: var(--dga-color-ink);
+  font-size: var(--dga-font-size-sm);
+  font-weight: var(--dga-font-weight-semibold);
+  text-decoration: none;
   transform: translateY(-200%);
 }
 
@@ -90,18 +268,212 @@ body {
   transform: none;
 }
 
-/* --- generic blocks ------------------------------------------------------ */
+/* --- brand --------------------------------------------------------------- */
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dga-space-3);
+  color: var(--dga-color-ink);
+  text-decoration: none;
+}
+
+.brand-mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  inline-size: 1.875rem;
+  block-size: 1.875rem;
+  border-radius: var(--dga-radius-md);
+  /* The only gradient in the product, and it is confined to the mark. */
+  background: var(--dga-gradient-brand);
+  color: var(--dga-color-ink-on-accent);
+}
+
+.brand-mark svg {
+  inline-size: 1.0625rem;
+  block-size: 1.0625rem;
+}
+
+.brand-name {
+  font-family: var(--dga-font-serif);
+  font-size: var(--dga-font-size-lg);
+  line-height: var(--dga-line-height-tight);
+}
+
+/* Policy links in the public header: one line, quiet. */
+.header-links ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dga-space-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.header-links li { max-inline-size: none; }
+
+.header-links a {
+  color: var(--dga-color-ink-muted);
+  font-size: var(--dga-font-size-sm);
+  text-decoration: none;
+}
+
+.header-links a:hover {
+  color: var(--dga-color-accent);
+  text-decoration: underline;
+}
+
+/* --- header tools -------------------------------------------------------- */
+
+/* The preference controls, grouped at the trailing edge of the header. */
+.header-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--dga-space-2);
+}
+
+/* `.dga-control` is sized for a form field - full width of its container, 36px
+   tall. In the header these are compact chrome, not fields, so they shrink to
+   their content and lose the field's weight. `.locale-switch` was referenced by
+   LocaleSwitch and defined nowhere, so the select was rendering at form width. */
+.locale-switch .dga-control,
+.theme-switch .dga-control {
+  inline-size: auto;
+  min-block-size: 2rem;
+  padding-block: var(--dga-space-1);
+  padding-inline: var(--dga-space-2);
+  border-color: transparent;
+  background: transparent;
+  color: var(--dga-color-ink-muted);
+  font-size: var(--dga-font-size-xs);
+  font-weight: var(--dga-font-weight-medium);
+}
+
+.locale-switch .dga-control:hover:not(:disabled),
+.theme-switch .dga-control:hover:not(:disabled) {
+  border-color: var(--dga-color-border-subtle);
+  background: var(--dga-color-surface);
+  color: var(--dga-color-ink);
+}
+
+/* Only `select` gets the arrow gutter from base.css; at this size it is too wide. */
+.locale-switch select.dga-control,
+.theme-switch select.dga-control {
+  padding-inline-end: var(--dga-space-6);
+}
+
+/* --- rail ---------------------------------------------------------------- */
+
+.rail {
+  position: sticky;
+  inset-block-start: 3.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: var(--dga-space-6);
+  padding-block: var(--dga-space-8);
+  padding-inline: var(--dga-space-5);
+  border-inline-end: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+  min-block-size: calc(100vh - 3.5rem);
+}
+
+.rail nav ul,
+.rail-foot ul {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rail li {
+  max-inline-size: none;
+}
+
+.rail-link {
+  display: block;
+  padding-block: var(--dga-space-2);
+  padding-inline: var(--dga-space-3);
+  border-radius: var(--dga-radius-md);
+  color: var(--dga-color-ink-muted);
+  font-size: var(--dga-font-size-sm);
+  text-decoration: none;
+}
+
+.rail-link:hover {
+  background: var(--dga-color-surface-sunken);
+  color: var(--dga-color-ink);
+  text-decoration: none;
+}
+
+/* The current destination is marked by weight and an inline-start rule as well
+   as colour, and it is `aria-current="page"` in the markup. */
+.rail-link[aria-current="page"] {
+  background: var(--dga-color-surface);
+  color: var(--dga-color-ink);
+  font-weight: var(--dga-font-weight-semibold);
+  box-shadow: inset 2px 0 0 0 var(--dga-color-accent);
+}
+
+:where([dir="rtl"]) .rail-link[aria-current="page"] {
+  box-shadow: inset -2px 0 0 0 var(--dga-color-accent);
+}
+
+.rail-foot {
+  margin-block-start: auto;
+  padding-block-start: var(--dga-space-4);
+  border-block-start: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+}
+
+.rail-foot a {
+  color: var(--dga-color-ink-subtle);
+  font-size: var(--dga-font-size-xs);
+  text-decoration: none;
+}
+
+.rail-foot a:hover {
+  color: var(--dga-color-accent);
+  text-decoration: underline;
+}
+
+/* --- page heads and blocks ----------------------------------------------- */
+
+.page-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dga-space-3);
+  margin-block-end: var(--dga-space-8);
+}
+
+.page-lead {
+  color: var(--dga-color-ink-muted);
+  font-size: var(--dga-font-size-lg);
+  line-height: var(--dga-line-height-normal);
+  max-inline-size: 60ch;
+}
+
+/* A heading with its actions opposite, over a hairline. */
+.section-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dga-space-2) var(--dga-space-4);
+  align-items: baseline;
+  justify-content: space-between;
+  padding-block-end: var(--dga-space-3);
+  border-block-end: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+}
 
 .stack {
   display: flex;
   flex-direction: column;
-  gap: var(--dga-space-4);
+  gap: var(--dga-space-8);
 }
 
 .stack-tight {
   display: flex;
   flex-direction: column;
-  gap: var(--dga-space-2);
+  gap: var(--dga-space-3);
 }
 
 .row {
@@ -111,88 +483,924 @@ body {
   align-items: center;
 }
 
-.panel {
-  background: var(--dga-color-surface);
-  border: 1px solid var(--dga-color-border);
-  border-radius: var(--dga-radius-md);
-  padding: var(--dga-space-5);
+.row > * {
+  max-inline-size: none;
 }
 
-.panel > h2,
-.panel > h3 {
-  margin-block-start: 0;
+ul.row,
+ol.row {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A system panel is flat and hairlined. Lift is reserved for paper. */
+.panel {
+  background: var(--dga-color-surface);
+  border: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+  border-radius: var(--dga-radius-lg);
+  padding: var(--dga-space-6);
+}
+
+.panel--sunken {
+  background: var(--dga-color-surface-sunken);
+  border-color: transparent;
 }
 
 .muted {
   color: var(--dga-color-ink-muted);
 }
 
-.notice {
-  border-inline-start: 4px solid var(--dga-color-accent);
-  padding-inline-start: var(--dga-space-3);
+.subtle {
+  color: var(--dga-color-ink-subtle);
+  font-size: var(--dga-font-size-sm);
 }
 
-/* A gap is a finding. It is outlined, labelled and never collapsed, so a reader cannot mistake
-   an absent section for an empty one. */
-.gap {
-  border: 2px dashed var(--dga-color-severity-high);
-  border-radius: var(--dga-radius-md);
-  padding: var(--dga-space-4);
+/* --- tables -------------------------------------------------------------- */
+
+.table-scroll {
+  overflow-x: auto;
+  border: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+  border-radius: var(--dga-radius-lg);
   background: var(--dga-color-surface);
 }
 
-.blocked {
-  border-inline-start: 4px solid var(--dga-color-severity-critical);
-  padding-inline-start: var(--dga-space-3);
-}
-
-/* Direction belongs to the block, not to the page: a bilingual document keeps each block's own
-   direction while the surrounding interface stays in the interface locale. Wrapping and bidi
-   isolation come from the design system's .dga-untrusted-text, not from here. */
-.doc-block {
-  margin-block: var(--dga-space-2);
-  text-align: start;
-}
-
-.progress-track {
+table {
   inline-size: 100%;
-  block-size: var(--dga-space-2);
+  border-collapse: collapse;
+  font-size: var(--dga-font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Below this the columns squeeze a timestamp onto three lines; the container
+   scrolls instead, and the page body never scrolls sideways. */
+.table-scroll table {
+  min-inline-size: 44rem;
+}
+
+caption {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  clip-path: inset(50%);
+}
+
+/* The header takes the sunken ground rather than the body's white, so the
+   column names read as apparatus and the data reads as the content. It stays
+   sentence case and small - tracked capitals would make it a banner, and the
+   table is reference matter. Measured: ink-subtle on sunken is 4.81:1 light and
+   7.01:1 dark; the rule beneath it is 3.85:1 / 5.43:1 against the same ground. */
+thead th {
+  background: var(--dga-color-surface-sunken);
+  color: var(--dga-color-ink-subtle);
+  font-size: var(--dga-font-size-xs);
+  font-weight: var(--dga-font-weight-semibold);
+  white-space: nowrap;
+  border-block-end: var(--dga-border-width-thin) solid var(--dga-color-border);
+}
+
+th,
+td {
+  padding-block: var(--dga-space-3);
+  padding-inline: var(--dga-space-4);
+  text-align: start;
+  vertical-align: middle;
+  border-block-end: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+}
+
+tbody th {
+  font-weight: var(--dga-font-weight-semibold);
+}
+
+tbody tr:last-child :is(th, td) {
+  border-block-end: 0;
+}
+
+/* Row hover moves to a faint wash of the anchor colour. It used the sunken
+   ground, which is now the header's, so hovering a row made it look like a
+   second header. 5% keeps ink at 15.9:1 and a link at 6.16:1 over it. */
+tbody tr:hover {
+  background: color-mix(in srgb, var(--dga-color-accent) 5%, var(--dga-color-surface));
+}
+
+:is(th, td) a > code {
+  padding: 0;
+  background: none;
+  color: inherit;
+}
+
+/* --- forms --------------------------------------------------------------- */
+
+label {
+  font-size: var(--dga-font-size-sm);
+  font-weight: var(--dga-font-weight-medium);
+}
+
+fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-inline-size: 0;
+}
+
+legend {
+  padding: 0;
+  margin-block-end: var(--dga-space-2);
+  font-size: var(--dga-font-size-sm);
+  font-weight: var(--dga-font-weight-semibold);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dga-space-2);
+  max-inline-size: 32rem;
+}
+
+.field > p {
+  max-inline-size: none;
+}
+
+.choice-list {
+  display: grid;
+  gap: var(--dga-space-2);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+}
+
+.choice {
+  display: flex;
+  align-items: center;
+  gap: var(--dga-space-3);
+  padding-block: var(--dga-space-3);
+  padding-inline: var(--dga-space-4);
+  border: var(--dga-border-width-thin) solid var(--dga-color-border);
+  border-radius: var(--dga-radius-md);
+  background: var(--dga-color-surface);
+  cursor: pointer;
+  max-inline-size: none;
+}
+
+.choice:hover {
+  border-color: var(--dga-color-border-strong);
+}
+
+/* Selection is border weight plus fill, never colour alone. */
+.choice:has(input:checked) {
+  border-color: var(--dga-color-ink);
+  border-width: var(--dga-border-width-thick);
+  background: var(--dga-color-surface-sunken);
+  padding-block: calc(var(--dga-space-3) - 1px);
+  padding-inline: calc(var(--dga-space-4) - 1px);
+}
+
+.choice:has(input:focus-visible) {
+  outline: var(--dga-focus-ring-width) solid var(--dga-color-focus);
+  outline-offset: var(--dga-focus-ring-offset);
+}
+
+.choice label {
+  cursor: pointer;
+  flex: 1;
+}
+
+.form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dga-space-3);
+  align-items: center;
+}
+
+/* Status and error regions stay in the DOM so a screen reader is announced
+   into rather than handed a new node; grouped, they cost one gap, and they
+   take no height until something is said. */
+.form-feedback {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dga-space-2);
+}
+
+.form-feedback > p {
+  max-inline-size: 74ch;
+}
+
+/* --- apparatus: the margin voice ----------------------------------------- */
+
+/* A strip of labelled facts about the thing on screen. Sentence case and
+   small, never tracked capitals: it is reference matter, not a banner. */
+.meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dga-space-2) var(--dga-space-6);
+  align-items: baseline;
+  margin: 0;
+  max-inline-size: none;
+}
+
+.meta-row > * {
+  max-inline-size: none;
+}
+
+.meta-item {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.meta-label {
+  color: var(--dga-color-ink-subtle);
+  font-size: var(--dga-font-size-xs);
+}
+
+.meta-value {
+  font-size: var(--dga-font-size-sm);
+  font-weight: var(--dga-font-weight-medium);
+}
+
+/* --- status chips -------------------------------------------------------- */
+
+/* `.dga-chip` supplies the shell - pill, hairline, xs semibold - so a variant
+   only names its hue, and the ground is derived from that hue rather than
+   chosen: an 8% mix of the chip's own ink, which measures >=5.2:1 against it in
+   light and >=6.3:1 in dark. Colour is never the carrier here; each of these
+   chips renders a word from the catalogue inside it.
+
+   Every selector below was referenced by a component and defined nowhere:
+   `chip-attention` from DocumentList, and the four `stream-*` from
+   RunProgressPanel, which builds the name as `stream-${status}` - so a dead
+   stream was rendering identically to a live one. */
+.chip-attention,
+.stream-connecting,
+.stream-live,
+.stream-reconnecting,
+.stream-closed {
+  background: color-mix(in srgb, currentcolor 8%, var(--dga-color-surface));
+  border-color: color-mix(in srgb, currentcolor 35%, transparent);
+}
+
+.chip-attention {
+  color: var(--dga-color-status-awaiting-review);
+}
+
+/* Neither connecting nor closed is a fault, so both stay the quiet hue. */
+.stream-connecting,
+.stream-closed {
+  color: var(--dga-color-status-queued);
+}
+
+.stream-live {
+  color: var(--dga-color-status-running);
+}
+
+/* Reconnecting takes the attention hue, not the running one: the stream is not
+   delivering, and the word beside the dot says which. */
+.stream-reconnecting {
+  color: var(--dga-color-status-awaiting-review);
+}
+
+/* The two live-ish states carry a dot as well as their word, so the state is
+   legible at a glance without reading. */
+.stream-live::before,
+.stream-reconnecting::before {
+  content: "";
+  flex: none;
+  inline-size: 0.4375rem;
+  block-size: 0.4375rem;
+  border-radius: var(--dga-radius-pill);
+  background: currentcolor;
+}
+
+/* The one animation in the set, because the movement is the message: data is
+   still arriving. It stops as a static dot for anyone who asked for no motion. */
+.stream-live::before {
+  animation: dga-pulse 1.8s var(--dga-easing-standard) infinite;
+}
+
+@keyframes dga-pulse {
+  50% { opacity: 0.35; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stream-live::before {
+    animation: none;
+  }
+}
+
+/* Four weights of aside. Each has a rule on the reading edge, so it survives
+   with colour removed. */
+.notice,
+.blocked {
+  padding-block: var(--dga-space-3);
+  padding-inline: var(--dga-space-4);
+  border-inline-start: var(--dga-border-width-thick) solid var(--dga-color-border);
+  background: var(--dga-color-surface-sunken);
+  font-size: var(--dga-font-size-sm);
+  max-inline-size: 74ch;
+}
+
+.notice.muted {
+  color: var(--dga-color-ink-muted);
+}
+
+.blocked {
+  border-inline-start-color: var(--dga-color-severity-critical);
+  background: color-mix(in srgb, var(--dga-color-severity-critical) 8%, var(--dga-color-surface));
+  color: var(--dga-color-ink);
+  font-weight: var(--dga-font-weight-medium);
+}
+
+/* A gap is a finding: outlined, labelled, never collapsed, so an absent
+   section cannot be mistaken for an empty one. */
+.gap {
+  border: var(--dga-border-width-thick) dashed var(--dga-color-severity-high);
+  border-radius: var(--dga-radius-lg);
+  padding: var(--dga-space-5);
+  background: color-mix(in srgb, var(--dga-color-severity-high) 5%, var(--dga-color-surface));
+}
+
+.gap > .section-head {
+  border-block-end-color: color-mix(
+    in srgb,
+    var(--dga-color-severity-high) 35%,
+    transparent
+  );
+}
+
+.gap h3 {
+  color: var(--dga-color-severity-high);
+}
+
+/* --- document text ------------------------------------------------------- */
+
+/* The document's own voice, with the citation rule on the reading edge.
+   Wrapping and bidi isolation come from .dga-untrusted-text. */
+.doc-block {
+  margin-block: var(--dga-space-3);
+  padding-inline-start: var(--dga-space-4);
+  border-inline-start: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+  font-family: var(--dga-font-serif);
+  font-size: var(--dga-font-size-lg);
+  line-height: var(--dga-line-height-relaxed);
+  text-align: start;
+  max-inline-size: 70ch;
+}
+
+.doc-block .dga-untrusted-text {
+  font-family: inherit;
+}
+
+/* The citation target. Being moved to is an answer to the reader's action, so
+   it is the one place a highlight animates. */
+.doc-block:focus-visible,
+.doc-block:target {
+  outline: none;
+  border-inline-start-color: var(--dga-color-accent);
+  border-inline-start-width: var(--dga-border-width-finding);
   background: var(--dga-color-accent-soft);
-  border-radius: var(--dga-radius-sm);
+  animation: anchor-land var(--dga-duration-slow) var(--dga-easing-emphasized);
+}
+
+@keyframes anchor-land {
+  from { background: transparent; }
+}
+
+/* --- states -------------------------------------------------------------- */
+
+.state-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--dga-space-3);
+  padding-block: var(--dga-space-12);
+  padding-inline: var(--dga-space-6);
+  border: var(--dga-border-width-thin) dashed var(--dga-color-border);
+  border-radius: var(--dga-radius-lg);
+  text-align: center;
+}
+
+.state-card--error {
+  border-style: solid;
+  border-color: var(--dga-color-severity-high);
+  background: color-mix(in srgb, var(--dga-color-severity-high) 5%, var(--dga-color-surface));
+}
+
+.state-card > p {
+  max-inline-size: 50ch;
+}
+
+.state-card__title {
+  font-family: var(--dga-font-serif);
+  font-size: var(--dga-font-size-xl);
+}
+
+.skeleton-title {
+  block-size: var(--dga-space-8);
+  inline-size: min(100%, 22rem);
+}
+
+.skeleton-line {
+  block-size: var(--dga-space-4);
+  inline-size: 100%;
+}
+
+.skeleton-line--short {
+  inline-size: min(100%, 14rem);
+}
+
+.skeleton-block {
+  block-size: var(--dga-space-16);
+  inline-size: 100%;
+}
+
+/* --- hero ---------------------------------------------------------------- */
+
+/* The claim and the page it came from, side by side, with the anchor drawn
+   between them. The product's whole proposition is this picture. */
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--dga-space-12);
+  align-items: center;
+  padding-block: var(--dga-space-16) var(--dga-space-20);
+}
+
+/* No measure on the column. A `ch` cap here resolves against the column's own
+   font - the body step, not the display step - so 34ch came out around 265px
+   and broke a four-word headline over four lines while leaving half the column
+   empty. The measure belongs on the prose that needs one, below. */
+.hero-claim {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dga-space-5);
+}
+
+.hero-title {
+  font-family: var(--dga-font-serif);
+  font-size: clamp(var(--dga-font-size-3xl), 5.2vw, var(--dga-font-size-5xl));
+  font-weight: var(--dga-font-weight-regular);
+  line-height: 1.08;
+  /* Was a one-off -0.015em, a fourth tracking value outside the token set. It
+     inherits the h1 rule above instead, which also means it stops tracking
+     Arabic apart. */
+}
+
+.hero-lede {
+  font-family: var(--dga-font-serif);
+  font-size: var(--dga-font-size-lg);
+  line-height: var(--dga-line-height-relaxed);
+  color: var(--dga-color-ink-muted);
+  /* Set on the lede itself, so it resolves against the lede's own size. */
+  max-inline-size: 40ch;
+}
+
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dga-space-3);
+  padding-block-start: var(--dga-space-2);
+}
+
+/* --- the page stage (CSS 3D, no library) --------------------------------- */
+
+.stage {
+  position: relative;
+  min-block-size: 30rem;
+  block-size: 100%;
+}
+
+/* three.js owns this box. It is decoration: the claim it illustrates is the
+   heading beside it, so it is aria-hidden and carries no text. */
+.stage-canvas {
+  position: absolute;
+  inset: 0;
+}
+
+/* The citation stays in the DOM above the canvas: it carries text, so it has to
+   remain selectable, translatable and legible to a screen reader. */
+.stage-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.stage-cite {
+  position: absolute;
+  inset-block-end: 22%;
+  inset-inline-start: 4%;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dga-space-2);
+  padding-block: var(--dga-space-2);
+  padding-inline: var(--dga-space-3);
+  border: var(--dga-border-width-thin) solid var(--dga-color-accent);
+  border-radius: var(--dga-radius-md);
+  background: var(--dga-color-surface);
+  color: var(--dga-color-accent);
+  font-family: var(--dga-font-mono);
+  font-size: var(--dga-font-size-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  box-shadow: var(--dga-elevation-2);
+}
+
+/* A hairline from the citation to the block it names. Drawn with the chip by
+   the one intro sequence, and inert for a pointer. */
+.stage-cite::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: 100%;
+  inset-block-start: 50%;
+  inline-size: var(--dga-space-10);
+  block-size: var(--dga-border-width-thin);
+  background: var(--dga-color-accent);
+}
+
+/* Sections on the public page are separated by air, not by a card edge. Scoped
+   to the centred (public) main, so it does not stack on top of `.stack`'s own
+   gap inside the authenticated surfaces. */
+.app-main--centred > div > section + section {
+  margin-block-start: var(--dga-space-16);
+}
+
+/* --- the pipeline rail --------------------------------------------------- */
+
+/* The seven steps are an ordered sequence and none is optional, so they are
+   numbered. The figure sits in the margin as reference matter; it is not a
+   badge, because the number is a position, not a status. */
+.sequence {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+}
+
+.sequence li {
+  display: grid;
+  grid-template-columns: 2.5rem minmax(0, 1fr);
+  gap: var(--dga-space-4);
+  padding-block: var(--dga-space-4);
+  border-block-start: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+  max-inline-size: none;
+}
+
+.sequence li:first-child {
+  border-block-start: 0;
+}
+
+.sequence-figure {
+  font-family: var(--dga-font-serif);
+  font-size: var(--dga-font-size-xl);
+  font-variant-numeric: tabular-nums lining-nums;
+  color: var(--dga-color-ink-subtle);
+  text-align: end;
+  line-height: 1.35;
+}
+
+.sequence-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dga-space-1);
+}
+
+.sequence-name {
+  font-weight: var(--dga-font-weight-semibold);
+  font-size: var(--dga-font-size-md);
+}
+
+/* --- ruled statements ---------------------------------------------------- */
+
+/* Four statements of principle are not four entry points, so they are ruled
+   rows in a definition list, not a grid of identical clickable cards. */
+.ruled {
+  display: grid;
+  gap: 0;
+  margin: 0;
+}
+
+.ruled > div {
+  display: grid;
+  grid-template-columns: minmax(10rem, 18rem) minmax(0, 1fr);
+  gap: var(--dga-space-6);
+  padding-block: var(--dga-space-5);
+  border-block-start: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+}
+
+.ruled dt {
+  font-family: var(--dga-font-serif);
+  font-size: var(--dga-font-size-lg);
+}
+
+.ruled dd {
+  margin: 0;
+  color: var(--dga-color-ink-muted);
+  max-inline-size: 62ch;
+}
+
+/* --- pipeline distribution ----------------------------------------------- */
+
+/* The library's state, as a distribution across the pipeline rather than four
+   unrelated counters. The bar IS the measure; the figure only labels it. */
+.pipeline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dga-space-2);
+}
+
+.pipeline-step {
+  flex: 1 1 7rem;
+  display: flex;
+  flex-direction: column;
+  gap: var(--dga-space-2);
+  padding-block: var(--dga-space-3);
+  padding-inline: var(--dga-space-3);
+  border-radius: var(--dga-radius-md);
+  background: var(--dga-color-surface);
+  border: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+}
+
+.pipeline-count {
+  font-family: var(--dga-font-serif);
+  font-size: var(--dga-font-size-2xl);
+  font-variant-numeric: tabular-nums lining-nums;
+  line-height: 1;
+}
+
+.pipeline-name {
+  color: var(--dga-color-ink-muted);
+  font-size: var(--dga-font-size-xs);
+}
+
+.pipeline-bar {
+  block-size: 3px;
+  border-radius: var(--dga-radius-pill);
+  background: var(--dga-color-surface-sunken);
   overflow: hidden;
 }
 
-.progress-fill {
+.pipeline-bar > span {
+  display: block;
   block-size: 100%;
-  background: var(--dga-color-accent);
-  transition: inline-size var(--dga-duration-fast, 200ms) var(--dga-easing-standard, ease-out);
+  background: var(--dga-color-ink);
 }
 
-/* --- state, never by colour alone ---------------------------------------- */
+.pipeline-step[data-attention="true"] .pipeline-bar > span {
+  background: var(--dga-color-status-awaiting-review);
+}
 
-/* Each state also carries a text label in the markup; this only reinforces it. */
-.state-dot {
-  display: inline-block;
-  inline-size: 0.6rem;
-  block-size: 0.6rem;
+.pipeline-step[data-empty="true"] .pipeline-count {
+  color: var(--dga-color-ink-subtle);
+}
+
+/* --- reader -------------------------------------------------------------- */
+
+/* Document in the measure, apparatus in the margin, at full size. */
+.reader {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 23rem;
+  gap: var(--dga-space-8);
+  align-items: start;
+}
+
+.reader-main {
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--dga-space-6);
+}
+
+/* The sheet the extracted content is set on. The one lifted surface in the
+   product: everything else is flat. */
+.paper {
+  padding-block: var(--dga-space-10);
+  padding-inline: var(--dga-space-10);
+  background: var(--dga-color-surface);
+  border: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+  border-radius: var(--dga-radius-sm);
+  box-shadow: var(--dga-elevation-paper);
+}
+
+.paper > * + * {
+  margin-block-start: var(--dga-space-6);
+}
+
+.paper-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dga-space-3);
+  align-items: baseline;
+  justify-content: space-between;
+  padding-block-end: var(--dga-space-4);
+  border-block-end: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+}
+
+/* The assistant: what the agents did, beside what they did it to. */
+.aside-panel {
+  position: sticky;
+  inset-block-start: 4.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: var(--dga-space-5);
+  max-block-size: calc(100vh - 6rem);
+  overflow-y: auto;
+  padding: var(--dga-space-5);
+  background: var(--dga-color-surface);
+  border: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+  border-radius: var(--dga-radius-lg);
+}
+
+.aside-title {
+  font-family: var(--dga-font-serif);
+  font-size: var(--dga-font-size-lg);
+}
+
+.aside-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dga-space-3);
+}
+
+.aside-section + .aside-section {
+  padding-block-start: var(--dga-space-5);
+  border-block-start: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+}
+
+.aside-heading {
+  font-family: var(--dga-font-sans);
+  font-size: var(--dga-font-size-sm);
+  font-weight: var(--dga-font-weight-semibold);
+}
+
+/* What each agent did, as a log the reviewer can read top to bottom. */
+.activity {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dga-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.activity li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--dga-space-3);
+  align-items: start;
+  font-size: var(--dga-font-size-sm);
+  max-inline-size: none;
+}
+
+.activity-dot {
+  inline-size: 0.5rem;
+  block-size: 0.5rem;
+  margin-block-start: 0.45rem;
   border-radius: 50%;
-  margin-inline-end: var(--dga-space-2);
+  background: var(--dga-color-border);
 }
 
-.state-pending .state-dot {
-  background: var(--dga-color-status-queued);
-}
-.state-running .state-dot {
-  background: var(--dga-color-status-running);
-}
-.state-finished .state-dot {
-  background: var(--dga-color-status-completed);
-}
-.state-failed .state-dot {
-  background: var(--dga-color-status-failed);
+.activity li[data-state="active"] .activity-dot { background: var(--dga-color-status-running); }
+.activity li[data-state="done"] .activity-dot { background: var(--dga-color-status-completed); }
+.activity li[data-state="failed"] .activity-dot { background: var(--dga-color-status-failed); }
+
+.activity-name {
+  color: var(--dga-color-ink);
 }
 
-/* --- reduced motion ------------------------------------------------------ */
+.activity-state {
+  color: var(--dga-color-ink-subtle);
+  font-size: var(--dga-font-size-xs);
+}
+
+/* The composer. `subject` is the reader's own question, and the contract is
+   explicit that it must come from the reader and is never logged — so nothing
+   here is prefilled from the document. */
+.composer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dga-space-2);
+}
+
+.composer textarea {
+  min-block-size: 5.5rem;
+  font-family: var(--dga-font-sans);
+}
+
+.composer-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dga-space-2);
+  align-items: center;
+  justify-content: space-between;
+}
+
+.composer-count {
+  color: var(--dga-color-ink-subtle);
+  font-size: var(--dga-font-size-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- responsive ---------------------------------------------------------- */
+
+@media (max-width: 64rem) {
+  .hero {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--dga-space-10);
+    padding-block: var(--dga-space-10) var(--dga-space-12);
+  }
+
+  /* Stacked, the claim spans the page, so the cap stays on the prose. */
+  .hero-lede { max-inline-size: 52ch; }
+
+  .stage { min-block-size: 20rem; }
+
+  .reader {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Stacked, the assistant is no longer a margin: it stops sticking and sits
+     after the document it annotates. */
+  .aside-panel {
+    position: static;
+    max-block-size: none;
+  }
+}
+
+@media (max-width: 52rem) {
+  .app-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* The rail becomes a scrollable strip above the work. */
+  .rail {
+    position: static;
+    min-block-size: 0;
+    flex-direction: row;
+    align-items: center;
+    gap: var(--dga-space-4);
+    padding-block: var(--dga-space-2);
+    padding-inline: var(--dga-space-4);
+    border-inline-end: 0;
+    border-block-end: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+    overflow-x: auto;
+  }
+
+  .rail nav ul {
+    flex-direction: row;
+    gap: var(--dga-space-1);
+  }
+
+  .rail-link[aria-current="page"] {
+    box-shadow: inset 0 -2px 0 0 var(--dga-color-accent);
+  }
+
+  .rail-foot {
+    margin-block-start: 0;
+    padding-block-start: 0;
+    border-block-start: 0;
+  }
+
+  .rail-foot ul {
+    flex-direction: row;
+    gap: var(--dga-space-3);
+  }
+
+  .app-main {
+    padding-block: var(--dga-space-6) var(--dga-space-10);
+    padding-inline: var(--dga-space-4);
+  }
+
+  .app-header {
+    padding-inline: var(--dga-space-4);
+  }
+
+  .paper {
+    padding-block: var(--dga-space-6);
+    padding-inline: var(--dga-space-5);
+  }
+
+  .panel {
+    padding: var(--dga-space-4);
+  }
+
+  .ruled > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--dga-space-2);
+  }
+
+  .sequence li {
+    grid-template-columns: 1.75rem minmax(0, 1fr);
+    gap: var(--dga-space-3);
+  }
+
+  th,
+  td {
+    padding-inline: var(--dga-space-3);
+  }
+}
+
+/* --- motion -------------------------------------------------------------- */
 
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -203,17 +1411,29 @@ body {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+
+  /* The renderer already draws one static frame and skips the intro under this
+     preference; this keeps the citation that sits over it still as well. */
+  .stage-cite {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 /* --- print --------------------------------------------------------------- */
 
 @media print {
   .app-header,
-  .app-footer,
-  .app-nav,
+  .rail,
   .skip-link,
+  .stage,
+  .composer,
   .no-print {
     display: none !important;
+  }
+
+  .app-body {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .app-main {
@@ -221,13 +1441,29 @@ body {
     max-inline-size: none;
   }
 
+  .reader {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .paper,
   .panel,
-  .gap {
-    border: 1px solid currentColor;
+  .gap,
+  .table-scroll,
+  .aside-panel,
+  .notice,
+  .blocked,
+  .state-card {
+    border: var(--dga-border-width-thin) solid currentColor;
+    background: none !important;
+    box-shadow: none !important;
     break-inside: avoid;
   }
 
-  /* A printed citation must still say which page and which block it came from. */
+  thead { display: table-header-group; }
+  thead th { position: static; }
+  .table-scroll { overflow: visible; }
+
+  /* A printed citation still says which page and which block it came from. */
   .citation-print::after {
     content: " (" attr(data-page) "/" attr(data-block) ")";
   }

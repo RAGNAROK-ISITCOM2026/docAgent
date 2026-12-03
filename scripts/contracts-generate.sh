@@ -48,8 +48,8 @@ Outputs
 Generators, by name. This script never installs anything and never fetches a generator
 over the network at generation time - an unpinned fetch would make the output
 irreproducible, which is exactly what the drift gate exists to detect.
-  node_modules/.bin/openapi-typescript       pnpm add -D openapi-typescript
-  node_modules/.bin/json2ts                  pnpm add -D json-schema-to-typescript
+  node_modules/.bin/openapi-typescript       bun add -D openapi-typescript
+  node_modules/.bin/json2ts                  bun add -D json-schema-to-typescript
   .venv/bin/datamodel-codegen                .venv/bin/pip install datamodel-code-generator
 
 Both invocations are supported by CI: the bare form writes and the workflow then runs
@@ -197,9 +197,9 @@ JSON2TS="node_modules/.bin/json2ts"
 DATAMODEL_CODEGEN=".venv/bin/datamodel-codegen"
 
 absent=()
-[[ -x "$OPENAPI_TS" ]] || absent+=("openapi-typescript (pnpm add -D openapi-typescript)")
+[[ -x "$OPENAPI_TS" ]] || absent+=("openapi-typescript (bun add -D openapi-typescript)")
 [[ -x "$JSON2TS" ]] \
-  || absent+=("json-schema-to-typescript (pnpm add -D json-schema-to-typescript)")
+  || absent+=("json-schema-to-typescript (bun add -D json-schema-to-typescript)")
 if [[ ! -x "$DATAMODEL_CODEGEN" ]]; then
   if command -v datamodel-codegen >/dev/null 2>&1; then
     DATAMODEL_CODEGEN="$(command -v datamodel-codegen)"

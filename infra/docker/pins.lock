@@ -48,6 +48,11 @@ ghcr.io/astral-sh/uv:0.5.14@sha256:f0786ad49e2e684c18d38697facb229f538a6f5e374c5
 # caddy | TODO(pin) | edge-auth.Dockerfile --target caddy (the default implementation)
 caddy:2.9.1-alpine@sha256:b4e3952384eb9524a887633ce65c752dd7c71314d2c2acf98cd5c715aaa534f0
 
+# caddy-builder | TODO(pin) | edge-auth.Dockerfile caddy-builder stage: xcaddy build with
+# github.com/mholt/caddy-ratelimit. MUST stay the same Caddy patch release as the `caddy` pin
+# above -- a binary built against 2.9.1 is copied into the 2.9.1 runtime. Resolve both together.
+caddy:2.9.1-builder-alpine@sha256:0000000000000000000000000000000000000000000000000000000000000000
+
 # nginx | TODO(pin) | edge-auth.Dockerfile --target nginx (alternative implementation)
 nginx:1.27.3-alpine@sha256:814a8e88df978ade80e584cc5b333144b9372a8e3c98872d07137dbf3b44d0e4
 

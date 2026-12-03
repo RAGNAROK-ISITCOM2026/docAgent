@@ -1,5 +1,5 @@
 // Locale is a presentation concern and is safe on the client. It carries no identifier.
-export const LOCALES = ["fr", "ar"] as const;
+export const LOCALES = ["fr", "ar", "en"] as const;
 export type Locale = (typeof LOCALES)[number];
 export const DEFAULT_LOCALE: Locale = "fr";
 

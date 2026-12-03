@@ -65,7 +65,7 @@ it inserts nothing — the same failure mode the API would have.
 
 ### P0 — remaining
 - [ ] Wire the probe into CI after `alembic upgrade head`.
-- [ ] Add a seed-purity check: no value outside `.invalid` / `.example`, no real name pattern.
+- [x] Add a seed-purity check: no value outside `.invalid` / `.example`, no real name pattern.
 
 ### P1-P2
 - [ ] French / Modern Standard Arabic / bilingual OCR fixtures when those paths need coverage —

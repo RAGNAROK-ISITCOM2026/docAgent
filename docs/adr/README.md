@@ -87,42 +87,42 @@ Phase: <P0..P3>
 ## 4. Implementation plan
 
 ### P0
-- [ ] Add `template.md` and `index.md`.
-- [ ] `0001` Tinyauth behind a reverse proxy with forward-auth, **not** Keycloak, in the VPS variant;
+- [x] Add `template.md` and `index.md`.
+- [x] `0001` Tinyauth behind a reverse proxy with forward-auth, **not** Keycloak, in the VPS variant;
       a later move to Keycloak is an IAM architecture change, not an included component.
-- [ ] `0002` VersityGW as the S3-to-POSIX gateway, **not** MinIO/AIStor.
-- [ ] `0003` OCRia-nano-1 via LiteParse for CPU OCR, with native PDF text extraction preferred, and
+- [x] `0002` VersityGW as the S3-to-POSIX gateway, **not** MinIO/AIStor.
+- [x] `0003` OCRia-nano-1 via LiteParse for CPU OCR, with native PDF text extraction preferred, and
       the licence of both to be validated separately for the intended use.
-- [ ] `0004` No generative LLM weights on the VPS by default: a local LLM runs on another machine.
-- [ ] `0005` Qdrant optional: activate only when the RAG need and the operating capacity are validated;
+- [x] `0004` No generative LLM weights on the VPS by default: a local LLM runs on another machine.
+- [x] `0005` Qdrant optional: activate only when the RAG need and the operating capacity are validated;
       externalise it if memory or disk become constrained.
-- [ ] `0006` Redis is cache-only, mandatory TTL, key includes tenant + user + ACL version + corpus;
+- [x] `0006` Redis is cache-only, mandatory TTL, key includes tenant + user + ACL version + corpus;
       never the source of truth, never durable jobs, never a plaintext identity session.
-- [ ] `0007` Three LLM provider modes: A local endpoint, B the tenant's own provider and contract,
+- [x] `0007` Three LLM provider modes: A local endpoint, B the tenant's own provider and contract,
       C the platform key (disabled by default, operator becomes a controller of a sub-processor
       chain, requiring a DPA, tenant authorisation and transfer guarantees before activation).
-- [ ] `0008` Group the 14 logical services into 6-8 deployment units at launch; extract a service
+- [x] `0008` Group the 14 logical services into 6-8 deployment units at launch; extract a service
       only on an independent scaling, security, availability, or release-cadence need.
-- [ ] `0009` English as the documentation language; French proper nouns preserved (Document IR,
+- [x] `0009` English as the documentation language; French proper nouns preserved (Document IR,
       Evidence Pack, Decision Maker, Privacy Center, quarantine).
-- [ ] `0010` PostgreSQL as the single source of truth; RabbitMQ carries references only.
+- [x] `0010` PostgreSQL as the single source of truth; RabbitMQ carries references only.
 
 ### P1
-- [ ] `00xx` LiteLLM optional: adopt only if multi-provider governance genuinely requires it,
+- [x] `0011` LiteLLM optional: adopt only if multi-provider governance genuinely requires it,
       otherwise keep the internal LLM Adapter.
-- [ ] `00xx` Deterministic Decision Maker, with a structured LLM planning call optional and never
+- [x] `0012` Deterministic Decision Maker, with a structured LLM planning call optional and never
       able to grant a permission or remove a mandatory human review.
-- [ ] `00xx` Human review mandatory whenever a result can affect a person.
+- [x] `0013` Human review mandatory whenever a result can affect a person.
 
 ### P2
-- [ ] `00xx` Chunking strategy and embedding profile versioning, with the reindexing procedure.
-- [ ] `00xx` Hybrid search and reranking only after a benchmark justifies them.
+- [x] `0014` Chunking strategy and embedding profile versioning, with the reindexing procedure.
+- [x] `0015` Hybrid search and reranking only after a benchmark justifies them.
 
 ### P3
-- [ ] `00xx` NLI optional until a multilingual benchmark and a memory profile exist.
-- [ ] `00xx` GitHub documentation subgraph disabled by default; read-only, isolated worker, no code
+- [x] `0016` NLI optional until a multilingual benchmark and a memory profile exist.
+- [x] `0017` GitHub documentation subgraph disabled by default; read-only, isolated worker, no code
       execution, author names and emails excluded from import, prompts and index.
-- [ ] `00xx` Externalise the Grafana/Loki stack if the VPS budget is tight (DPA, region, encryption,
+- [x] `0018` Externalise the Grafana/Loki stack if the VPS budget is tight (DPA, region, encryption,
       restricted access and proven erasure required first).
 
 ## 5. Rules & constraints

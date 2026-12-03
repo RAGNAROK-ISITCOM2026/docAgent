@@ -25,7 +25,6 @@ and the versioned FastAPI contract, and they carry no document intelligence of t
 - OCR, Document IR, parsing — `services/worker-ocr/`.
 - LangGraph orchestration, agents, retrieval, export generation — `services/worker-agent/`.
 - Shared request/response/event schemas — `packages/contracts/`.
-- Design tokens and shared components — `packages/ui/`.
 - Datastores, queues, object gateway — `infra/compose/` and `db/`.
 
 ## 2. Planned structure
@@ -72,26 +71,85 @@ apps/
 ## 4. Implementation plan
 
 ### P0
-- [ ] Create both units as separate containers in `infra/compose/`, non-root, no Docker socket.
-- [ ] Public ingress reaches `web` only through `edge-auth`; direct container ports closed.
+- [x] Create both units as separate containers in `infra/compose/`, non-root, no Docker socket.
+      `infra/compose/compose.yaml:47` (`edge-auth`, `user: "10005:10005"`), `:121` (`tinyauth`),
+      `:160` (`web`, `user: "10001:10001"`). Proven by `scripts/ci-verify-hardening.sh --synth-env`:
+      `dockerfile-nonroot`, `no-docker-socket` and `compose-no-docker-socket[base|dev|prod|it]`
+      all pass.
+- [x] Public ingress reaches `web` only through `edge-auth`; direct container ports closed.
+      `compose.yaml:58-68` is the only `ports:` block in the deployment; `web` declares none and
+      is attached to `docagent-internal` alone (`:187`). Gate
+      `compose-ports-edge-only[base|dev|prod|it|prod_*]` passes.
 - [ ] Forward-auth loop proven end to end: anonymous request redirects, authenticated
       request reaches `web` with identity headers present.
-- [ ] Negative test: a client-supplied `Remote-User` / `X-Forwarded-User` header never
+      **Half proven.** The anonymous half is verified live against the dev edge: `GET /` and
+      `GET /workspace` on `127.0.0.1:8080` both answer `302 → /login?redirect_uri=...`, and
+      `GET /api/v1/documents` answers `401 application/problem+json`. The *authenticated* half is
+      not: `apps/web/e2e/authenticated.spec.ts:15` is a file-level `test.skip(!PASS, ...)`, so all
+      six of its tests skip unless `DOCAGENT_DEV_PASSWORD` is supplied, and the only e2e report on
+      disk (`apps/web/e2e-report/index.html`, 02:03) predates that file (02:46) and does not
+      contain it. Nothing in the tree shows identity headers arriving at `web`.
+- [x] Negative test: a client-supplied `Remote-User` / `X-Forwarded-User` header never
       reaches `web` or the API.
+      `apps/web/e2e/shell.spec.ts:88` — four parametrised tests (`remote-user`, `remote-email`,
+      `x-forwarded-user`, `x-forwarded-groups`), all passing live against the running web unit;
+      `apps/web/tests/session.test.ts` (18 passing) refuses a forged `Remote-User` from an
+      untrusted peer rather than ignoring it; `apps/web/middleware.ts:7-15` deletes the forgeable
+      set before any handler runs. Verified live at the edge too:
+      `curl -H 'Remote-User: attacker' -H 'Remote-Groups: platform_admin' .../workspace` → `302`.
+      The API-side re-check is asserted in `services/api/`, not here.
 - [ ] Session cookie is `Secure`, `HttpOnly`, `SameSite=Lax`, host-scoped; no other cookie set.
-- [ ] CSP with no third-party origin; all fonts and assets self-hosted.
+      **Contradicted as written, and unverified.** `web` does set a second cookie by design:
+      `middleware.ts:70-77` sets `docagent_locale` (`httpOnly: false`, `Secure` only on HTTPS) as
+      a strictly-necessary preference — confirmed live, it is the only `Set-Cookie` on
+      `/workspace`. The session cookie's flags are *declared* in
+      `apps/edge-auth/tinyauth/config.yml:49-60` but never observed: the dev edge runs plain HTTP
+      and no test asserts the attributes. Reword the item to admit the locale cookie, then prove
+      the flags against a running Tinyauth over TLS. [NEEDS-HOST]
+- [x] CSP with no third-party origin; all fonts and assets self-hosted.
+      `apps/web/middleware.ts:22-39` and `apps/edge-auth/caddy/snippets/security-headers.caddy:21`.
+      Proven by `apps/web/e2e/shell.spec.ts:32` "CSP admits no third-party origin and no framing"
+      (passing live, including the per-response `'nonce-[a-f0-9]{32}'`) and by
+      `apps/web/tests/boundaries.test.ts:204` "the CSP admits no third-party origin and no
+      provider". No `next/font`, no `fonts.googleapis`, no `url(http…)` and no font file anywhere:
+      `--dga-font-sans` is a local stack, so there is no web font to host. *Caveat:* in a
+      non-production build `middleware.ts:20,31` adds `'unsafe-eval'` and `connect-src ws: wss:`
+      for Fast Refresh; the production branch is the strict one but has not been observed, since
+      no `next build` has been run.
 - [ ] Health endpoints for both units, excluded from the auth middleware chain.
-- [ ] Memory caps set so that the pair stays well inside the 8 GB profile with 1 GB free.
+      **Blocked by a wiring bug.** The `web` side is right and proven: `app/healthz/route.ts` is
+      `force-static`, `middleware.ts:84` excludes it from the matcher,
+      `e2e/shell.spec.ts:15` passes, and the edge serves `/healthz` unauthenticated
+      (`caddy/Caddyfile:96`, verified live → `200`). But `infra/compose/compose.yaml:180` probes
+      `http://127.0.0.1:3000/api/health`, a route that does not exist — only `/healthz` does, and
+      `infra/docker/web.Dockerfile:101` probes it correctly. The compose `healthcheck:` overrides
+      the image's, so `web` would never report healthy and `edge-auth`'s
+      `depends_on: web: service_healthy` would never be satisfied. Same mistake at `:148` for
+      `tinyauth`. Fix belongs to `infra/compose/`.
+- [x] Memory caps set so that the pair stays well inside the 8 GB profile with 1 GB free.
+      `compose.yaml:94` (proxy 128m) + `:139` (tinyauth 64m) + `:172` (web 768m), each with
+      `memswap_limit == mem_limit`. The arithmetic is recorded in
+      `infra/capacity/budget.md:22-25,37` — 8192m − 6592m committed = 1600m free against a 1024m
+      floor — and `:42` notes it was re-summed against the merged compose output. Gate
+      `compose-resource-limits[prod|prod_qdrant|prod_github_docs|prod_obs_external]` passes.
 
 ### P1
 - [ ] WebSocket route pinned through `edge-auth` with upgrade headers and heartbeat survival.
+      Config exists (`caddy/snippets/upstream.caddy`, `nginx/snippets/websocket.conf`) but nothing
+      exercises it, and `web` does not use a WebSocket: run progress is SSE over
+      `GET /runs/{run_id}/events`. Needs a deployed Realtime Gateway. [NEEDS-HOST]
 - [ ] Admin-only route group requires an MFA-satisfied session claim.
+      No `app/(app)/admin/` route group exists at all, and MFA support is itself unverified
+      (`edge-auth/README.md` P0). Nothing to gate yet.
 
 ### P2
 - [ ] RAG Workspace surface wired behind the same ACL-aware BFF handlers.
+      No `app/(app)/rag/`; the retrieval and Evidence Pack schemas are not in
+      `packages/contracts` yet, so a handler here would have to invent a payload shape.
 
 ### P3
 - [ ] Load test the edge pair for connection limits, back-pressure and 5xx behaviour.
+      `scripts/load-test.sh` exists; no run, no recorded numbers. [NEEDS-HOST]
 
 ## 5. Rules & constraints
 

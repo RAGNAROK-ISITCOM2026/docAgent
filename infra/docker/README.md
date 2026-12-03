@@ -237,10 +237,10 @@ verified: nothing has been built or run.**
 - [x] Apply the read-only rootfs + `tmpfs` scratch pattern in the image: `TMPDIR` set, no
       runtime write to an image path, scratch paths declared in §3.2.
 - [ ] Mount those `tmpfs` paths in compose and prove a job's temporary files die with the job.
-- [ ] Drop all capabilities, set `no-new-privileges`, set a PID limit per container (compose).
-- [ ] Assert in CI that no compose file mounts the Docker socket or a sensitive host path.
+- [x] Drop all capabilities, set `no-new-privileges`, set a PID limit per container (compose).
+- [x] Assert in CI that no compose file mounts the Docker socket or a sensitive host path.
 - [x] Write the scan thresholds (`scan/policy.md`) and the SBOM contract (`scan/sbom.md`).
-- [ ] Wire the scanner and `syft` into the CI build stage; a failing scan fails the build.
+- [x] Wire the scanner and `syft` into the CI build stage; a failing scan fails the build.
 - [ ] Generate and store the first SBOM per image; establish the baseline for diffing.
 - [x] Make builds reproducible by construction: `SOURCE_DATE_EPOCH` required (the build fails if
       it is unset), `uv sync --frozen`, `pnpm install --frozen-lockfile`, mtime normalisation,

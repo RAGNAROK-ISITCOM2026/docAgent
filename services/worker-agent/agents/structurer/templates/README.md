@@ -114,8 +114,20 @@ If a proposed template does not differ from an existing one for a stated reason,
 - [x] Fallback chain with `FallbackLevel` and an audit `adaptation_id` per level.
 - [x] Frozen registry, deterministic `list_templates()`, `i18n_keys()` for the translators.
 - [x] Tests: fallback chain, unknown pair, every invariant, determinism, immutability, no-I/O.
-- [ ] FR / AR / EN translation of the 35 keys (owner: `apps/web`).
-- [ ] Per-language `evidence_query` resolution via `../lexicons/` (owner: subject worker).
+- [ ] FR / AR / EN translation of the 35 keys (owner: `apps/web`). **Open, measured:**
+      `i18n_keys()` returns 35 keys; `apps/web/messages/fr.json` and `ar.json` hold 277 keys each
+      and **none** is a `report.section.*` or `structurer.*` key. There is no `en.json`.
+- [x] Per-language `evidence_query` resolution via `../lexicons/` (owner: subject worker).
+      `lexicons/__init__.py:resolve_query_terms()` plus `QUERY_TERMS` in `lexicons/fr.py`,
+      `ar.py`, `en.py`. Proved by `../tests/test_subject.py`:
+      `test_every_registry_query_key_resolves_in_every_language` (every `evidence_query` in
+      `TEMPLATE_REGISTRY` resolves in all three languages),
+      `test_query_keys_are_identical_across_languages`,
+      `test_query_key_prefix_matches_the_registry`,
+      `test_bare_and_prefixed_query_keys_resolve_alike` and
+      `test_unresolvable_query_key_fails_closed`. Consumed by the graph's
+      `refine_section_evidence` node (`../../../orchestrator/nodes.py`), pinned by
+      `orchestrator/tests/test_graph.py::test_resolution_runs_before_the_refinement_search`.
 
 ## 5. Rules & constraints
 
@@ -144,6 +156,9 @@ If a proposed template does not differ from an existing one for a stated reason,
 - [x] Import is side-effect free: no file read, no socket, no environment lookup.
 - [x] Operator note: a bad template fails at import (fail closed), so rollback is a code revert.
 - [ ] Acceptance evidence on the annotated FR / MSA dataset — depends on the evaluation harness.
+  The harness exists (`evaluation/harness/structure_selection/run.py`, which scores
+  `baseline_fallback_rate` and intent/domain match) but **no result has been recorded**: there is
+  no committed report and no annotated dataset behind it, so this stays open.
 - n/a New store, retention/erasure table, inter-tenant and erasure tests: this package holds no
   data at rest and no tenant data.
 

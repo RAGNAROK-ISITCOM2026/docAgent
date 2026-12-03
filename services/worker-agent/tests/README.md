@@ -103,6 +103,14 @@ installed.
 - [ ] End-to-end erasure gate — blocked: no active store exists (P0 work).
 - [ ] Budget and timing assertions once a capacity target exists for this path.
 - [ ] Wire the three gates into CI as a non-skippable job (`evaluation/harness/gates/`).
+      **Partly true already, by inheritance:** `.github/workflows/ci.yml` job `python-tests`
+      ("gate: python lint + typecheck + pytest") runs `pytest` once per Python package, which
+      includes `services/worker-agent` and therefore all three gate files, and it fails the build
+      on `no tests ran` / `collected 0 items` — so the gates cannot pass vacuously. Still missing:
+      the job is conditional on the `source-presence` detector rather than unconditional, the
+      three gates are not a separately named required check, and `evaluation/harness/gates/` does
+      not exist (`evaluation/harness/README.md:59` marks it "NOT BUILT"). No test asserts the CI
+      wiring itself.
 
 ## 5. Rules & constraints
 

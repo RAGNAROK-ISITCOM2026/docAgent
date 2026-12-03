@@ -6,10 +6,8 @@ import type { SafeError } from "@/lib/bff/errors";
 
 export function EmptyPanel({ title, body }: { title: string; body: string }) {
   return (
-    <div className="panel stack-tight">
-      <p>
-        <strong>{title}</strong>
-      </p>
+    <div className="state-card">
+      <p className="state-card__title">{title}</p>
       <p className="muted">{body}</p>
     </div>
   );
@@ -21,12 +19,10 @@ export function EmptyPanel({ title, body }: { title: string; body: string }) {
  */
 export function ErrorPanel({ error, t }: { error: SafeError; t: Translate }) {
   return (
-    <div className="panel stack-tight" role="alert">
-      <p>
-        <strong>{t("app.error.title")}</strong>
-      </p>
+    <div className="state-card state-card--error" role="alert">
+      <p className="state-card__title">{t("app.error.title")}</p>
       <p>{t(error.messageKey)}</p>
-      <p className="muted">
+      <p className="subtle">
         {t("app.error.correlation")}: <code>{error.correlationId}</code>
       </p>
     </div>

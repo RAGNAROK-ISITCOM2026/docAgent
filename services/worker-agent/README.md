@@ -6,17 +6,24 @@
 
 ## 1. Responsibility
 
-worker-agent is the asynchronous intelligence plane. It consumes run commands from RabbitMQ,
-executes the LangGraph graph, dispatches bounded agents, retrieves evidence, and produces
-versioned exports. It is deliberately separate from worker-ocr so that an OCR CPU spike cannot
-starve agent runs and so that the two have different tool allowlists, limits and network egress
-rules.
+worker-agent is the asynchronous intelligence plane. It is *specified* to consume run commands
+from RabbitMQ, execute the supervisor graph, dispatch bounded agents, retrieve evidence and
+produce versioned exports. It is deliberately separate from worker-ocr so that an OCR CPU spike
+cannot starve agent runs and so that the two have different tool allowlists, limits and network
+egress rules.
+
+**LangGraph is not used.** It is an optional extra (`pyproject.toml:21`), is not installed in the
+project venv (`import langgraph` → `ModuleNotFoundError`), and no adapter is written.
+`build_graph()` returns the deterministic `SequentialGraph`; asking for `GraphEngine.LANGGRAPH`
+raises `GraphEngineUnavailable` rather than falling back, pinned by
+`orchestrator/tests/test_graph.py::test_langgraph_engine_fails_loudly_instead_of_falling_back`.
+Every test in this unit has only ever run through the sequential runner.
 
 This README is the index for the four shipped subgraphs plus one optional extension:
 
 | Folder | Role | Phase |
 | --- | --- | --- |
-| `orchestrator/` | LangGraph Supervisor + Decision Maker | P1 |
+| `orchestrator/` | Supervisor graph (sequential runner) + Decision Maker | P1 |
 | `agents/` | the bounded agent runtime and its contracts | P1 |
 | `rag/` | indexing, retrieval, Evidence Pack | P2 |
 | `export/` | PDF/DOCX/JSON/CSV generation, manifest, signed links | P1 |
@@ -47,7 +54,9 @@ worker-agent/
   conftest.py              # shared pytest fakes and builders for every module below
   orchestrator/            # supervisor graph + Decision Maker -- see orchestrator/README.md
     __init__.py  decision.py  state.py  nodes.py  graph.py  errors.py  entrypoint.py
+    consumer.py  runs.py  ports.py          # the consume loop -- see orchestrator/README.md §2
     tests/conftest.py  test_decision.py  test_graph.py  test_state.py
+    tests/test_runs.py  test_consumer.py  test_ports.py   # 176 tests; fakes only, no broker
     # pipeline: analyse_subject -> retrieve -> profile_evidence -> select_structure
     #           -> refine_section_evidence -> plan_section_evidence -> render_report
     #           -> review_gate   (the last three are structural, not plan steps)
@@ -78,9 +87,14 @@ Entry points, by owner module (the contract nine modules import):
 
 Still specified, not built — the P1 run plane:
 
+A run consumer, a run-job contract and the four runtime port protocols are **already written**,
+inside `orchestrator/` rather than at this root: `orchestrator/consumer.py`,
+`orchestrator/runs.py`, `orchestrator/ports.py`. They are unit-tested (176 tests) but have no
+adapter, so they are a tested library, not a running run plane. The rest of the list below is
+genuinely absent:
+
 ```
 worker-agent/
-  consumer.py              # RabbitMQ consumer for run commands, ack/nack, DLQ
   runner.py                # run bootstrap: state init, budget, deadline, teardown
   scheduler/               # slots.py, limits.py, backpressure.py
   budget/                  # accounting.py, guards.py
@@ -93,8 +107,11 @@ worker-agent/
 ```
 
 The console script `docagent-worker-agent` (used as the image `CMD`) validates its configuration
-and exits with a config error: there is no run consumer yet, and pretending otherwise would fake a
-working worker.
+and exits with a config error (`EX_CONFIG`, 78). The consume loop itself exists
+(`orchestrator.consumer.AgentRunWorker.run`); what is missing is its four injected adapters —
+broker, run-command reader, run ledger and callback — which this unit deliberately cannot
+construct, having no broker client and no HTTP client. Starting anyway would fake a healthy
+worker that consumes nothing.
 
 ## 3. Interfaces & contracts
 
@@ -118,10 +135,23 @@ working worker.
 
 ### P1
 - [ ] Implement the run consumer with idempotency on `run_id` and bounded retry.
+      **Written and now tested, still undeployable:** `orchestrator/consumer.py` (`AgentRunWorker`,
+      `Heartbeat`, `RETRYABLE_ERROR_CODES`/`TERMINAL_ERRORS`), `orchestrator/runs.py`
+      (`AgentRunJob`, `RunBudgets.narrow`) and `orchestrator/ports.py` (`RunLedgerPort.claim` is
+      the idempotency hook) carry 176 tests over 935 lines, against pure-Python fakes. Stays
+      unticked for one reason: no broker, ledger or run-command adapter exists to drive it. The
+      bounded retry itself is now correct — a requeued delivery keeps its claim open instead of
+      being written terminal and then dropped as a duplicate (`orchestrator/README.md` §2).
 - [ ] Implement the nine-step lifecycle (section 3 of `orchestrator/README.md`) end to end.
 - [ ] Implement the slot scheduler with a hard cap on `cpu_heavy` concurrent tasks.
 - [ ] Implement per-run budget: max nodes, max retries, max wall-clock, max tokens, max cost.
 - [ ] Implement the Tool Broker with per-role allowlists, strict schemas, timeouts and audit.
+      **Nothing exists.** A repo-wide grep for `ToolBroker`, `tool_broker` or a `broker/`
+      directory under `services/` and `packages/` returns zero hits. §1 "Owns" and §5 describe the
+      intended rule, not shipped code. What *is* enforced today is only a numeric ceiling on store
+      searches per run (`AGENT_MAX_TOOL_CALLS`, counted in `SupervisorState.tool_calls_used`) —
+      a budget, not a broker: no schema validation, no per-role allowlist, no timeout, no audit
+      record.
 - [ ] Implement checkpoint write/read and resume from the last completed node.
 - [ ] Implement the 7-day checkpoint purge job with failure alerting.
 - [ ] Run non-root with tmpfs scratch, CPU/RAM/PID limits, egress limited to the API, queue,

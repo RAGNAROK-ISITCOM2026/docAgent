@@ -68,6 +68,25 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 ENTRYPOINT []
 CMD ["nginx", "-g", "daemon off;"]
 
+# ---------------------------------------------------------- caddy-builder ----
+# `rate_limit` is NOT part of standard Caddy, and `caddy/Caddyfile:40` declares
+# `order rate_limit before basicauth`. On a stock image Caddy aborts at startup with an
+# unknown-directive error and the unit never serves a request, so the module is compiled in here
+# rather than assumed present. See apps/edge-auth/caddy/snippets/rate-limit.caddy.
+#
+# This stage sits BEFORE `caddy` so that `caddy` remains the last stage, and therefore still the
+# default `--target`.
+# pins.lock: caddy-builder -- TODO(pin)
+FROM caddy:2.9.1-builder-alpine@sha256:0000000000000000000000000000000000000000000000000000000000000000 AS caddy-builder
+
+# Pinned, never floating: a module bump would silently change the login path's rate-limit
+# behaviour on an unrelated rebuild. The placeholder fails the build until it is resolved.
+ARG CADDY_RATELIMIT_VERSION=TODO-pin
+
+RUN xcaddy build \
+      --with github.com/mholt/caddy-ratelimit@${CADDY_RATELIMIT_VERSION} \
+      --output /usr/bin/caddy
+
 # ------------------------------------------------------------------ caddy ----
 # pins.lock: caddy -- TODO(pin)
 FROM caddy:2.9.1-alpine@sha256:b4e3952384eb9524a887633ce65c752dd7c71314d2c2acf98cd5c715aaa534f0 AS caddy
@@ -90,6 +109,12 @@ RUN addgroup -S -g 10005 edge-auth \
  && adduser -S -u 10005 -G edge-auth -H -s /sbin/nologin edge-auth \
  && install -d -o 10005 -g 10005 -m 0700 /data /config \
  && install -d -o 0 -g 0 -m 0755 /etc/caddy
+
+# Replace the stock binary with the one carrying `rate_limit`, then PROVE the module is there.
+# If the module did not compile in, the build fails here rather than at container start — a
+# login rate limit that is silently absent is the one outcome this must never produce.
+COPY --from=caddy-builder /usr/bin/caddy /usr/bin/caddy
+RUN caddy list-modules | grep -q 'rate_limit'
 
 ENV EDGE_PROXY=caddy \
     XDG_DATA_HOME=/data \

@@ -2,125 +2,229 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import { QuarantineBanner } from "@/components/ui";
 import { ErrorPanel } from "@/components/Panels";
+import { Assistant } from "@/components/reader/Assistant";
+import { DocumentText } from "@/components/DocumentText";
 import { StartRun } from "@/components/workspace/StartRun";
 import { read, serverSession, serverViewer } from "@/lib/bff/server";
 import { i18n } from "@/lib/i18n";
+import { directionOf } from "@/lib/i18n/config";
+import { asMessageKey } from "@/lib/sanitize";
 import { formatDateTime, formatInteger, shortHash } from "@/lib/format";
-import type { Document, DocumentVersion } from "@/lib/contracts";
+import type { Document, DocumentVersion, Report, Run } from "@/lib/contracts";
 
 export const dynamic = "force-dynamic";
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The reader: the document in the measure, what the agents did to it in the margin.
+ *
+ * `?run=` names which run's work to show. It is validated as a uuid here, so the value cannot
+ * be shaped into an upstream path — the same guard the review surface uses for `baseline`.
+ * There is no "latest run for a document" endpoint in api-v1.yaml (Job carries `run_id` but no
+ * `document_id`, and /jobs takes no filter), so the run is addressed explicitly rather than
+ * guessed.
+ */
 export default async function DocumentPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ documentId: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { documentId } = await params;
+  const query = await searchParams;
   const { locale, t } = await i18n();
   const session = await serverSession();
   if (session === null) notFound();
   const viewer = await serverViewer();
 
+  const rawRun = query["run"];
+  const runId = typeof rawRun === "string" && UUID.test(rawRun) ? rawRun : null;
+
   const path = `/documents/${encodeURIComponent(documentId)}`;
-  const [document, versions] = await Promise.all([
+  const [document, versions, run, report] = await Promise.all([
     read<Document>(session, path),
     read<DocumentVersion[]>(session, `${path}/versions`),
+    runId === null ? Promise.resolve(null) : read<Run>(session, `/runs/${runId}`),
+    runId === null ? Promise.resolve(null) : read<Report>(session, `/reports/${runId}`),
   ]);
 
   if (!document.ok) {
     // 404 covers absent and not-readable alike; the surface does not try to tell them apart.
     if (document.error.status === 404) notFound();
-    return (
-      <ErrorPanel error={document.error} t={t} />
-    );
+    return <ErrorPanel error={document.error} t={t} />;
   }
 
   const data = document.data;
   const quarantined = data.state === "quarantined" || data.state === "scanning";
+  const dir = directionOf(locale);
+  const sections = report?.ok ? report.data.sections : [];
 
   return (
     <div className="stack">
-      {/* The reference is the content hash, never the filename. */}
-      <h1>
-        <code>{shortHash(data.content_hash)}</code>
-      </h1>
+      <div className="page-head">
+        {/* The reference is the content hash, never the filename. */}
+        <h1>
+          <code>{shortHash(data.content_hash)}</code>
+        </h1>
+        <dl className="meta-row">
+          <div className="meta-item">
+            <dt className="meta-label">{t("workspace.list.column.state")}</dt>
+            <dd className="meta-value">{t(`document.state.${data.state}`)}</dd>
+          </div>
+          <div className="meta-item">
+            <dt className="meta-label">{t("workspace.list.column.sensitivity")}</dt>
+            <dd className="meta-value">
+              {t(`workspace.upload.sensitivity.${data.sensitivity}`)}
+            </dd>
+          </div>
+          <div className="meta-item">
+            <dt className="meta-label">{t("workspace.list.column.pages")}</dt>
+            <dd className="meta-value">{formatInteger(locale, data.page_count ?? null)}</dd>
+          </div>
+          <div className="meta-item">
+            <dt className="meta-label">{t("workspace.list.column.rag")}</dt>
+            <dd className="meta-value">
+              {data.rag_enabled
+                ? t("workspace.list.rag.enabled")
+                : t("workspace.list.rag.disabled")}
+            </dd>
+          </div>
+          <div className="meta-item">
+            <dt className="meta-label">{t("workspace.list.column.created")}</dt>
+            <dd className="meta-value">{formatDateTime(locale, data.created_at)}</dd>
+          </div>
+        </dl>
+      </div>
 
-      <section className="panel stack-tight">
-        <p className="row">
-          <span>{t(`document.state.${data.state}`)}</span>
-          <span>{t(`workspace.upload.sensitivity.${data.sensitivity}`)}</span>
-          <span className="muted">
-            {t("workspace.list.column.pages")} {formatInteger(locale, data.page_count ?? null)}
-          </span>
-          <span className="muted">{formatDateTime(locale, data.created_at)}</span>
-        </p>
-        <p>
-          {data.rag_enabled
-            ? t("workspace.list.rag.enabled")
-            : t("workspace.list.rag.disabled")}
-        </p>
-        {data.needs_review ? <p className="notice">{t("workspace.list.needsReview")}</p> : null}
-        {/* A quarantined document offers no action at all: fail closed, visibly. */}
-        {quarantined ? (
-          <QuarantineBanner
-            reason={data.state === "scanning" ? "scan_pending" : "scanner_unavailable"}
-            document={{ document_id: data.document_id, version_id: data.content_hash }}
-          />
-        ) : null}
-      </section>
+      {data.needs_review ? <p className="notice">{t("workspace.list.needsReview")}</p> : null}
 
-      {viewer?.can.run && !quarantined ? (
-        <section className="panel stack" aria-labelledby="run-actions">
-          <h2 id="run-actions">{t("workspace.run.title")}</h2>
-          <StartRun
-            documentId={documentId}
-            locale={locale}
-            kind="ocr"
-            labelKey="workspace.run.ocr"
-          />
-          <StartRun
-            documentId={documentId}
-            locale={locale}
-            kind="agent"
-            labelKey="workspace.run.agent"
-          />
-        </section>
+      {/* A quarantined document offers no action at all: fail closed, visibly. */}
+      {quarantined ? (
+        <QuarantineBanner
+          reason={data.state === "scanning" ? "scan_pending" : "scanner_unavailable"}
+          document={{ document_id: data.document_id, version_id: data.content_hash }}
+        />
       ) : null}
 
-      <section className="stack" aria-labelledby="versions-title">
-        <h2 id="versions-title">{t("workspace.versions.title")}</h2>
-        {versions.ok && (versions.data ?? []).length > 0 ? (
-          <table>
-            <caption>{t("workspace.versions.title")}</caption>
-            <thead>
-              <tr>
-                <th scope="col">{t("workspace.versions.column.version")}</th>
-                <th scope="col">{t("review.citation.hash")}</th>
-                <th scope="col">{t("workspace.list.column.created")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {versions.data.map((version) => (
-                <tr key={version.version_id}>
-                  <th scope="row">
-                    <code>{version.version_id}</code>
-                  </th>
-                  <td>
-                    <code>{shortHash(version.content_hash)}</code>
-                  </td>
-                  <td>{formatDateTime(locale, version.created_at)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        ) : (
-          <p className="muted">{t("workspace.versions.empty")}</p>
-        )}
-      </section>
+      <div className="reader">
+        <div className="reader-main">
+          <article className="paper">
+            <div className="paper-head">
+              <h2>{t("reader.extract.title")}</h2>
+              {run?.ok ? (
+                <span className="subtle">{t(`run.state.${run.data.state}`)}</span>
+              ) : null}
+            </div>
 
-      <p>
-        <Link href="/workspace">{t("app.nav.workspace")}</Link>
-      </p>
+            {sections.length === 0 ? (
+              <p className="muted">{t("reader.extract.empty")}</p>
+            ) : (
+              sections.map((section) => {
+                const titleKey = asMessageKey(section.title_key);
+                const heading = titleKey ? t(titleKey) : section.section_id;
+
+                // An unsupported section is a gap: outlined, labelled, never collapsed and
+                // never filled with generated prose. The absence of evidence is the finding,
+                // and a paragraph beside it would read as a confident claim — so `body` is
+                // not rendered here even if the API sent one.
+                if (section.status === "unsupported") {
+                  return (
+                    <section className="gap" key={section.section_id}>
+                      <h3>{heading}</h3>
+                      <p>
+                        <strong>{t("review.section.unsupported.title")}</strong>
+                      </p>
+                      <p>{t("review.section.unsupported.body")}</p>
+                    </section>
+                  );
+                }
+
+                return (
+                  <section key={section.section_id}>
+                    <h3>{heading}</h3>
+                    {/* Model and document text go through the one sanitizing renderer. */}
+                    <DocumentText value={section.body} fallbackDir={dir} />
+                  </section>
+                );
+              })
+            )}
+          </article>
+
+          {viewer?.can.run && !quarantined ? (
+            <section className="stack-tight" aria-labelledby="run-actions">
+              <div className="section-head">
+                <h2 id="run-actions">{t("workspace.run.title")}</h2>
+              </div>
+              <div className="row">
+                <StartRun
+                  documentId={documentId}
+                  locale={locale}
+                  kind="ocr"
+                  labelKey="workspace.run.ocr"
+                />
+                <StartRun
+                  documentId={documentId}
+                  locale={locale}
+                  kind="agent"
+                  labelKey="workspace.run.agent"
+                />
+              </div>
+            </section>
+          ) : null}
+
+          <section className="stack-tight" aria-labelledby="versions-title">
+            <div className="section-head">
+              <h2 id="versions-title">{t("workspace.versions.title")}</h2>
+            </div>
+            {versions.ok && (versions.data ?? []).length > 0 ? (
+              <div className="table-scroll">
+                <table>
+                  <caption>{t("workspace.versions.title")}</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">{t("workspace.versions.column.version")}</th>
+                      <th scope="col">{t("review.citation.hash")}</th>
+                      <th scope="col">{t("workspace.list.column.created")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {versions.data.map((version) => (
+                      <tr key={version.version_id}>
+                        <th scope="row">
+                          <code>{version.version_id}</code>
+                        </th>
+                        <td>
+                          <code>{shortHash(version.content_hash)}</code>
+                        </td>
+                        <td>{formatDateTime(locale, version.created_at)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <p className="muted">{t("workspace.versions.empty")}</p>
+            )}
+          </section>
+
+          <p>
+            <Link className="dga-button dga-button--ghost" href="/workspace">
+              {t("app.nav.workspace")}
+            </Link>
+          </p>
+        </div>
+
+        <Assistant
+          documentId={documentId}
+          run={run?.ok ? run.data : null}
+          report={report?.ok ? report.data : null}
+          locale={locale}
+          t={t}
+          canRun={viewer?.can.run === true && !quarantined}
+        />
+      </div>
     </div>
   );
 }

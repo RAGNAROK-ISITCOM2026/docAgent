@@ -18,6 +18,7 @@ from fastapi.responses import JSONResponse
 
 from . import API_PREFIX
 from .api_v1 import router as api_v1_router
+from .composition import dispose, wire
 from .core.health import liveness, readiness
 from .core.logging import StructuredLogger, configure_logging
 from .core.middleware import RequestContextMiddleware
@@ -32,9 +33,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        # The composition root runs here rather than in `create_app()` because it opens a
+        # connection pool: building the app object must stay synchronous and side-effect free so
+        # the OpenAPI document can be generated without a database.
+        await wire(app, resolved)
         log.info("api.started", kind=resolved.env)
-        yield
-        log.info("api.stopped", kind=resolved.env)
+        try:
+            yield
+        finally:
+            await dispose(app)
+            log.info("api.stopped", kind=resolved.env)
 
     app = FastAPI(
         title="DocAgent API",
@@ -101,9 +109,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return JSONResponse(body, status_code=200 if result.ready else 503)
 
     app.include_router(api_v1_router)
+    # The tenant is resolved from the authenticated principal, never from a forwarded header, so
+    # the middleware needs the account source. Both adapters are read off `app.state` like every
+    # other one (see `core.deps.get_adapter`); when they are absent the middleware refuses every
+    # authenticated request rather than guessing a tenant or an ACL version.
     app.add_middleware(
         RequestContextMiddleware,
         trusted_proxy_cidrs=resolved.trusted_proxy_cidrs,
+        memberships=getattr(app.state, "tenant_memberships", None),
+        acl_versions=getattr(app.state, "acl_version_registry", None),
         logger=log,
     )
     return app

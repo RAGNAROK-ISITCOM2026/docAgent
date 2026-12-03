@@ -10,9 +10,10 @@ const repoRoot = path.join(here, "..", "..");
 const nextConfig: NextConfig = {
   output: "standalone",
   outputFileTracingRoot: repoRoot,
-  // @docagent/ui publishes TypeScript source (its "." export is ./src/index.ts) and pnpm links
-  // it under node_modules, which Next excludes from compilation by default.
-  transpilePackages: ["@docagent/ui"],
+  // @docagent/contracts publishes TypeScript source and is linked under node_modules, which
+  // Next excludes from compilation by default. The design system now lives in ./ds and needs
+  // no entry here.
+  transpilePackages: ["@docagent/contracts"],
   // @docagent/ui and @docagent/contracts ship TypeScript source written for NodeNext, where a
   // relative import carries the emitted ".js" extension. Nothing emits here, so the bundler must
   // map that specifier back to the source file it names.

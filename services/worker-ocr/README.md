@@ -54,7 +54,7 @@ worker-ocr/
     ports.py               # ObjectStorePort, ConsumerPort, OcrCallbackPort, ObjectHead
     logs.py                # allowlisted structured logging
     errors.py              # typed errors with stable codes
-  tests/                   # 306 tests: caps, fail-closed, native-before-OCR, provenance,
+  tests/                   # 309 tests: caps, fail-closed, native-before-OCR, provenance,
                            # needs_review, Arabic normalisation, heartbeat, log hygiene
 ```
 
@@ -124,8 +124,11 @@ caps; it can never raise them.
 
 ### P0
 - [ ] Define and version the Document IR schema in `packages/contracts`; publish a JSON Schema.
-      (The Python model exists in `ir.py`; the schema and the generated models are owned by
-      `packages/contracts` and are not yet aligned.)
+      (`packages/contracts/schemas/document-ir.json` exists and has its own tests, but it does
+      not describe what this worker emits: it spells `type`/`page_number`/`reading_order` where
+      `ir.py` has `kind`/`reading_index`, and its `bbox` is page fractions where `ir.py` keeps
+      extractor units. No test validates a built IR against the schema, so CI cannot fail on
+      drift. The OCR callback payload is not in `openapi/api-v1.yaml` at all.)
 - [x] Implement the consumer with manual ack, bounded retry count and DLQ routing.
       `worker.py`; a contract violation is never requeued, a scanner outage is acked.
 - [x] Implement MIME sniffing, extension agreement, size cap, page-count cap, sha256 checksum.
@@ -147,8 +150,11 @@ caps; it can never raise them.
 - [ ] Write per-page progress checkpoints; verify resume after a worker restart.
 - [ ] Run the worker non-root, read-only root filesystem, tmpfs scratch, CPU/RAM/PID limits,
       no outbound network beyond VersityGW, RabbitMQ and the internal API.
-      (Container-side; `infra/compose/compose.yaml` sets it. Concurrency 1 is enforced here:
-      `OCR_CONCURRENCY`/`RABBITMQ_PREFETCH` above 1 is a startup error, not a warning.)
+      (Container-side; `infra/compose/compose.yaml` sets all of it. Concurrency 1 is enforced
+      here: `OCR_CONCURRENCY`/`RABBITMQ_PREFETCH` above 1 is a startup error, not a warning.
+      `scripts/ci-verify-hardening.sh` asserts non-root, read-only rootfs, `cap_drop: ALL`,
+      no-new-privileges and the memory/CPU/PID limits; it does not yet assert the tmpfs scratch
+      mounts or that worker-ocr joins no egress network, so those two remain unverified.)
 - [ ] Export metrics: pages/min, peak RSS, per-stage duration, quarantine and failure counters.
       Per-stage durations and page counters are measured and returned; nothing exports them yet.
 - [x] Add the log-leak test: inject a fake personal datum, fail if it appears in logs or traces.

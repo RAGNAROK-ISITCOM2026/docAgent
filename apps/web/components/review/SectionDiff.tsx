@@ -35,12 +35,14 @@ export function SectionDiff({
 
   if (baseline === null) {
     return (
-      <section className="panel stack-tight">
-        <h3>{t("review.diff.title")}</h3>
-        <p>
-          <strong>{t("review.diff.none.title")}</strong>
-        </p>
-        <p className="muted">{t("review.diff.none.body")}</p>
+      <section className="stack-tight">
+        <div className="section-head">
+          <h3>{t("review.diff.title")}</h3>
+        </div>
+        <div className="state-card">
+          <p className="state-card__title">{t("review.diff.none.title")}</p>
+          <p className="muted">{t("review.diff.none.body")}</p>
+        </div>
       </section>
     );
   }
@@ -73,7 +75,9 @@ export function SectionDiff({
 
   return (
     <section className="stack-tight">
-      <h3>{t("review.diff.title")}</h3>
+      <div className="section-head">
+        <h3>{t("review.diff.title")}</h3>
+      </div>
       <DiffView
         blocks={blocks}
         onAcceptBlock={(blockId: string) => onDecide(blockId, "accepted")}

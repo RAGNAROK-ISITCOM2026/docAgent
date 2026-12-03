@@ -41,7 +41,9 @@ logging/
 - [x] Allowlist with a drop-not-truncate rule and a non-scalar guard
 - [x] Redaction applied after the allowlist, not disableable
 - [x] Context fields attached automatically from the contextvar
-- [x] Deterministic sampling that never drops warnings, errors or security events
+- [ ] Deterministic sampling that never drops warnings, errors or security events
+      *(implemented in `config.py:98,104-109`; `StructuredLogger` is instantiated by no test at all,
+      so neither the determinism nor the never-sample rule for `SECURITY_EVENTS` is asserted.)*
 - [ ] Span attribute allowlist mirroring this one (with `../tracing`)
 
 ## 5. Rules & constraints

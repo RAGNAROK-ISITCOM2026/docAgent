@@ -198,7 +198,7 @@ describe("the standalone build contract", () => {
     const src = read("next.config.ts");
     expect(src).toContain('output: "standalone"');
     expect(src).toContain("outputFileTracingRoot");
-    expect(src).toContain('transpilePackages: ["@docagent/ui"]');
+    expect(src).toContain('transpilePackages: ["@docagent/contracts"]');
   });
 
   test("the CSP admits no third-party origin and no provider", () => {

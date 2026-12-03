@@ -27,19 +27,19 @@ export default function Error({ reset, error }: { reset: () => void; error: Erro
   const t = translator(locale);
 
   return (
-    <main id="main" className="app-main stack" role="alert">
-      <h1>{t("app.error.title")}</h1>
-      <p className="muted">{t("app.error.body")}</p>
-      {error.digest ? (
-        <p className="muted">
-          {t("app.error.correlation")}: <code>{error.digest}</code>
-        </p>
-      ) : null}
-      <p>
-        <button type="button" onClick={reset}>
+    <main id="main" className="app-main" role="alert">
+      <div className="state-card state-card--error">
+        <p className="state-card__title">{t("app.error.title")}</p>
+        <p className="muted">{t("app.error.body")}</p>
+        {error.digest ? (
+          <p className="subtle">
+            {t("app.error.correlation")}: <code>{error.digest}</code>
+          </p>
+        ) : null}
+        <button className="dga-button dga-button--primary" type="button" onClick={reset}>
           {t("app.error.retry")}
         </button>
-      </p>
+      </div>
     </main>
   );
 }

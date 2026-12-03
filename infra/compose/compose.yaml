@@ -177,7 +177,10 @@ services:
     pids_limit: 256
     stop_grace_period: 20s
     healthcheck:
-      test: ["CMD", "node", "-e", "require(\"http\").get(\"http://127.0.0.1:3000/api/health\",r=>process.exit(r.statusCode===200?0:1)).on(\"error\",()=>process.exit(1))"]
+      # /healthz is the route the web unit actually serves (apps/web/app/healthz/route.ts) and the
+      # one web.Dockerfile probes. /api/health does not exist: this override made the container
+      # permanently unhealthy, deadlocking every `depends_on: service_healthy` that waits on web.
+      test: ["CMD", "node", "-e", "require(\"http\").get(\"http://127.0.0.1:3000/healthz\",r=>process.exit(r.statusCode===200?0:1)).on(\"error\",()=>process.exit(1))"]
       interval: 15s
       timeout: 5s
       retries: 3

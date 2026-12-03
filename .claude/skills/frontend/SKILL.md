@@ -35,6 +35,5 @@ depend on text direction. Dates, numbers and currencies are localized.
 
 ## Always
 - Types come from `packages/contracts`. Never hand-write a payload shape.
-- Components come from `packages/ui`. Extend it rather than restyling locally.
 - Document text is untrusted: escape it, and never let it trigger an action.
 - Respect `prefers-reduced-motion` and keep the print stylesheet working.

@@ -48,7 +48,9 @@ export default async function ReviewPage({
 
   return (
     <div className="stack">
-      <h1>{t("review.title")}</h1>
+      <div className="page-head">
+        <h1>{t("review.title")}</h1>
+      </div>
 
       {run.ok && run.data.review_required ? (
         <p className="notice">{t("run.reviewRequired")}</p>

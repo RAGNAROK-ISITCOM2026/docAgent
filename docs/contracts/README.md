@@ -75,26 +75,26 @@ docs/contracts/
 ## 4. Implementation plan
 
 ### P0
-- [ ] Write `rest-actions.md` with one row per spec 12 action plus required role and failure modes.
-- [ ] Write `error-model.md`: stable error codes, retryable vs terminal, client-safe messages.
-- [ ] Write `queue-contracts.md` for `ocr.jobs`, `export.jobs`, `privacy.erasure`: payload keys are
+- [x] Write `rest-actions.md` with one row per spec 12 action plus required role and failure modes.
+- [x] Write `error-model.md`: stable error codes, retryable vs terminal, client-safe messages.
+- [x] Write `queue-contracts.md` for `ocr.jobs`, `export.jobs`, `privacy.erasure`: payload keys are
       references (`tenant_id`, `document_id`, `version_id`, `object_ref`, `job_id`, `correlation_id`).
-- [ ] Write `versioning-and-deprecation.md` and apply it to `/api/v1` from the first endpoint.
-- [ ] Write `sse-and-agui-events.md` for the upload and OCR lifecycle events that exist in P0.
-- [ ] Add the review-notes workflow: every contract change gets a note and a reviewer.
+- [x] Write `versioning-and-deprecation.md` and apply it to `/api/v1` from the first endpoint.
+- [x] Write `sse-and-agui-events.md` for the upload and OCR lifecycle events that exist in P0.
+- [x] Add the review-notes workflow: every contract change gets a note and a reviewer.
 
 ### P1
-- [ ] Write `agent-contracts.md` for Supervisor, Decision Maker, Ingestion/OCR, Analyzer, Auditor,
+- [x] Write `agent-contracts.md` for Supervisor, Decision Maker, Ingestion/OCR, Analyzer, Auditor,
       Editor, Verifier, Structurer/Export, Evaluator and Human Reviewer.
-- [ ] Write `tool-broker-contract.md`: allowlist entry shape, strict schema, timeout, audit fields.
+- [x] Write `tool-broker-contract.md`: allowlist entry shape, strict schema, timeout, audit fields.
 - [ ] Extend the event vocabulary with approval-required and human-review events.
 
 ### P2
 - [ ] Add the Retriever contract and the Evidence Pack consumer rules (passage, score, page, block, hash).
-- [ ] Document the embedding profile fields a retrieval request must carry.
+- [x] Document the embedding profile fields a retrieval request must carry.
 
 ### P3
-- [ ] Document the optional GitHub documentation subgraph contracts, marked disabled by default.
+- [x] Document the optional GitHub documentation subgraph contracts, marked disabled by default.
 - [ ] Publish the first deprecation notice using the documented support window.
 
 ## 5. Rules & constraints

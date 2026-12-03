@@ -5,6 +5,7 @@ import type { Locale } from "./i18n/config";
 const DATE: Record<Locale, Intl.DateTimeFormatOptions> = {
   fr: { dateStyle: "medium", timeStyle: "short" },
   ar: { dateStyle: "medium", timeStyle: "short" },
+  en: { dateStyle: "medium", timeStyle: "short" },
 };
 
 export function formatDateTime(locale: Locale, iso: string | null | undefined): string {

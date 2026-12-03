@@ -1,5 +1,6 @@
 import { ErrorPanel } from "@/components/Panels";
 import { DocumentList } from "@/components/workspace/DocumentList";
+import { Pipeline } from "@/components/workspace/Pipeline";
 import { Uploader } from "@/components/workspace/Uploader";
 import { read, serverSession, serverViewer } from "@/lib/bff/server";
 import { maxUploadBytes } from "@/lib/env";
@@ -19,13 +20,23 @@ export default async function WorkspacePage() {
 
   return (
     <div className="stack">
-      <h1>{t("workspace.title")}</h1>
+      <div className="page-head">
+        <h1>{t("workspace.title")}</h1>
+        {/* An AI-produced result says so, on every authenticated surface. */}
+        <p className="notice muted">{t("app.ai.disclosure")}</p>
+      </div>
+
+      {/* The library's state as a distribution across the pipeline. Four
+          unrelated counters would say less: the pipeline is the product. */}
+      {result.ok ? <Pipeline items={result.data.items} locale={locale} t={t} /> : null}
 
       {/* The flag hides a control the API would refuse anyway; it is not the control itself. */}
       {viewer?.can.upload ? <Uploader locale={locale} maxBytes={maxUploadBytes()} /> : null}
 
-      <section className="stack" aria-labelledby="library-title">
-        <h2 id="library-title">{t("workspace.list.title")}</h2>
+      <section className="stack-tight" aria-labelledby="library-title">
+        <div className="section-head">
+          <h2 id="library-title">{t("workspace.list.title")}</h2>
+        </div>
         {result.ok ? (
           <DocumentList page={result.data} locale={locale} t={t} />
         ) : (

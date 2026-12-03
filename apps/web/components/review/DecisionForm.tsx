@@ -71,7 +71,9 @@ export function DecisionForm({
 
   return (
     <section className="panel stack" aria-labelledby="decision-title">
-      <h3 id="decision-title">{t("review.decision.title")}</h3>
+      <div className="section-head">
+        <h3 id="decision-title">{t("review.decision.title")}</h3>
+      </div>
 
       <ReviewActions
         reasons={REASONS}
@@ -79,10 +81,14 @@ export function DecisionForm({
         pending={phase.kind === "sending"}
       />
 
-      <p role="status" aria-live="polite">
-        {phase.kind === "done" ? t("review.decision.recorded") : null}
-      </p>
-      <p role="alert">{phase.kind === "error" ? t(phase.messageKey) : null}</p>
+      <div className="form-feedback">
+        <p role="status" aria-live="polite" className={phase.kind === "done" ? "notice" : ""}>
+          {phase.kind === "done" ? t("review.decision.recorded") : null}
+        </p>
+        <p role="alert" className={phase.kind === "error" ? "dga-error-text" : ""}>
+          {phase.kind === "error" ? t(phase.messageKey) : null}
+        </p>
+      </div>
     </section>
   );
 }

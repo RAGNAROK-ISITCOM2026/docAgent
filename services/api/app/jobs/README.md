@@ -48,16 +48,27 @@ Schemas live in `packages/contracts/`.
 
 ## 4. Implementation plan
 
-> **Status (this change)** — implemented: `idempotency.py` (key, hash, replay, conflict),
-> `routing.py` (queues, caps, transitions), `schemas.py`, `service.py` (authorize -> quota ->
-> back-pressure -> row -> publish), `router.py`. Not yet: the real publisher and the DLQ path.
+> **Status (verified 2026-12-03)** — implemented **and tested**: `idempotency.py` (key, hash,
+> replay, conflict), `routing.py` (queues, caps, transitions), `service.py` (authorize -> quota ->
+> back-pressure -> row -> publish, with the order asserted). The tables live in
+> `../../../../db/migrations/versions/0003_jobs_runs.py`.
+>
+> Corrections to the previous status block: `router.py` and `schemas.py` are imported by **no
+> test**, and the idempotency mechanism is wired into **only one** of the three creating POSTs.
+> `POST /jobs` replays correctly; `POST /exports` (`router.py:142`) and
+> `POST /privacy/rights-requests` (`../privacy/router.py:31`) *require* the `Idempotency-Key`
+> header through `IdempotencyKeyDep` but never call `replay_or_reserve`/`remember` — so a retry on
+> either still creates a second job. `POST /documents` requires no key at all.
+>
+> Not implemented at all: a real publisher (only the `Publisher` Protocol exists — no publisher
+> confirms, no bounded retry), the DLQ path, and `models.py`.
 
 ### P0
-- [ ] Job and run tables with explicit status transitions and a terminal-state guard
-- [ ] Idempotency key per `(tenant_id, operation, client_key)`, replaying the stored response
+- [x] Job and run tables with explicit status transitions and a terminal-state guard
+- [x] Idempotency key per `(tenant_id, operation, client_key)`, replaying the stored response
 - [ ] Publisher with publisher confirms, bounded retry, and a dead-letter path
-- [ ] Routing table with per-type concurrency caps (OCR = 1 to start)
-- [ ] Back-pressure threshold with a clear rejection status, not a silent queue
+- [x] Routing table with per-type concurrency caps (OCR = 1 to start)
+- [x] Back-pressure threshold with a clear rejection status, not a silent queue
 - [ ] Integration test: publish, consume, ack, retry, dead-letter
 
 ### P1

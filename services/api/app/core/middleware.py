@@ -2,8 +2,12 @@
 the context binding are the two things that must hold for *every* request, including the ones a
 router never sees, so they live below the framework and are testable without one.
 
-Order, outermost first: correlation id -> identity trust -> context binding -> timing/logging.
-The error envelope is the outermost writer, so nothing can escape as a traceback.
+Order, outermost first: correlation id -> header trust -> tenant resolution -> context binding ->
+timing/logging. The error envelope is the outermost writer, so nothing can escape as a traceback.
+
+Tenant resolution is a separate step from header trust on purpose: the proxy authenticates a
+principal, the platform decides which tenant that principal belongs to. See `identity.py` for the
+per-header trust statement.
 """
 
 from __future__ import annotations
@@ -18,11 +22,13 @@ from docagent_shared import DocAgentError
 from ..errors import error_envelope, http_status_for
 from .context import bind_context, build_context, new_correlation_id, reset_context
 from .identity import (
-    HEADER_CORRELATION,
+    AclVersionSource,
     IdentityNotTrusted,
+    TenantMembershipPort,
     TrustedProxies,
-    forwarded_identity,
-    normalise_correlation_id,
+    forwarded_principal,
+    resolve_identity,
+    trusted_correlation_id,
 )
 from .logging import StructuredLogger
 
@@ -45,10 +51,17 @@ class RequestContextMiddleware:
         app: ASGIApp,
         *,
         trusted_proxy_cidrs: tuple[str, ...],
+        memberships: TenantMembershipPort | None = None,
+        acl_versions: AclVersionSource | None = None,
         logger: StructuredLogger | None = None,
     ) -> None:
         self._app = app
         self._trusted = TrustedProxies(trusted_proxy_cidrs)
+        # Optional in the constructor, mandatory at request time: an unwired membership source
+        # refuses every authenticated request rather than guessing a tenant. Keeping it optional
+        # here is what lets `create_app()` build before the adapters are attached to app.state.
+        self._memberships = memberships
+        self._acl_versions = acl_versions
         self._log = logger or StructuredLogger()
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -60,12 +73,14 @@ class RequestContextMiddleware:
             key.decode("latin-1").lower(): value.decode("latin-1")
             for key, value in scope.get("headers", [])
         }
-        correlation_id = normalise_correlation_id(
-            headers.get(HEADER_CORRELATION), fallback=new_correlation_id()
-        )
-        scope["correlation_id"] = correlation_id
         path = scope.get("path", "")
         peer = (scope.get("client") or (None, None))[0]
+        # The peer has to be known before the correlation id, because the id is only honoured from
+        # the proxy network. Reading it first would let any client set the audit key.
+        correlation_id = trusted_correlation_id(
+            headers, peer=peer, trusted=self._trusted, fallback=new_correlation_id()
+        )
+        scope["correlation_id"] = correlation_id
 
         if path in PUBLIC_PATHS:
             # No identity is derived, and none is believed: these handlers read no tenant data.
@@ -73,10 +88,25 @@ class RequestContextMiddleware:
             return
 
         try:
-            identity = forwarded_identity(headers, peer=peer, trusted=self._trusted)
+            principal = forwarded_principal(headers, peer=peer, trusted=self._trusted)
+            memberships = self._memberships or _from_app_state(scope, "tenant_memberships")
+            if memberships is None:
+                # Fail closed: without an account source the platform cannot say which tenant this
+                # principal belongs to, and there is no default tenant to serve instead.
+                raise IdentityNotTrusted(
+                    "no tenant membership source is wired",
+                    reason_code="no_membership_source",
+                )
+            acl_versions = self._acl_versions or _from_app_state(scope, "acl_version_registry")
+            identity = await resolve_identity(
+                principal, memberships=memberships, acl_versions=acl_versions
+            )
         except IdentityNotTrusted as error:
+            # A spoofing attempt and an unresolvable tenancy are both security events, but they
+            # are different incidents: one is an attack, the other is usually a wiring fault.
+            reason = str(error.details.get("reason_code", ""))
             self._log.security(
-                "identity.untrusted_peer",
+                "identity.untrusted_peer" if reason == "untrusted_peer" else "identity.refused",
                 route=path,
                 method=scope.get("method", "WS"),
                 correlation_id=correlation_id,
@@ -138,6 +168,19 @@ class RequestContextMiddleware:
             }
         )
         await send({"type": "http.response.body", "body": body})
+
+
+def _from_app_state(scope: Scope, name: str) -> Any:
+    """Read an adapter off `app.state` at request time.
+
+    Middleware is constructed while `create_app()` runs, but the composition root attaches its
+    adapters in the lifespan, which starts afterwards. Reading the value in `__init__` therefore
+    captured `None` forever and refused every authenticated request. An explicit constructor
+    argument still wins — this is only the fallback for the `None` the factory passes.
+    """
+    app = scope.get("app")
+    state = getattr(app, "state", None)
+    return getattr(state, name, None) if state is not None else None
 
 
 __all__ = ["PUBLIC_PATHS", "RequestContextMiddleware"]

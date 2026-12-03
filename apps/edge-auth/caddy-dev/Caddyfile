@@ -77,11 +77,36 @@
 		reverse_proxy {$TINYAUTH_UPSTREAM}
 	}
 
+	# DocAgent's own pre-login surfaces: the landing page, and the notices a visitor has to be
+	# able to read BEFORE consenting to anything. Behind forward_auth they 302 to the login
+	# page, which makes the privacy notice unreachable to exactly the person it is written for
+	# and leaves the landing page invisible. They read no session and call no API.
+	#
+	# Client-sent identity headers are still stripped: "unauthenticated" must never mean
+	# "unfiltered", and these requests reach the same web upstream as authenticated ones.
+	# apps/edge-auth/caddy/Caddyfile (the VPS edge) has the same gap and needs the same route.
+	# `/_next/*` is the build output: stylesheets, client chunks, fonts. It carries no identity
+	# and must be public, because a pre-login page whose CSS is behind forward_auth renders as
+	# unstyled HTML -- the stylesheet request gets a 302 to the login page instead of a file.
+	@public_pages path / /privacy-notice /ai-disclosure /_next/*
+	handle @public_pages {
+		route {
+			import strip_client_identity_dev
+			reverse_proxy {$WEB_UPSTREAM}
+		}
+	}
+
 	# Tinyauth's own HTTP API also lives at the root (/api/app, /api/login, /api/auth/*),
-	# not under /auth/. It must stay unauthenticated -- it IS the login surface. DocAgent's
-	# API is namespaced under /api/v1 and is matched by the more specific handle below, so
-	# the two never overlap.
-	handle /api/* {
+	# not under /auth/. It must stay unauthenticated -- it IS the login surface.
+	#
+	# Matched endpoint by endpoint, NOT as `/api/*`. `/api/v1/*` is not the only DocAgent path
+	# under /api: the web BFF serves its own routes in the same namespace -- /api/documents,
+	# /api/jobs, /api/session, /api/runs/*, /api/exports, /api/privacy/*, /api/reports/* -- and
+	# a blanket `/api/*` handed every one of them to Tinyauth, which answered a plain-text 404.
+	# The authenticated workspace then rendered "introuvable" with no failing request anywhere
+	# in the API logs, because the call never reached the API or the web app.
+	@tinyauth_api path /api/auth/* /api/login /api/logout /api/app /api/user /api/totp /api/oauth/*
+	handle @tinyauth_api {
 		reverse_proxy {$TINYAUTH_UPSTREAM}
 	}
 
@@ -123,7 +148,7 @@
 					# identify a document into Tinyauth's logs -- the reason caddy/Caddyfile
 					# omits the parameter entirely. A constant has neither problem, and without
 					# it Tinyauth strands the user on its own /logout page after signing in.
-					header Location "{$POST_LOGIN_URL}"
+					header Location "{$DEV_POST_LOGIN_URL}"
 					respond 302
 				}
 			}

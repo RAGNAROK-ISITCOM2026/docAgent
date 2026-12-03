@@ -80,33 +80,41 @@ Env var **names** only: `API_ENV`, `API_LOG_LEVEL`, `API_LOG_SAMPLING_RATE`,
 
 ## 4. Implementation plan
 
-> **Status (this change)** — implemented: `settings.py`, `secrets.py` (redacted `SecretRef`),
-> `context.py` (contextvar + `RequestContext` from the shared library), `identity.py` (trusted
-> proxy rule), `logging/` (allowlist + redaction), `middleware.py` (pure ASGI), `health.py`,
-> `cache.py` (scoped key + TTL), `broker.py` (payload guard), `deps.py` (the only fastapi file).
-> Not yet: `db.py`, `tracing/`, and the span-side leak test.
+> **Status (verified 2026-12-03)** — implemented **and tested**: `settings.py`, `secrets.py`
+> (redacted `SecretRef`), `context.py` (contextvar + `RequestContext` from the shared library),
+> `identity.py` (trusted proxy rule), `logging/` allowlist + redaction via the pure `log_line()`,
+> `cache.py` (scoped key + TTL), `broker.py` (payload guard).
+>
+> Implemented but **imported by no test** — the correction to the previous status block, which
+> listed these as simply "implemented": `middleware.py` (the whole context-binding and
+> identity-refusal path, including its security-audit log line), `health.py` (`/healthz`,
+> `/readyz`), `deps.py` (the only fastapi file), and `StructuredLogger`/`configure_logging` in
+> `logging/config.py` (the sampling policy and the one-handler rule).
+>
+> Not implemented at all: `db.py`, `tracing/`, the span-side leak test, publisher confirms and the
+> bounded publish retry, and the Redis quota counter that `../policy/quotas.py` assumes.
 
 ### P0
-- [ ] `Settings` validated at import time; a missing or malformed required value aborts startup
+- [x] `Settings` validated at import time; a missing or malformed required value aborts startup
       rather than defaulting to something permissive.
-- [ ] Secrets loaded by reference (file path or env var name) and wrapped in a type whose `repr`
+- [x] Secrets loaded by reference (file path or env var name) and wrapped in a type whose `repr`
       and `str` are redacted, so an accidental format string cannot print one.
 - [ ] `RequestContext` built in middleware from the correlation id header (generated if absent) and
       the trusted identity headers; stored in a contextvar and copied into background tasks and
       RabbitMQ message headers.
-- [ ] JSON logging with exactly one handler; every record passes the allowlist filter first, then
+- [x] JSON logging with exactly one handler; every record passes the allowlist filter first, then
       the redaction filter. A field not on the allowlist is dropped, not truncated.
-- [ ] Redaction patterns for API keys and bearer tokens, cookies, emails, filenames, document
+- [x] Redaction patterns for API keys and bearer tokens, cookies, emails, filenames, document
       excerpts, prompts and completions; applied to message, args and extras.
-- [ ] User identifiers pseudonymised in logs; the mapping lives in PostgreSQL, never in a log line.
+- [x] User identifiers pseudonymised in logs; the mapping lives in PostgreSQL, never in a log line.
 - [ ] OpenTelemetry: trace id propagated from the request through the job to the worker spans; span
       attributes restricted to the same allowlist. LLM spans carry ids, model, token counts,
       duration, cost and error code only.
-- [ ] Error envelope `{code, message, correlation_id, details?}`; handlers map domain errors to
+- [x] Error envelope `{code, message, correlation_id, details?}`; handlers map domain errors to
       stable codes and never include a stack trace, SQL or provider body in the response.
 - [ ] DB session scope per request with a statement timeout and a reduced pool sized for the VPS;
       assert pool size against `API_WEB_CONCURRENCY` at startup.
-- [ ] Redis client that raises when a key lacks a tenant scope or when no TTL is given.
+- [x] Redis client that raises when a key lacks a tenant scope or when no TTL is given.
 - [ ] RabbitMQ publisher with publisher confirms, bounded retry and a payload-size guard that
       rejects anything that looks like content rather than a reference.
 - [ ] `/healthz` and `/readyz`; readiness checks DB, Redis and broker with short timeouts.

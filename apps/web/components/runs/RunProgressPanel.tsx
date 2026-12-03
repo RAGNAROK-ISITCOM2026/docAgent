@@ -54,17 +54,22 @@ export function RunProgressPanel({ run, locale }: { run: Run; locale: Locale }) 
 
   return (
     <section className="stack" aria-labelledby="run-title">
-      <h2 id="run-title">{t("run.title")}</h2>
-
-      <p className="row">
-        {/* The connection state is stated in words: a silent stream is not "loading". */}
-        <span role="status" aria-live="polite">
-          {t(`run.stream.${status}`)}
-        </span>
-        <span className="muted">
-          {t("run.toolCalls")}: {run.tool_calls_used ?? 0}
-        </span>
-      </p>
+      <div className="page-head">
+        <h2 id="run-title">{t("run.title")}</h2>
+        <div className="row">
+          {/* The connection state is stated in words: a silent stream is not
+              "loading". It needs no label - the word is the whole message. */}
+          <span className={`dga-chip stream-${status}`} role="status" aria-live="polite">
+            {t(`run.stream.${status}`)}
+          </span>
+          <dl className="meta-row">
+            <div className="meta-item">
+              <dt className="meta-label">{t("run.toolCalls")}</dt>
+              <dd className="meta-value">{run.tool_calls_used ?? 0}</dd>
+            </div>
+          </dl>
+        </div>
+      </div>
 
       {view.gapDetected ? <p className="blocked">{t("run.stream.gap")}</p> : null}
       {run.review_required ? <p className="notice">{t("run.reviewRequired")}</p> : null}
@@ -75,19 +80,29 @@ export function RunProgressPanel({ run, locale }: { run: Run; locale: Locale }) 
       ) : null}
 
       {steps.length === 0 ? (
-        <p className="muted">{t("run.stream.noEvents")}</p>
+        <div className="state-card">
+          <p className="muted">{t("run.stream.noEvents")}</p>
+        </div>
       ) : (
-        <RunProgressTimeline
-          state={state}
-          steps={steps}
-          {...(last ? { progress: last.progress } : {})}
-        />
+        <div className="panel">
+          <RunProgressTimeline
+            state={state}
+            steps={steps}
+            {...(last ? { progress: last.progress } : {})}
+          />
+        </div>
       )}
 
-      {view.errorCode ? <p role="alert">{t(messageKeyFor(view.errorCode))}</p> : null}
+      {view.errorCode ? (
+        <p role="alert" className="dga-error-text">
+          {t(messageKeyFor(view.errorCode))}
+        </p>
+      ) : null}
 
       <p>
-        <Link href={`/review/${run.run_id}`}>{t("run.openReview")}</Link>
+        <Link className="dga-button dga-button--primary" href={`/review/${run.run_id}`}>
+          {t("run.openReview")}
+        </Link>
       </p>
     </section>
   );

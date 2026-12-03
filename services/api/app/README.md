@@ -53,7 +53,7 @@ and domain types through `../../shared/`.
 ### P0
 - [ ] `factory.py` with a fixed middleware order: request context → identity → logging → errors
 - [ ] `api_v1.py` aggregation with the version pinned in one place
-- [ ] `errors.py` envelope, with no traceback or internal detail in the response
+- [x] `errors.py` envelope, with no traceback or internal detail in the response
 - [ ] Import-direction lint rule, failing CI on a cycle or a cross-module internal import
 - [ ] `jobs/` with idempotency keys and the RabbitMQ publisher
 

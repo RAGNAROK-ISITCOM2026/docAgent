@@ -50,6 +50,18 @@ export function maxUploadBytes(): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 5 * 1024 * 1024;
 }
 
+/**
+ * The corpus an upload is filed into. The UI deliberately does not ask: a corpus is an
+ * authorization scope, and letting a depositor type one lets a typo file a document outside the
+ * scope its ACL was written for. One corpus per tenant is the launch shape; choosing among
+ * several belongs to an admin surface, never to the upload form.
+ */
+export function defaultCorpusId(): string {
+  const configured = (read("DOCAGENT_DEFAULT_CORPUS_ID") ?? "").trim();
+  // Fail closed on an unreadable value: one known scope, never a guess derived from input.
+  return /^[A-Za-z0-9_.:-]{1,64}$/.test(configured) ? configured : "default";
+}
+
 export function isProduction(): boolean {
   return (read("APP_ENV") ?? read("NODE_ENV")) === "production";
 }

@@ -33,7 +33,8 @@ policy/
   __init__.py
   roles.py                 # role enum, hierarchy-free least-privilege definitions
   permissions.py           # action enum + role -> action matrix, single source
-  acl.py                   # document/version/corpus ACL resolution and ACL version counter
+  acl.py                   # document/version/corpus ACL resolution and the ACL version check
+  acl_versions.py          # the ACL version registry: monotonic bump + cache invalidation
   tenant.py                # tenant scoping helpers; every query must be scoped
   decisions.py             # allow/deny result object with reason code for audit
   dependencies.py          # FastAPI dependencies: require_permission, require_document_access
@@ -65,6 +66,15 @@ policy/
 - Emits `authz.denied`, `authz.breakglass.granted`, `authz.breakglass.expired`,
   `acl.changed` (which bumps the ACL version and invalidates dependent Redis keys).
 
+The ACL version is a **server-side** value. `../core/identity.py` reads `Remote-Acl-Version` off
+the forwarded headers, but that is the caller's *claim*: `acl_versions.AclVersionRegistry` holds
+the fact, and a claim that differs from it denies in both directions — an older claim is never
+read as "the change was probably a widening", a newer one is never read as a permission. The
+registry's bump is monotonic, stores before it invalidates (the other order lets a read repopulate
+the cache under the old version), and raises rather than reporting a cache it could not prove
+emptied. `acl_versions` holds `(tenant_id, version, changed_at)` only: no personal data, so it
+carries no retention clock of its own and disappears with its tenant.
+
 A decision object, for illustration only:
 
 ```
@@ -77,36 +87,47 @@ A decision object, for illustration only:
 ## 4. Implementation plan
 
 > **Status (this change)** — implemented: `permissions.py` (role -> action matrix as data),
-> `acl.py` (the canonical predicate plus `postfilter`), `tenant.py` (structural scoping),
-> `decisions.py`, `quotas.py`, `backpressure.py`, `breakglass.py`, `audit.py`, `service.py`.
-> Not yet: `router.py` for the admin surface, and DB-backed ACL resolution.
+> `acl.py` (the canonical predicate plus `postfilter`), `acl_versions.py` (the per-tenant ACL
+> version registry behind an `AclVersionStore` port, with the bump, the cache invalidation and the
+> server-side freshness check), `tenant.py` (structural scoping, now also asserted statically by
+> `../../../../scripts/ci-verify-tenant-scoping.sh`), `decisions.py`, `quotas.py`,
+> `backpressure.py`, `breakglass.py`, `audit.py`, `service.py`.
+> Not yet: `router.py` for the admin surface, and the PostgreSQL adapter behind `AclVersionStore`
+> (no `db.py` exists yet; the port has a fake in `tests/unit/test_acl_versions.py`).
 
 ### P0
-- [ ] Define roles `platform_admin`, `tenant_admin`, `editor`, `reviewer`, `reader`, `auditor`
+- [x] Define roles `platform_admin`, `tenant_admin`, `editor`, `reviewer`, `reader`, `auditor`
       with no implicit inheritance; every grant is explicit.
-- [ ] Build the role → action matrix as data, assert every pair in a table-driven test.
-- [ ] `platform_admin` gets zero tenant content permissions by default; only platform operations.
-- [ ] Implement break-glass: tenant-authorized, scoped to named documents, hard expiry
+- [x] Build the role → action matrix as data, assert every pair in a table-driven test.
+- [x] `platform_admin` gets zero tenant content permissions by default; only platform operations.
+- [x] Implement break-glass: tenant-authorized, scoped to named documents, hard expiry
       (`POLICY_BREAKGLASS_MAX_TTL`), auto-revoked, every use written to `authorization_audit`.
-- [ ] Make tenant scoping structural: a repository call without a tenant scope raises at runtime
+- [x] Make tenant scoping structural: a repository call without a tenant scope raises at runtime
       and fails a static check in CI.
-- [ ] Enforce ACL **before** read, retrieval, export and approval via FastAPI dependencies.
-- [ ] Enforce ACL **again** in `postfilter` on assembled results (lists, evidence packs, exports);
+- [x] Enforce ACL **before** read, retrieval, export and approval via FastAPI dependencies.
+- [x] Enforce ACL **again** in `postfilter` on assembled results (lists, evidence packs, exports);
       drop and log anything that no longer passes.
-- [ ] Maintain `acl_versions`; bump on any ACL change and invalidate Redis keys carrying the old
+- [x] Maintain `acl_versions`; bump on any ACL change and invalidate Redis keys carrying the old
       version.
-- [ ] Quotas: documents/day, pages/day, max file size, max pages, max run duration, max LLM tokens
+- [x] Quotas: documents/day, pages/day, max file size, max pages, max run duration, max LLM tokens
       and cost per tenant per period; `429` with `Retry-After` on exhaustion.
-- [ ] Inter-tenant leak test suite: for each of read, search, retrieval, export, approval and
+      *Scope of this tick (measured 2026-12-03):* the predicate, the policy table and the `429` +
+      `Retry-After` envelope are implemented and tested (`quotas.py`, `factory.py:62`,
+      `test_quotas_backpressure.py`), and the per-file caps genuinely bind because they read real
+      byte and page counts. The **per-period** quotas cannot yet trip: `jobs/router.py:74,156`
+      pass `used=0` and no counter exists anywhere in the unit (no Redis `INCR`), so
+      `used + requested <= limit` is always true. Wiring the counter is `../jobs`/`../core`'s
+      responsibility and is tracked as a P0 gap there — but until it lands, no daily quota binds.
+- [x] Inter-tenant leak test suite: for each of read, search, retrieval, export, approval and
       events, assert tenant B cannot reach tenant A's object by id, by filter, or by error message.
-- [ ] Re-authorize at approval time, not at suggestion time.
+- [x] Re-authorize at approval time, not at suggestion time.
 
 ### P1
-- [ ] Budget policy consumed by `../llm` (per-tenant token/cost caps, hard stop not degrade).
-- [ ] Mandatory-human-review flags that the Decision Maker cannot remove.
+- [x] Budget policy consumed by `../llm` (per-tenant token/cost caps, hard stop not degrade).
+- [x] Mandatory-human-review flags that the Decision Maker cannot remove.
 
 ### P2
-- [ ] Corpus-level ACL used as the Qdrant pre-filter and re-checked on returned chunks.
+- [x] Corpus-level ACL used as the Qdrant pre-filter and re-checked on returned chunks.
 
 ## 5. Rules & constraints
 

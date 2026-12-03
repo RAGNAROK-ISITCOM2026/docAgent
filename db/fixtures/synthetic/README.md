@@ -52,7 +52,7 @@ mistaken for a real one:
 - [x] Cover every store in the rights-request step list, including `not_applicable` (Qdrant off)
       and `pending` (backups).
 - [ ] CI load + probe.
-- [ ] Seed-purity check (reject any value outside the reserved domains).
+- [x] Seed-purity check (reject any value outside the reserved domains).
 
 ## 5. Rules & constraints
 

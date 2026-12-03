@@ -96,7 +96,7 @@ live in `../infra/compose`; no folder here owns them.
 ## 4. Implementation plan
 
 ### P0
-- [ ] Create `api`, `worker-ocr`, `worker-agent` packaging with `shared` as a path dependency.
+- [x] Create `api`, `worker-ocr`, `worker-agent` packaging with `shared` as a path dependency.
 - [ ] Freeze queue/exchange names and declare them in `shared` so no unit invents its own.
 - [ ] Give each unit its own PostgreSQL role, S3 credential and RabbitMQ user (least privilege).
 - [ ] Add a CI import-boundary check: `worker-*` must not import `api.app.*`, and no unit may

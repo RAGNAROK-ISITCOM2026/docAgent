@@ -21,7 +21,9 @@ LOGGER_NAME: Final = "docagent.api"
 SECURITY_EVENTS: Final[frozenset[str]] = frozenset(
     {
         "identity.untrusted_peer",
+        "identity.refused",  # tenancy unresolvable: no membership, ambiguous, or a refused claim
         "authz.denied",
+        "acl.changed",  # an ACL version bump: never sampled away, it explains later denials
         "authz.breakglass.granted",
         "endpoint.refused",
         "tenant.isolation_violation",

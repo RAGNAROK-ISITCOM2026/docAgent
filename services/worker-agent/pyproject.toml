@@ -42,7 +42,15 @@ exclude = ["tests*", "*.tests", "*.tests.*", "github_docs*"]
 # `../shared` is a development convenience until docagent-shared is installed in the venv; the
 # image installs it as a path dependency instead.
 pythonpath = [".", "../shared"]
-testpaths = ["orchestrator/tests", "rag/tests", "agents/structurer/tests", "export/tests", "tests"]
+testpaths = [
+  "orchestrator/tests",
+  "rag/tests",
+  "agents/base/tests",
+  "agents/agent_tests",
+  "agents/structurer/tests",
+  "export/tests",
+  "tests",
+]
 # importlib mode: test modules with the same basename live in sibling packages here.
 addopts = "-q --import-mode=importlib"
 

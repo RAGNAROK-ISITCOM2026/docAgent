@@ -68,22 +68,22 @@ docs/architecture/
 ## 4. Implementation plan
 
 ### P0
-- [ ] Write `01-system-context.md`: users, roles, the reverse proxy, Tinyauth, external LLM and
+- [x] Write `01-system-context.md`: users, roles, the reverse proxy, Tinyauth, external LLM and
       embedding providers, external backup/observability, and what is deliberately off the VPS.
-- [ ] Write `03-logical-services.md` with all 14 entries: Web/BFF, Identity Edge, API & Policy,
+- [x] Write `03-logical-services.md` with all 14 entries: Web/BFF, Identity Edge, API & Policy,
       Realtime Gateway, Document Service, Ingestion & OCR, Agent Orchestrator, Agent Runtime,
       Knowledge/RAG, LLM Provider Gateway, Export, GitHub Documentation (option, disabled by
       default), Observability, Privacy Service — each with responsibilities and interfaces.
-- [ ] Write `04-deployment-units.md` with the MVP grouping and the extraction criteria.
-- [ ] Write `05-data-boundaries.md` with the "do not store here" column for each store.
-- [ ] Write `06-interservice-rules.md` including the mandatory correlation fields.
-- [ ] Write `08-trust-boundaries.md`: proxy strips injected `Remote-*` headers, workers non-root
+- [x] Write `04-deployment-units.md` with the MVP grouping and the extraction criteria.
+- [x] Write `05-data-boundaries.md` with the "do not store here" column for each store.
+- [x] Write `06-interservice-rules.md` including the mandatory correlation fields.
+- [x] Write `08-trust-boundaries.md`: proxy strips injected `Remote-*` headers, workers non-root
       with no Docker socket and closed egress, retrieved content is untrusted data.
-- [ ] Write `09-capacity-model.md` with the initial policy and empty "measured" columns.
-- [ ] Add `02-components-and-flows.md` and `diagrams/` sources; mark flows as logical.
+- [x] Write `09-capacity-model.md` with the initial policy and empty "measured" columns.
+- [x] Add `02-components-and-flows.md` and `diagrams/` sources; mark flows as logical.
 
 ### P1
-- [ ] Write `07-request-job-run-sequence.md` end to end once LangGraph and the agents exist.
+- [x] Write `07-request-job-run-sequence.md` end to end once LangGraph and the agents exist.
 - [ ] Fill the measured columns of `09-capacity-model.md` from real OCR and API runs.
 
 ### P2

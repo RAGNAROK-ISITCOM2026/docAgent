@@ -109,18 +109,60 @@ privacy/
 
 ## 4. Implementation plan
 
-> **Status (this change)** — implemented: `schemas.py`, `retention.py` (retention table as data,
-> no unlimited duration), `rights.py` (per-store proof; a request cannot complete without it),
-> `service.py` (legal-basis and provider-scope gates), `router.py`.
-> Not yet: the `erasure/` step modules, `breach.py`, `dossier/`, and the purge job.
+> **Status — audited against code and tests on 2026-12-03. No item below is complete end to end, so
+> none is ticked.** Every P0 item is multi-clause, and every one has at least one clause with no
+> implementation.
+>
+> **Proven** (code plus a passing test): the retention table as data, with no unlimited and no
+> over-maximum duration — `retention.py:25`, `retention.py:56`, proved by
+> `test_no_retention_duration_is_unlimited`, `test_retention_rejects_a_duration_over_the_policy_maximum`,
+> `test_an_unknown_store_has_no_retention_rule`. The proof-gated erasure state machine: a request
+> cannot read `completed` unless every one of the 17 checklist stores reports `done` with a
+> verification timestamp and zero residual matches — `schemas.py:77`, `rights.py:71`, `rights.py:113`,
+> proved by `test_one_pending_store_keeps_the_request_open`,
+> `test_done_without_a_proof_count_is_not_proof`, `test_residual_matches_are_a_failure`,
+> `test_unverifiable_store_keeps_access_blocked`, `test_failed_store_never_promotes_to_completed`,
+> `test_assert_complete_raises_without_naming_personal_data`. Idempotent re-reporting —
+> `test_applying_the_same_result_twice_is_idempotent`. The checklist covers the whole retention
+> table — `test_the_checklist_covers_every_store_in_the_retention_table`. One-month deadline —
+> `test_deadline_is_one_month_and_overdue_is_detected`. Cross-tenant refusal —
+> `tests/security/test_inter_tenant.py::test_a_privacy_request_from_another_tenant_is_not_found`.
+> The database control plane exists and is documented: `db/migrations/versions/0004_rights.py`,
+> `0005_retention.py`, `db/schema/retention.md`, `db/schema/erasure.md`.
+>
+> **Absent**: `models.py`, `roles.py`, `legal_basis.py`, `sensitivity_policy.py`, `purge_job.py`, the
+> whole `erasure/` tree, the whole `rights/` tree, `breach.py`, `dossier/`.
+>
+> **Written but unreachable or unproven** — the gaps that matter most, because the module currently
+> reads as more finished than it is:
+> - No `rights_repository` adapter is implemented anywhere, so all three `/privacy/rights-requests`
+>   routes fail with `missing_adapter` (`../core/deps.py:49`) and nothing is ever written to
+>   `rights_requests`, `rights_request_steps` or `erasure_register`. The endpoints are contract-only.
+> - `service.assert_basis_present` (`service.py:37`) and `service.allowed_provider_scope`
+>   (`service.py:50`) have no caller. The corpus gate actually in force is
+>   `../documents/quarantine.py:83`, driven by `legal_basis_present=bool(legal_basis_ref)`
+>   (`../documents/router.py:72`) — an uploader-supplied opaque string, not a registered basis and
+>   purpose. The provider gate actually in force is `../llm/gateway.py:106`.
+> - `rights.access_blocked_for` (`rights.py:127`) has no caller, and nothing sets
+>   `AclRecord.access_blocked` or `AclRecord.frozen` from an open request. The enforcement
+>   primitives in `../policy/acl.py:79` and `:82` are tested but unwired, so an open erasure or
+>   restriction request blocks nothing.
+> - An `access`, `portability` or `objection` request gets an empty checklist, so `rights.recompute`
+>   returns `completed` on the spot (`rights.py:75`) and `is_overdue` can never flag it. The API
+>   reports art. 15 / 20 / 21 requests as fulfilled with no export produced and no freeze applied.
+> - `retention.py` and `db/schema/retention.md` disagree on durations (documents: 30 days here,
+>   36 months there), so `validate_duration("postgres.documents", …)` rejects the documented policy.
+>   Nothing checks that the two agree; `scripts/migrate-check.sh` is in no CI workflow.
+> - `scripts/erasure-e2e-test.sh` exists but is referenced by no workflow, and no test in the suite
+>   touches a real store. The 17 erasure tests exercise an in-memory state machine only.
 
 ### P0
-- [ ] Encode the role map: tenant = controller for its documents, operator = processor (art. 28
+- [ ] **[NEEDS-SIGNOFF]** Encode the role map: tenant = controller for its documents, operator = processor (art. 28
       contract before any real document); operator = controller for accounts, security and
       operations; self-hosted = client is controller and operator, no publisher access, no
       telemetry; hosting/backup/observability vendors = operator sub-processors; LLM provider per
       mode A/B/C.
-- [ ] Legal basis + purpose per document type with consent lifecycle (free, specific, proven,
+- [ ] **[NEEDS-SIGNOFF for the register contents]** Legal basis + purpose per document type with consent lifecycle (free, specific, proven,
       withdrawable as easily as given; withdrawal stops processing); a depositor's consent does not
       cover people named inside the document.
 - [ ] Purposes limited to the requested analysis, search, correction and export: no training, no
@@ -140,16 +182,18 @@ privacy/
       without real human review, with explanation and contestation).
 - [ ] Deadlines: one month, +2 if justified and announced; identity verified without excessive
       collection; a request received by the operator is forwarded to the controller tenant.
-- [ ] Breach procedure: detect, contain, preserve evidence, open the breach register; as processor
+- [ ] **[NEEDS-SIGNOFF]** Breach procedure: detect, contain, preserve evidence, open the breach register; as processor
       notify the tenant without undue delay; as controller assess risk and notify the authority
       within 72 hours of becoming aware unless risk is unlikely; inform data subjects if risk is
       high; remediate, document, rehearse yearly.
-- [ ] Compliance dossier: art. 30 register for the operator plus a tenant template; art. 35 DPIA
+- [ ] **[NEEDS-SIGNOFF — DPO/legal; see `../../../../docs/compliance/`, which holds none of these documents yet]** Compliance dossier: art. 30 register for the operator plus a tenant template; art. 35 DPIA
       screening before the first real document, full DPIA if high risk (large-scale sensitive data,
       evaluation of people); art. 37 DPO need and art. 27 EU representative assessment with a
       published confidentiality contact; versioned sub-processor list with DPA, region and transfer
       analysis; operator local law checked.
-- [ ] End-to-end erasure test in CI: inject a test document, erase, assert no trace anywhere.
+- [ ] **[NEEDS-HOST]** End-to-end erasure test in CI: inject a test document, erase, assert no trace anywhere.
+      `scripts/erasure-e2e-test.sh` is written but runs in no workflow and has never executed
+      against a live stack; it needs the ten real stores, not a mock.
 
 ### P1
 - [ ] Provider-side deletion requests for mode C; mode B informs the tenant with the provider's

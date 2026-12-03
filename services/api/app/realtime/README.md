@@ -35,7 +35,7 @@ realtime/
   handshake.py             # identity from trusted proxy headers, subprotocol negotiation
   authorization.py         # per-run check on connect and re-check on every subscribe
   subscriptions.py         # run_id -> connection registry, per-connection limits
-  commands.py              # start | approve | reject | cancel, validated and idempotent
+  commands.py              # start | approve | reject | cancel: pydantic-validated, exactly-once
   events.py                # AG-UI envelope, event type enum, sequence numbers
   journal.py               # PostgreSQL run_events: append-only durable source of truth
   fanout.py                # Redis pub/sub consumer; notification transport only
@@ -55,7 +55,11 @@ realtime/
   `{"type": "subscribe", "run_id": "..."}` then commands.
 - `GET /api/v1/runs/{run_id}/events` — SSE fallback for environments where WS is blocked.
 - Commands: `start` (create/resume a run), `approve`, `reject` (reviewer/editor decision on a
-  suggestion), `cancel` (stop a run). Each carries an `Idempotency-Key`-equivalent `command_id`.
+  suggestion), `cancel` (stop a run). The frame is
+  `{command, run_id, correlation_id, idempotency_key, reason_key?, sent_at?}` exactly as
+  `packages/contracts/schemas/agui-event.json#/$defs/clientCommand` declares it; `idempotency_key`
+  is mandatory on all four, and `reject` additionally requires `reason_key`. The answer is a
+  `commandAck`, not an `AguiEvent`. A replay returns the first ack and runs nothing.
 
 **Outbound**
 - PostgreSQL `run_events` (append-only, `(run_id, sequence)` unique) and `run_commands`.
@@ -73,26 +77,62 @@ realtime/
 
 ## 4. Implementation plan
 
-> **Status (this change)** — implemented: `events.py` (AG-UI envelope that forbids content),
-> `authorization.py` (per-run checks, approval re-checked at approval time), `service.py`
-> (journal before fan-out, bounded resume), `ws_router.py`. Not yet: heartbeat, per-connection
-> back-pressure accounting, and the Redis subscriber.
+> **Status (verified 2026-12-03)** — implemented **and tested**: `events.py` (AG-UI envelope that
+> forbids content — `extra="forbid"` proven against 8 content field names), `authorization.py`
+> (per-run checks, cross-tenant refusal, reviewer-only approve, terminal-run refusal, the
+> un-skippable review gate), `service.py` (journal written before fan-out and surviving a fan-out
+> failure, bounded resume returning only the gap).
+>
+> **`commands.py` (new, 2026-12-03)** — closes the double-approve defect. A command frame is now
+> pydantic-validated against the contract, authorized, and executed **exactly once** per
+> `idempotency_key`; a retry returns a byte-identical `CommandAck` without re-running the command,
+> so one reviewer decision can no longer apply a human-review gate twice. Order is
+> `validate -> authorize -> replay check -> execute once -> remember`: authorization runs on
+> *every* frame including replays, so a revoked permission refuses the retry. 24 assertions in
+> `tests/unit/test_realtime_commands.py`, four mutants killed. The idempotency store is
+> `../jobs/idempotency.py`, reused — there is deliberately no second mechanism.
+>
+> **Source of truth for the command shape**: `../../../../packages/contracts/schemas/agui-event.json`
+> (`$defs/clientCommand`). The previous `{"type": ...}` wire shape was invented by the router and
+> matched neither the schema nor `openapi/api-v1.yaml`; it is gone. `idempotency_key` is now
+> required for **all four** commands in the schema (it was conditional on approve/reject) — `start`
+> duplicates a run as expensively as `approve` duplicates a decision. A new `$defs/commandAck`
+> replaces the undeclared `{"event": "command_accepted"}` the router used to send, which was in no
+> enum; an ack is not a run event, so it stays out of the `AguiEvent` enum.
+>
+> Still open: `ws_router.py` itself is imported by **no test** (needs `httpx`), so the handshake
+> refusal and the SSE generator remain unproven — the command logic it now delegates to *is*
+> proven. The **`AguiEvent` envelope still does not satisfy its schema**: the contract requires
+> `emitted_at` and names the step field `step_id`, while `AguiEvent` has `step`, no `emitted_at`,
+> and `extra="forbid"`. That is the next divergence to close and it is deliberately out of this
+> change. The event-type enum *does* match; the P1 item below listing `run.started` /
+> `finding.created` / `suggestion.created` is stale README prose, not a code gap.
+>
+> Not implemented at all: heartbeat (`REALTIME_PING_INTERVAL` / `REALTIME_IDLE_TIMEOUT` are read
+> into `Settings` and then used by nothing), per-connection back-pressure accounting, the
+> connection caps, the subscription registry with its ACL-version re-check, and the Redis
+> subscriber.
 
 ### P0
 - [ ] Authenticate the handshake from trusted-proxy identity headers only; reject anonymous
       upgrades and log the attempt as a security event.
 - [ ] Authorize per run on `subscribe`, and re-check on every ACL version change broadcast by
       `../policy`; drop subscriptions that no longer pass.
-- [ ] Append every event to `run_events` **before** publishing to Redis; the journal is the contract.
-- [ ] Monotonic `sequence` per `run_id`; clients reconnect with `last_sequence` and get the gap.
+- [x] Append every event to `run_events` **before** publishing to Redis; the journal is the contract.
+- [x] Monotonic `sequence` per `run_id`; clients reconnect with `last_sequence` and get the gap.
 - [ ] Heartbeat with `REALTIME_PING_INTERVAL` / `REALTIME_IDLE_TIMEOUT`; close cleanly with a code
       the client can distinguish from a network failure.
 - [ ] Backpressure: bounded per-connection send queue; a slow consumer is disconnected with a
       resumable code rather than allowed to grow API memory.
 - [ ] Connection limits: `REALTIME_MAX_CONNECTIONS_PER_USER`, `..._PER_TENANT`, `..._PER_PROCESS`.
-- [ ] Commands validated with Pydantic, authorized through `../policy`, and idempotent by
-      `command_id`; `approve` re-checks permission **at approval time**.
-- [ ] Event payloads carry ids, statuses, counts and timings only — no document text, no prompt, no
+- [x] Commands validated with Pydantic, authorized through `../policy`, and idempotent by
+      `command_id`; `approve` re-checks permission **at approval time**. *(`commands.py`;
+      `test_a_replayed_approve_approves_exactly_once`, `test_three_retries_still_execute_once`,
+      `test_the_same_key_with_a_different_command_is_a_conflict`,
+      `test_a_command_without_an_idempotency_key_is_refused`,
+      `test_authorization_is_rechecked_on_the_replay_not_served_from_the_store`. The contract names
+      the field `idempotency_key`, not `command_id`.)*
+- [x] Event payloads carry ids, statuses, counts and timings only — no document text, no prompt, no
       LLM response.
 
 ### P1

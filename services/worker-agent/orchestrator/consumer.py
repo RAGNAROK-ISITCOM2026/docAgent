@@ -381,8 +381,26 @@ class AgentRunWorker:
     # ------------------------------------------------------------- one delivery
 
     def handle_job(self, job: AgentRunJob) -> RunOutcome:
-        """Claim, execute, classify, report, release. The claim is released on every path."""
-        if not self._ledger.claim(job.run_id, tenant_id=job.tenant_id, attempt=job.attempt):
+        """Claim, execute, classify, report.
+
+        A *settled* run is written to the ledger, which makes a later redelivery a duplicate. A run
+        that goes back to the durable queue keeps its claim open instead: the ledger's own lease
+        expiry is what releases it, exactly as for a worker that crashed mid-run. This worker never
+        releases a claim itself, and `RunLedgerPort` has no method to.
+        """
+        try:
+            claimed = self._ledger.claim(job.run_id, tenant_id=job.tenant_id, attempt=job.attempt)
+        except Exception:  # noqa: BLE001 - the ledger is the source of truth for idempotency;
+            # without a claim this delivery cannot be executed safely, so it returns to the queue
+            # as back-pressure rather than ending the consume loop with the delivery undecided.
+            self.logger.error(
+                "agent.ledger_unavailable", **job.log_fields(), error_code="ledger_unavailable"
+            )
+            return RunOutcome(
+                status=RunStatus.FAILED, error_code="ledger_unavailable", requeue=True
+            )
+
+        if not claimed:
             # Already terminal: acknowledge the redelivery rather than produce a second report.
             self.logger.info("agent.run_duplicate_skipped", **job.log_fields())
             return RunOutcome(
@@ -391,21 +409,25 @@ class AgentRunWorker:
 
         outcome = self._execute_classified(job)
 
-        try:
-            self._ledger.finish(
-                job.run_id,
-                tenant_id=job.tenant_id,
-                status=outcome.status,
-                failure_code=outcome.error_code,
-            )
-        except Exception:  # noqa: BLE001 - the ledger is the source of truth for idempotency;
-            # if it cannot be written the run must come back, not be reported as settled.
-            self.logger.error(
-                "agent.ledger_unavailable", **job.log_fields(), error_code="ledger_unavailable"
-            )
-            return RunOutcome(
-                status=RunStatus.FAILED, error_code="ledger_unavailable", requeue=True
-            )
+        # Only a settled run is finished. Writing a terminal row for a delivery that is about to be
+        # requeued would make `claim()` refuse the redelivery, and the retry AGENT_MAX_ATTEMPTS
+        # pays for would be acknowledged as a duplicate and silently dropped.
+        if not outcome.requeue:
+            try:
+                self._ledger.finish(
+                    job.run_id,
+                    tenant_id=job.tenant_id,
+                    status=outcome.status,
+                    failure_code=outcome.error_code,
+                )
+            except Exception:  # noqa: BLE001 - if the ledger cannot be written the run must come
+                # back, not be reported as settled.
+                self.logger.error(
+                    "agent.ledger_unavailable", **job.log_fields(), error_code="ledger_unavailable"
+                )
+                return RunOutcome(
+                    status=RunStatus.FAILED, error_code="ledger_unavailable", requeue=True
+                )
 
         self._report(job, outcome)
         if outcome.failed:

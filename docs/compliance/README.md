@@ -73,36 +73,77 @@ docs/compliance/
 
 ## 4. Implementation plan
 
+> **Status — 2026-12-03. All fifteen planned documents are now written. None is signed, and no
+> decision in any of them has been taken.** A ticked item below means *the requirements document
+> exists and covers what the item lists* — never that the obligation is satisfied.
+>
+> The five dangling citations are resolved: `docs/runbooks/11-data-breach-response.md:9` and `:113`
+> now reach `14-breach-register.md` and `15-national-law.md`;
+> `docs/runbooks/14-move-qdrant-or-observability.md:83`, `:90`, `:91` now reach
+> `07-subprocessors.md` and `12-dpia-screening.md`; `.github/SECURITY.md:30` reaches
+> `14-breach-register.md`.
+>
+> **What is still open, and cannot be closed by writing anything:**
+> - **Every decision in every document.** Roles, art. 6 bases, purposes, retention periods, the
+>   DPIA conclusion, the DPO and art. 27 assessments, the supervisory authority, the national-law
+>   determination, and every DPA, region and transfer analysis are `<to be completed>` and marked
+>   `[NEEDS-SIGNOFF]` in place. They belong to the operator, each tenant, and a DPO or lawyer.
+> - `12-dpia-screening.md` is **written but not completed** — its item stays unticked, because the
+>   item requires completion before the first real document.
+> - `15-national-law.md` is **written as a question frame**; the operator's establishment is not
+>   determined, so its item stays unticked.
+> - The art. 30 records, the role matrix, the art. 28 agreement, the sub-processor register and the
+>   breach register are **empty templates**. An empty register is not an absence of risk.
+> - The annual breach rehearsal has never been run. **[NEEDS-HOST]**
+>
+> **Engineering gaps these documents record rather than fix** — each is an open item in
+> `services/api/app/privacy/README.md` §4, and each is stated plainly in the document it affects:
+> no retention purge job, so nothing is deleted on schedule (`09-retention.md` §4); no erasure
+> execution across stores, and an open erasure or restriction blocks nothing (`10-erasure.md` §8);
+> the legal-basis gate is satisfied by a client-supplied string (`04-legal-basis-register.md` §5);
+> access, portability and objection requests auto-report as completed, so their statutory deadline
+> is never tracked (`11-subject-rights-runbook.md` §8); no art. 19 recipient notification; no
+> legal-hold mechanism; no art. 22 review linkage.
+>
+> `db/schema/retention.md` and `db/schema/erasure.md` remain the per-column engineering registers.
+> They are cited by, not replaced by, `09-retention.md` and `10-erasure.md`. The duration
+> disagreement between `db/schema/retention.md` and `services/api/app/privacy/retention.py` is
+> recorded in `09-retention.md` §1 and is unresolved.
+>
+> Under this project's own fail-closed rule, **no real document may be processed** until the
+> art. 28 agreement is signed, a legal basis and purpose are registered per document type, and the
+> DPIA screening is completed — whatever the state of the code.
+
 ### P0
-- [ ] Write `02-role-matrix.md`: tenant controller / operator processor for tenant documents;
+- [x] Write `02-role-matrix.md`: tenant controller / operator processor for tenant documents;
       operator controller for accounts, security and service operation; self-hosted client both
       controller and operator with no editor access and no telemetry; host, backup and external
       observability as sub-processors of the operator; LLM provider per mode A, B or C.
-- [ ] Write `01-records-of-processing.md` for the operator and a tenant template.
-- [ ] Write `03-art28-agreement-checklist.md`; no real document before it is signed.
-- [ ] Write `04-legal-basis-register.md`: art.6 basis and purpose per document type; consent from
+- [x] Write `01-records-of-processing.md` for the operator and a tenant template.
+- [x] Write `03-art28-agreement-checklist.md`; no real document before it is signed.
+- [x] Write `04-legal-basis-register.md`: art.6 basis and purpose per document type; consent from
       the uploader does not cover people named inside the document; no basis means the corpus stays
       blocked in quarantine.
-- [ ] Write `05-privacy-notice.md` and `06-art14-template.md`.
-- [ ] Write `07-subprocessors.md` with region, DPA status and transfer analysis per entry.
-- [ ] Write `08-data-sensitivity-policy.md`: Standard / Personal / Sensitive; art.9-10 condition and
+- [x] Write `05-privacy-notice.md` and `06-art14-template.md`.
+- [x] Write `07-subprocessors.md` with region, DPA status and transfer analysis per entry.
+- [x] Write `08-data-sensitivity-policy.md`: Standard / Personal / Sensitive; art.9-10 condition and
       national law documented for Sensitive; local LLM and local embedding by default for Sensitive;
       external provider only on an explicit, logged tenant_admin decision, with human review;
       unknown level is treated as Sensitive.
-- [ ] Write `09-retention.md` with a row per data category and no unlimited duration; a daily job
+- [x] Write `09-retention.md` with a row per data category and no unlimited duration; a daily job
       purges, logs and alerts on failure.
-- [ ] Write `10-erasure.md` covering PostgreSQL, VersityGW, Qdrant, Redis, RabbitMQ/DLQ, LangGraph
+- [x] Write `10-erasure.md` covering PostgreSQL, VersityGW, Qdrant, Redis, RabbitMQ/DLQ, LangGraph
       checkpoints, worker temporary files, logs and traces, Tinyauth, backups, the LLM/embedding
       provider, and already-exported files (art.19 recipients informed).
-- [ ] Write `11-subject-rights-runbook.md` with the one-month deadline and the justified, announced
+- [x] Write `11-subject-rights-runbook.md` with the one-month deadline and the justified, announced
       two-month extension; identity verified without excessive collection.
 - [ ] Write `12-dpia-screening.md` and complete it before the first real document.
-- [ ] Write `13-dpo-and-eu-representative.md` and `14-breach-register.md` with the 72-hour procedure.
+- [x] Write `13-dpo-and-eu-representative.md` and `14-breach-register.md` with the 72-hour procedure.
 - [ ] Write `15-national-law.md` for the operator's establishment.
 
 ### P1
 - [ ] Add the LLM provider activation record: date, author, provider, and the exact text displayed.
-- [ ] Document the art.22 rule: no legally or significantly affecting decision without a real human
+- [x] Document the art.22 rule: no legally or significantly affecting decision without a real human
       review that can change the outcome, plus explanation and contestation.
 
 ### P2

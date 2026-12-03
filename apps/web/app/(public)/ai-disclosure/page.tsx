@@ -7,13 +7,23 @@ export default async function AiDisclosurePage() {
   const activeProvider = null;
 
   return (
-    <article className="stack">
-      <h1>{t("public.aiDisclosure.title")}</h1>
+    <article className="stack prose">
+      <div className="page-head">
+        <p className="page-eyebrow">{t("app.footer.aiDisclosure")}</p>
+        <h1>{t("public.aiDisclosure.title")}</h1>
+      </div>
       <p>{t("public.aiDisclosure.body")}</p>
 
       <section className="panel stack-tight">
         <h2>{t("public.aiDisclosure.provider.title")}</h2>
-        <p>{activeProvider ?? t("public.aiDisclosure.provider.unverified")}</p>
+        <dl className="meta-row">
+          <div className="meta-item">
+            <dt className="meta-label">{t("public.aiDisclosure.provider.title")}</dt>
+            <dd className="meta-value">
+              {activeProvider ?? t("public.aiDisclosure.provider.unverified")}
+            </dd>
+          </div>
+        </dl>
         <p className="notice">{t("public.aiDisclosure.noFallback")}</p>
       </section>
     </article>

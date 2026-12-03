@@ -68,69 +68,78 @@ export function Uploader({ locale, maxBytes }: { locale: Locale; maxBytes: numbe
 
   return (
     <section className="panel stack" aria-labelledby="upload-title">
-      <h2 id="upload-title">{t("workspace.upload.title")}</h2>
+      <div className="section-head">
+        <h2 id="upload-title">{t("workspace.upload.title")}</h2>
+      </div>
 
       <form className="stack" onSubmit={submit}>
-        <div className="stack-tight">
-          <label htmlFor="upload-file">{t("workspace.upload.file")}</label>
-          <input id="upload-file" name="file" type="file" required />
-          <p className="muted">
+        <div className="field">
+          <label className="dga-field-label" htmlFor="upload-file">
+            {t("workspace.upload.file")}
+          </label>
+          <input id="upload-file" className="dga-control" name="file" type="file" required />
+          <p className="dga-help">
             {t("workspace.upload.maxSize", { size: formatBytes(locale, maxBytes) })}
           </p>
         </div>
 
-        <div className="stack-tight">
-          <label htmlFor="upload-corpus">{t("workspace.upload.corpus")}</label>
-          <input
-            id="upload-corpus"
-            name="corpus_id"
-            type="text"
-            maxLength={64}
-            pattern="[A-Za-z0-9_.:\-]+"
-            aria-describedby="upload-corpus-help"
-          />
-          <p id="upload-corpus-help" className="muted">
-            {t("workspace.upload.corpusHelp")}
-          </p>
-        </div>
+        {/* No corpus field. The corpus is an authorization scope, not something a depositor
+            should have to name: surfacing it put an internal identifier in front of the user and
+            let a typo file a document outside the scope its ACL was written for. The BFF supplies
+            it server-side — see app/api/documents/route.ts. */}
 
         {/* The design system ships a sensitivity *tag*, not a selector; the control is a plain
-            radio group, with the tag previewing the consequence of the choice. */}
+            radio group, with the tag previewing the consequence of the choice. Each option is a
+            card so the hit area is the whole row, not just the 16px dot. */}
         <fieldset className="stack-tight">
           <legend>{t("workspace.upload.sensitivity")}</legend>
-          {SENSITIVITY_VALUES.map((level) => (
-            <span key={level} className="row">
-              <input
-                id={`sensitivity-${level}`}
-                type="radio"
-                name="sensitivity-choice"
-                value={level}
-                checked={sensitivity === level}
-                onChange={() => setSensitivity(level)}
-              />
-              <label htmlFor={`sensitivity-${level}`}>
-                {t(`workspace.upload.sensitivity.${level}`)}
-              </label>
-            </span>
-          ))}
-          <SensitivityTag sensitivity={sensitivity} />
-          <p className="muted">{t("workspace.upload.sensitivity.required")}</p>
+          <div className="choice-list">
+            {SENSITIVITY_VALUES.map((level) => (
+              <span key={level} className="choice">
+                <input
+                  id={`sensitivity-${level}`}
+                  type="radio"
+                  name="sensitivity-choice"
+                  value={level}
+                  checked={sensitivity === level}
+                  onChange={() => setSensitivity(level)}
+                />
+                <label htmlFor={`sensitivity-${level}`}>
+                  {t(`workspace.upload.sensitivity.${level}`)}
+                </label>
+              </span>
+            ))}
+          </div>
+          <div className="row">
+            <SensitivityTag sensitivity={sensitivity} />
+            <p className="dga-help">{t("workspace.upload.sensitivity.required")}</p>
+          </div>
         </fieldset>
 
         <p className="notice">{t("workspace.upload.quarantineNotice")}</p>
 
-        <button type="submit" disabled={state.phase === "sending"}>
-          {state.phase === "sending"
-            ? t("workspace.upload.submitting")
-            : t("workspace.upload.submit")}
-        </button>
+        <div className="form-actions">
+          <button
+            className="dga-button dga-button--primary"
+            type="submit"
+            disabled={state.phase === "sending"}
+          >
+            {state.phase === "sending"
+              ? t("workspace.upload.submitting")
+              : t("workspace.upload.submit")}
+          </button>
+        </div>
       </form>
 
       {/* Both outcomes are announced, so the result does not depend on noticing a pixel move. */}
-      <p role="status" aria-live="polite">
-        {state.phase === "accepted" ? t("workspace.upload.accepted") : null}
-      </p>
-      <p role="alert">{state.phase === "refused" ? t(state.messageKey) : null}</p>
+      <div className="form-feedback">
+        <p role="status" aria-live="polite" className={state.phase === "accepted" ? "notice" : ""}>
+          {state.phase === "accepted" ? t("workspace.upload.accepted") : null}
+        </p>
+        <p role="alert" className={state.phase === "refused" ? "dga-error-text" : ""}>
+          {state.phase === "refused" ? t(state.messageKey) : null}
+        </p>
+      </div>
     </section>
   );
 }

@@ -54,12 +54,17 @@ export function RightsRequestForm({ locale }: { locale: Locale }) {
 
   return (
     <form className="panel stack" onSubmit={submit} aria-labelledby="rights-title">
-      <h2 id="rights-title">{t("privacy.request.title")}</h2>
+      <div className="section-head">
+        <h2 id="rights-title">{t("privacy.request.title")}</h2>
+      </div>
 
-      <div className="stack-tight">
-        <label htmlFor="rights-kind">{t("privacy.request.kind")}</label>
+      <div className="field">
+        <label className="dga-field-label" htmlFor="rights-kind">
+          {t("privacy.request.kind")}
+        </label>
         <select
           id="rights-kind"
+          className="dga-control"
           value={kind}
           onChange={(event) =>
             setKind(event.currentTarget.value as (typeof KINDS)[number])
@@ -73,10 +78,13 @@ export function RightsRequestForm({ locale }: { locale: Locale }) {
         </select>
       </div>
 
-      <div className="stack-tight">
-        <label htmlFor="rights-scope">{t("privacy.request.scope")}</label>
+      <div className="field">
+        <label className="dga-field-label" htmlFor="rights-scope">
+          {t("privacy.request.scope")}
+        </label>
         <select
           id="rights-scope"
+          className="dga-control"
           value={scope}
           onChange={(event) =>
             setScope(event.currentTarget.value as (typeof SCOPES)[number])
@@ -91,10 +99,13 @@ export function RightsRequestForm({ locale }: { locale: Locale }) {
       </div>
 
       {scope === "document" ? (
-        <div className="stack-tight">
-          <label htmlFor="rights-document">{t("privacy.request.documentId")}</label>
+        <div className="field">
+          <label className="dga-field-label" htmlFor="rights-document">
+            {t("privacy.request.documentId")}
+          </label>
           <input
             id="rights-document"
+            className="dga-control"
             type="text"
             maxLength={64}
             pattern="[A-Za-z0-9_.:\-]+"
@@ -106,10 +117,13 @@ export function RightsRequestForm({ locale }: { locale: Locale }) {
       ) : null}
 
       {scope === "subject" ? (
-        <div className="stack-tight">
-          <label htmlFor="rights-subject">{t("privacy.request.subjectRef")}</label>
+        <div className="field">
+          <label className="dga-field-label" htmlFor="rights-subject">
+            {t("privacy.request.subjectRef")}
+          </label>
           <input
             id="rights-subject"
+            className="dga-control"
             type="text"
             maxLength={64}
             pattern="[A-Za-z0-9_.:\-]+"
@@ -120,20 +134,32 @@ export function RightsRequestForm({ locale }: { locale: Locale }) {
           />
           {/* The BFF rejects anything outside the pseudonymous pattern, so an email typed here
               is refused rather than forwarded. */}
-          <p id="rights-subject-help" className="muted">{t("privacy.request.subjectRef.help")}</p>
+          <p id="rights-subject-help" className="dga-help">
+            {t("privacy.request.subjectRef.help")}
+          </p>
         </div>
       ) : null}
 
-      <button type="submit" disabled={phase.kind === "sending"}>
-        {phase.kind === "sending"
-          ? t("privacy.request.submitting")
-          : t("privacy.request.submit")}
-      </button>
+      <div className="form-actions">
+        <button
+          className="dga-button dga-button--primary"
+          type="submit"
+          disabled={phase.kind === "sending"}
+        >
+          {phase.kind === "sending"
+            ? t("privacy.request.submitting")
+            : t("privacy.request.submit")}
+        </button>
+      </div>
 
-      <p role="status" aria-live="polite">
-        {phase.kind === "done" ? t("privacy.request.opened") : null}
-      </p>
-      <p role="alert">{phase.kind === "error" ? t(phase.messageKey) : null}</p>
+      <div className="form-feedback">
+        <p role="status" aria-live="polite" className={phase.kind === "done" ? "notice" : ""}>
+          {phase.kind === "done" ? t("privacy.request.opened") : null}
+        </p>
+        <p role="alert" className={phase.kind === "error" ? "dga-error-text" : ""}>
+          {phase.kind === "error" ? t(phase.messageKey) : null}
+        </p>
+      </div>
     </form>
   );
 }

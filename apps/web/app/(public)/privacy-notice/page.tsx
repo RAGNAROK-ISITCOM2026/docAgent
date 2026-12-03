@@ -3,8 +3,11 @@ import { i18n } from "@/lib/i18n";
 export default async function PrivacyNoticePage() {
   const { t } = await i18n();
   return (
-    <article className="stack">
-      <h1>{t("public.privacyNotice.title")}</h1>
+    <article className="stack prose">
+      <div className="page-head">
+        <p className="page-eyebrow">{t("app.footer.privacyNotice")}</p>
+        <h1>{t("public.privacyNotice.title")}</h1>
+      </div>
       <p className="notice">{t("public.privacyNotice.intro")}</p>
 
       <section className="panel stack-tight">

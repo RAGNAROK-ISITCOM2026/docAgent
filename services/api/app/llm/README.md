@@ -88,22 +88,34 @@ Env var **names** only: `LLM_KEY_ENCRYPTION_KEY_REF`, `LLM_DEFAULT_TIMEOUT_SECON
 
 ## 4. Implementation plan
 
-> **Status (this change)** — implemented: `endpoints.py` (SSRF gate: HTTPS only, global-unicast
-> only, metadata refused, DNS re-resolved and pinned, redirects re-validated), `registry.py`,
-> `modes.py` (A/B/C with the platform key off by default), `gateway.py` (port + `resolve_target`
-> with no fallback), `router.py`. Not yet: `adapters/`, `keys.py`, breaker and cost persistence.
+> **Status (verified 2026-12-03)** — implemented **and tested**: `endpoints.py` (SSRF gate: HTTPS
+> only, global-unicast only, metadata refused, DNS re-resolved and pinned, redirects re-validated —
+> 15 assertions in `tests/security/test_ssrf.py`), `modes.py` (A/B/C with the platform key off by
+> default), `gateway.py` (`resolve_target` with no fallback, Sensitive-stays-local, budget stop,
+> output cap, tool-call allowlist — 13 assertions in `tests/security/test_no_provider_fallback.py`).
+>
+> Corrections to the previous status block: `registry.py`'s *shape* is exercised by the fallback
+> suite, but its **governance half is asserted nowhere** — no test covers `Verification`,
+> `Governance.is_fully_verified` or the "unknown field renders as unverified" rule. `router.py` is
+> imported by no test, its two admin paths are **absent from
+> `../../../../packages/contracts/openapi/api-v1.yaml`** (contracts-first violation: the schema
+> changes first), and it enforces no MFA despite the endpoint table in `../../README.md`.
+> `record_call` has no test and persists nothing.
+>
+> Not implemented at all: `adapters/`, `keys.py` (per-tenant key encryption), `client.py`, the
+> circuit breaker, response schema validation, tool-argument schema checks, cost persistence.
 
 ### P0
 - [ ] Registry schema with, per model: provider, model, version, capabilities, region, price, DPA
       reference, retention period, training usage, transfer mechanism — each with a verification
       date and source. Any unknown field renders as "unverified" in the UI.
-- [ ] Mode model: A local endpoint on a client machine; B the tenant's own provider and key; C the
+- [x] Mode model: A local endpoint on a client machine; B the tenant's own provider and key; C the
       platform key, **disabled by default** and requiring DPA, tenant authorization and transfer
       guarantees before activation.
 - [ ] Activation flow: screen shows provider, endpoint, region, retention, training usage and terms
       link; warning that document content will be sent; `tenant_admin` confirms; date, author,
       provider and the exact displayed text are logged as the tenant's documented instruction.
-- [ ] SSRF defence on tenant-supplied endpoints: HTTPS only; reject private, loopback,
+- [x] SSRF defence on tenant-supplied endpoints: HTTPS only; reject private, loopback,
       link-local and cloud-metadata addresses; re-resolve DNS at connect time and pin the
       connection to the validated address; follow no redirect to an unvalidated host; a private
       local endpoint needs `platform_admin` approval; refuse when in doubt.
@@ -111,7 +123,7 @@ Env var **names** only: `LLM_KEY_ENCRYPTION_KEY_REF`, `LLM_DEFAULT_TIMEOUT_SECON
       in a response body, never in the browser, never in a log or trace.
 
 ### P1
-- [ ] Task-based selection: `economy` (simple extraction, categorisation, short summary),
+- [x] Task-based selection: `economy` (simple extraction, categorisation, short summary),
       `reasoning` (complex audits, contradiction explanation, multi-document synthesis),
       `fast` (short rewrite, normalisation, low latency).
 - [ ] Capability detection normalised across providers: chat completion, JSON schema, tool calling,

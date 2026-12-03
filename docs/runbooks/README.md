@@ -83,25 +83,25 @@ Severity: SEV1..SEV3                      # expected default severity
 ### P0
 - [ ] `00-escalation-and-oncall.md`, `01-deploy-and-rollback.md`, `02-restore-from-backup.md` —
       restore tested at least once in P0, with the restore duration recorded.
-- [ ] `03-ocr-queue-saturation.md`, `04-api-memory-pressure.md`, `05-rabbitmq-dlq-triage.md`,
+- [x] `03-ocr-queue-saturation.md`, `04-api-memory-pressure.md`, `05-rabbitmq-dlq-triage.md`,
       `06-redis-eviction.md`.
-- [ ] `09-log-leak-incident.md`, `10-erasure-job-stuck.md`, `11-data-breach-response.md` with the
+- [x] `09-log-leak-incident.md`, `10-erasure-job-stuck.md`, `11-data-breach-response.md` with the
       72-hour authority notification path and the tenant notice without undue delay.
-- [ ] `08-suspected-cross-tenant-leak.md` with an immediate freeze step.
-- [ ] `13-key-rotation.md` for disk-encryption and backup keys (separate key for backups).
+- [x] `08-suspected-cross-tenant-leak.md` with an immediate freeze step.
+- [x] `13-key-rotation.md` for disk-encryption and backup keys (separate key for backups).
 
 ### P1
-- [ ] `07-llm-provider-outage.md`: confirm no automatic fallback happened, inform the tenant, record.
-- [ ] `12-provider-activation.md`: record provider, region, retention, training use, displayed text,
+- [x] `07-llm-provider-outage.md`: confirm no automatic fallback happened, inform the tenant, record.
+- [x] `12-provider-activation.md`: record provider, region, retention, training use, displayed text,
       the tenant_admin confirmation, date and author.
-- [ ] Extend `13-key-rotation.md` with per-tenant provider keys.
+- [x] Extend `13-key-rotation.md` with per-tenant provider keys.
 
 ### P2
 - [ ] Add a reindexing runbook for an embedding profile change, including old-vector deletion.
-- [ ] Extend `08-suspected-cross-tenant-leak.md` with the Qdrant point-level scoping checks.
+- [x] Extend `08-suspected-cross-tenant-leak.md` with the Qdrant point-level scoping checks.
 
 ### P3
-- [ ] `14-move-qdrant-or-observability.md` with the pre-activation checks: DPA, documented and
+- [x] `14-move-qdrant-or-observability.md` with the pre-activation checks: DPA, documented and
       validated region, encryption, restricted access, proven erasure.
 - [ ] Run a restore exercise and a multi-tenant load test; record both results.
 

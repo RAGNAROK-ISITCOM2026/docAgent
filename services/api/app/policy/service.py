@@ -12,6 +12,12 @@ from docagent_shared import AuthorizationError, RequestContext, Role
 
 from . import audit
 from .acl import AclRecord, authorize, evaluate, may, postfilter
+from .acl_versions import (
+    ACL_DEPENDENT_NAMESPACES,
+    AclCacheInvalidator,
+    AclVersionRegistry,
+    AclVersionStore,
+)
 from .backpressure import BackPressureVerdict, admit
 from .decisions import Decision, Reason, deny
 from .permissions import CONTENT_ACTIONS, Action, actions_for
@@ -68,7 +74,11 @@ def is_content_action(action: Action) -> bool:
 
 
 __all__ = [
+    "ACL_DEPENDENT_NAMESPACES",
+    "AclCacheInvalidator",
     "AclRecord",
+    "AclVersionRegistry",
+    "AclVersionStore",
     "Action",
     "BackPressureVerdict",
     "Decision",

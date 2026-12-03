@@ -10,7 +10,7 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | `edge-auth` | `wget --spider` on `http://127.0.0.1:8080/healthz` | 15s | 5s | 3 | 20s | 65s |
 | `tinyauth` | `wget --spider` on `http://127.0.0.1:3000/api/health` — **TODO(probe)** | 15s | 5s | 3 | 15s | 60s |
-| `web` | `node -e` HTTP GET `http://127.0.0.1:3000/api/health`, expect 200 | 15s | 5s | 3 | 40s | 85s |
+| `web` | `node -e` HTTP GET `http://127.0.0.1:3000/healthz`, expect 200 | 15s | 5s | 3 | 40s | 85s |
 | `api` | `python -c` HTTP GET `http://127.0.0.1:8000/readyz`, expect 200 | 10s | 3s | 3 | 30s | 60s |
 | `worker-ocr` | heartbeat file age `< WORKER_HEARTBEAT_MAX_AGE_SECONDS` | 30s | 10s | 3 | 60s | 150s |
 | `worker-agent` | heartbeat file age `< WORKER_HEARTBEAT_MAX_AGE_SECONDS` | 30s | 10s | 3 | 60s | 150s |

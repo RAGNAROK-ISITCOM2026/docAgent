@@ -22,6 +22,8 @@ declare module "bun:test" {
     toBeGreaterThan(expected: number | bigint): void;
     toBeGreaterThanOrEqual(expected: number | bigint): void;
     toThrow(expected?: string | RegExp | Error): void;
+    toMatch(expected: string | RegExp): void;
+    toHaveLength(expected: number): void;
     /** Inverts the matcher that follows. */
     readonly not: Matchers;
   }
@@ -31,6 +33,8 @@ declare module "bun:test" {
 
   export function describe(label: string, body: () => void): void;
   export function test(label: string, body: () => void | Promise<void>): void;
+  /** The design-system gates moved in from the package, where they were written for vitest. */
+  export function it(label: string, body: () => void | Promise<void>): void;
   export function beforeEach(body: () => void | Promise<void>): void;
   export function afterEach(body: () => void | Promise<void>): void;
 }

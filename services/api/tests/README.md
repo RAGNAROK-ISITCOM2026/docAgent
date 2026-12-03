@@ -18,8 +18,8 @@ client.
 - The fixtures in `conftest.py` that build a `RequestContext` and an `AclRecord`.
 
 **Does not own**
-- Router-level and database integration tests: they need fastapi and a database and belong to
-  `tests/integration/` once those dependencies are installed in the image.
+- Router-level and database integration tests: they need `httpx` (for `TestClient`) and a database,
+  and belong to `tests/integration/` — a directory that does not exist yet.
 
 ## 2. Planned structure
 
@@ -47,7 +47,9 @@ contract fails the suite.
 - [x] Quarantine stays closed without a clean antivirus verdict
 - [x] Log allowlist: no content field can be emitted
 - [x] SSRF refusal corpus, including `169.254.169.254`
-- [ ] Router tests with `TestClient` (needs fastapi installed)
+- [ ] Router tests with `TestClient` (fastapi 0.165 **is** installed and `create_app()` runs; the
+      blocker is `httpx`, which `fastapi.testclient` imports. No test imports `app.factory`,
+      `app.api_v1`, any `*/router.py`, `core/deps.py`, `core/middleware.py` or `core/health.py`.)
 
 ## 5. Rules & constraints
 
@@ -58,7 +60,8 @@ contract fails the suite.
 ## 6. Definition of Done
 
 - [x] Unit and security tests green with `pydantic` and `pytest` only
-- [ ] Integration tests green once fastapi and testcontainers are available
+- [ ] Integration tests green once `httpx` and testcontainers are available — `tests/integration/`
+      does not exist, so no DB or broker round-trip is covered anywhere in this unit
 - [x] The log-leak assertion is blocking, not advisory
 
 ## 7. Related

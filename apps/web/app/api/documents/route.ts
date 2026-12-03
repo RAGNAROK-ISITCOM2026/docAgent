@@ -1,7 +1,7 @@
 import { call, upload } from "@/lib/bff/client";
 import { pickQuery } from "@/lib/bff/headers";
 import { badRequest, refuse, respond, withSession } from "@/lib/bff/route";
-import { maxUploadBytes } from "@/lib/env";
+import { defaultCorpusId, maxUploadBytes } from "@/lib/env";
 import {
   SENSITIVITY_VALUES,
   isOneOf,
@@ -10,8 +10,6 @@ import {
 } from "@/lib/contracts";
 
 export const dynamic = "force-dynamic";
-
-const ID = /^[A-Za-z0-9_.:-]{1,64}$/;
 
 export const GET = withSession(async (session, request) => {
   const query = pickQuery(new URL(request.url).searchParams, [
@@ -43,14 +41,17 @@ export const POST = withSession(async (session, request) => {
   // Unknown sensitivity is Sensitive, never a guess and never absent.
   const level = isOneOf(SENSITIVITY_VALUES, sensitivity) ? sensitivity : "sensitive";
 
-  const corpusId = incoming.get("corpus_id");
+  // The corpus is an authorization scope, so it is decided here and never read from the request.
+  // A submitted `corpus_id` is ignored rather than validated: accepting one would let a client
+  // choose which ACL scope its document lands in.
+  const corpusId = defaultCorpusId();
 
   // The form is rebuilt field by field: forwarding the submitted FormData would relay any
   // extra part a client chose to add.
   const outgoing = new FormData();
   outgoing.set("file", file, "upload.bin"); // The filename is personal data and is not forwarded.
   outgoing.set("sensitivity", level);
-  if (typeof corpusId === "string" && ID.test(corpusId)) outgoing.set("corpus_id", corpusId);
+  outgoing.set("corpus_id", corpusId);
 
   return respond(
     await upload<DocumentAccepted>({ session, path: "/documents", body: outgoing }),

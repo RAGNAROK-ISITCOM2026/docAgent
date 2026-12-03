@@ -4,12 +4,29 @@
 > Spec sections: 08, 08A, 02A, 11
 > Phase: P0
 
-> **Status: written, not validated.** Every file in this folder is newly authored. Neither
-> `caddy validate` nor `nginx -t` has been run against it — the binaries are not installed
-> on the authoring host — and nothing has been exercised against a running stack, a real
-> certificate, or a real Tinyauth instance. Treat every claim below as **specified**.
-> Nothing here is **deployed**. Items marked `TODO(verify)` in the configs are the ones
-> most likely to need a change on first contact with the pinned images.
+> **Status: the production tree is still written, not validated. The dev edge is live.**
+> Corrected 2026-12-03 — the earlier wording ("the binaries are not installed on the authoring
+> host", "nothing has been exercised against a running stack … or a real Tinyauth instance") is
+> no longer accurate:
+>
+> - A Caddy **2.9.1** binary is reachable inside the running `docagent-dev-edge` container
+>   (`scripts/dev-stack.sh:76-77` mounts `caddy-dev/Caddyfile` into stock `caddy:2.9.1-alpine`),
+>   and a Tinyauth instance is running beside it. `caddy validate` on
+>   [`caddy-dev/Caddyfile`](./caddy-dev/Caddyfile) returns **`Valid configuration`**.
+> - **Contradiction #6 in section 5 is now confirmed empirically, not just suspected:**
+>   `caddy list-modules` inside that pinned stock image lists **no rate-limit module at all**.
+>   The production `caddy/Caddyfile`'s `rate_limit` directive will therefore fail to adapt and the
+>   unit will refuse to start on the image `infra/docker/edge-auth.Dockerfile` names today —
+>   exactly the failure predicted in `caddy/snippets/rate-limit.caddy:3-5`. A hard blocker, not a
+>   note.
+> - `nginx -t` is still unrun; no nginx binary or image is present on this host.
+>
+> The production `caddy/` and `nginx/` trees remain **unvalidated**: neither is mounted into any
+> container, so nothing has adapted them. Treat every claim about them as **specified**, not
+> deployed. To validate `caddy/` without deploying, mount it read-only into the pinned image and
+> run `caddy validate --config /etc/caddy/Caddyfile` with the unit's env names supplied — that
+> needs a container start, so it is [NEEDS-HOST] for this audit. Items marked `TODO(verify)` in
+> the configs are still the ones most likely to need a change on first contact.
 
 ## 1. Responsibility
 
@@ -338,6 +355,13 @@ every upstream and returned to the client.
 
 ## 4. Implementation plan
 
+> **Audit note (2026-12-03).** The 11 ticked P0 items are claims about *authorship* — "written",
+> "defined", "published" — and each is satisfied by a config file in this folder. None of them is
+> a claim that the config **runs**; only `caddy-dev/Caddyfile` has ever been adapted by a Caddy
+> binary. No item changed state in this pass. Of the 14 open items, 12 need a deployed stack, a
+> real certificate or a real Tinyauth and are marked [NEEDS-HOST]; one is now confirmed *failing*
+> rather than merely unverified.
+
 ### P0
 - [x] Two interchangeable implementations written: `caddy/` (default) and `nginx/`.
 - [x] TLS policy: 1.2 minimum, 1.3 preferred, modern suites, HTTP→HTTPS redirect, HSTS,
@@ -350,30 +374,90 @@ every upstream and returned to the client.
       introduce one by accident.
 - [x] Privacy-safe access log format defined explicitly in both implementations.
 - [x] Per-IP rate limits, body cap, typed `problem+json` rejections.
+      Written in both (`caddy/snippets/rate-limit.caddy`, `nginx/conf.d/docagent.conf:117`,
+      `nginx/snippets/errors.conf:40`). **But the Caddy half cannot start today:** confirmed by
+      `caddy list-modules` in the pinned stock image — no rate-limit module. See the status banner
+      and contradiction #6.
 - [x] `X-Request-Id` seeding with a strict format check.
 - [x] Trust-nothing default for forwarded identity, with the risk written down.
 - [x] Session cookie policy: `Secure`, `HttpOnly`, `SameSite=Lax`, host-scoped, finite TTL,
       no "remember me".
 - [x] Writable-path inventory published for the compose worker (3.6).
-- [ ] **`caddy validate` / `nginx -t` pass.** Not done — neither binary is available here.
-- [ ] Tinyauth sub-request path confirmed against the pinned version.
+- [ ] **`caddy validate` / `nginx -t` pass.**
+      **Now known to FAIL, not merely unrun.** A Caddy 2.9.1 binary *is* available (inside the
+      running `docagent-dev-edge` container) and `caddy validate` reports `Valid configuration`
+      for `caddy-dev/Caddyfile` — but the **production** `caddy/Caddyfile` cannot adapt on the
+      pinned stock image, because `caddy list-modules` there shows no rate-limit module and
+      `caddy/Caddyfile:40` declares `order rate_limit before basicauth`. Blocked behind the
+      xcaddy item below. `nginx -t` is still unrun: no nginx binary or image on this host.
+      [NEEDS-HOST]
+- [x] Tinyauth sub-request path confirmed against the pinned version.
+      The path is **`/api/auth/nginx`**, and all three configs use that same string:
+      `caddy-dev/Caddyfile:93`, `caddy/snippets/identity.caddy:100` and `:120`, and
+      `nginx/conf.d/docagent.conf:154` (`proxy_pass $tinyauth_origin/api/auth/nginx`). The dev
+      edge exercises it against a real Tinyauth container and the loop behaves correctly, verified
+      live: `/workspace` → `302 /login?redirect_uri=…`, `/api/v1/documents` →
+      `401 application/problem+json`, `/healthz` → `200` unauthenticated, `/login` → `200`. A
+      wrong path would have returned 404 and denied everything, so the correct 401/302 split is
+      the confirmation. The `TODO(verify)` at `nginx/conf.d/docagent.conf:152` can be retired —
+      but note this confirms only the **path**; the Nginx file itself has still never been parsed.
 - [ ] Caddy `handle_response`-inside-`forward_auth` confirmed against the pinned version
       (the highest-risk unvalidated construct in this unit — the fallback is documented in
       `caddy/snippets/identity.caddy`).
+      Partial, and worth promoting: the dev edge exercises the same hazard and
+      `caddy-dev/README.md` section 5 records the concrete finding — `redir` inside
+      `handle_response` does **not** terminate the chain, so the request still reaches the
+      upstream, which is an authentication bypass; `header Location` + `respond` is required.
+      Confirm the production construct against 2.9.1 and fold that finding into
+      `caddy/snippets/identity.caddy`. [NEEDS-HOST]
 - [ ] Caddy image built with `caddy-ratelimit`.
+      **Hard blocker, now confirmed.** `infra/docker/edge-auth.Dockerfile` uses stock
+      `caddy:2.9.1-alpine`, and `caddy list-modules` in that image lists no rate-limit module.
+      Needs an xcaddy build stage for `github.com/mholt/caddy-ratelimit`, or the per-IP login
+      rate limit is unmet. Until then the Caddy half of this unit will not start.
 - [ ] Tinyauth served correctly under the `/auth` base path, or moved to its own hostname.
+      **The question is now answered, and the answer is "no": the `/auth` base path is not
+      achievable with the pinned Tinyauth.** `caddy-dev/Caddyfile:48-53` records the finding from
+      a real instance — the login UI is a single-page app with **no base-path support**, its
+      router reads `window.location.pathname` directly, so serving it under `/auth/` renders its
+      not-found page; its own HTTP API (`/api/app`, `/api/login`, `/api/auth/*`) also lives at the
+      root. The dev edge therefore routes it at top level (`/login`, `/logout`, `/continue`,
+      `/totp`, `/forgot-password`, `/unauthorized`, `/error`, `/assets/*`) and works.
+      **Consequences not yet applied to this unit:** `caddy/Caddyfile`'s `/auth/*` routing,
+      `tinyauth/config.yml`'s base-path assumption, and section 1's "`/auth/*` → Tinyauth UI"
+      are all contradicted. Pick the own-hostname branch, or adopt the dev layout and accept
+      Tinyauth paths at the root. Not changed here — this pass alters no config.
 - [ ] **MFA enforcement verified** for `platform_admin` / `tenant_admin` against the pinned
       version, with evidence in `policy/mfa-requirements.md`. Until then the admin surface
       stays closed.
+      Still unverified, and consistent with the rest of the repo: there is no admin route group
+      in `apps/web` to protect yet. `policy/mfa-requirements.md` states the requirement and
+      carries no evidence section. [NEEDS-HOST]
 - [ ] Session revocation rehearsed end to end against a test account.
+      `policy/session-revocation.md` documents the procedure; no rehearsal has been recorded, and
+      the dev stack's Tinyauth does not use `tinyauth/config.yml`. [NEEDS-HOST]
 - [ ] `tinyauth-db` on the encrypted disk, backed up with a distinct key, restore tested.
+      The volume is declared (`infra/compose/compose.yaml:547`), but encryption-at-rest, the
+      distinct backup key and a restore drill are all host facts. Note the fail-closed rule: no
+      verified encryption at rest means no real documents. [NEEDS-HOST]
 - [ ] Security headers verified to forbid every third-party resource — no tracker, no
       external font, no CDN.
+      The *header* is written (`caddy/snippets/security-headers.caddy:21`: `default-src 'self'`,
+      `connect-src 'self'`, no remote origin) and the equivalent header from the **web** unit is
+      proven in a browser (`apps/web/e2e/shell.spec.ts:21,32`, passing). What is unverified is
+      this unit's own response: the dev edge does not import the production snippet, so no test
+      has ever read a header off `edge-auth`. [NEEDS-HOST]
 
 ### P1
 - [ ] WebSocket upgrade validated through forward-auth, including heartbeat survival across
       a session that expires mid-stream.
+      Config written (`caddy/snippets/upstream.caddy`, `nginx/snippets/websocket.conf`, 1h read
+      timeout) but unexercised, and nothing speaks WebSocket yet: `apps/web` consumes run
+      progress as SSE over `GET /runs/{run_id}/events`. Needs a deployed Realtime Gateway.
+      [NEEDS-HOST]
 - [ ] Per-account login lockout and alerting, on top of the per-IP limit.
+      Not implemented in either proxy, and `tinyauth/config.yml` declares no lockout. The per-IP
+      limit alone does not stop credential stuffing spread across addresses.
 - [ ] Strip the Tinyauth session cookie before proxying to `api` — it is a bearer-equivalent
       the API has no use for. **Known gap:** Caddy can do it with a regex `header_up Cookie`
       rewrite, stock Nginx cannot do per-cookie removal cleanly, and an asymmetric

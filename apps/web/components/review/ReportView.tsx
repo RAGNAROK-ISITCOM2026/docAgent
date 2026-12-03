@@ -34,8 +34,10 @@ function Section({
   if (section.status === "unsupported") {
     return (
       <section className="gap stack-tight" aria-labelledby={`section-${section.section_id}`}>
-        <h3 id={`section-${section.section_id}`}>{heading}</h3>
-        <SectionStatusBadge status={section.status} />
+        <div className="section-head">
+          <h3 id={`section-${section.section_id}`}>{heading}</h3>
+          <SectionStatusBadge status={section.status} />
+        </div>
         <p>
           <strong>{t("review.section.unsupported.title")}</strong>
         </p>
@@ -46,14 +48,16 @@ function Section({
 
   return (
     <section className="panel stack-tight" aria-labelledby={`section-${section.section_id}`}>
-      <h3 id={`section-${section.section_id}`}>{heading}</h3>
-      <SectionStatusBadge status={section.status} citationCount={section.citations.length} />
+      <div className="section-head">
+        <h3 id={`section-${section.section_id}`}>{heading}</h3>
+        <SectionStatusBadge status={section.status} citationCount={section.citations.length} />
+      </div>
 
       {bodyKey ? <p>{t(bodyKey)}</p> : null}
       {/* Model output and document text go through the one sanitizing renderer. */}
       <DocumentText value={section.body} fallbackDir={dir} />
 
-      <h4>{t("review.section.citations")}</h4>
+      <h4 className="meta-label">{t("review.section.citations")}</h4>
       <Citations citations={section.citations} locale={locale} onSelect={onSelectCitation} />
     </section>
   );
@@ -78,18 +82,25 @@ export function ReportView({
   return (
     <div className="stack">
       <section className="stack-tight">
-        <h2>{t("review.report.title")}</h2>
-        <p className="muted">
-          {t("review.report.generated")} {formatDateTime(locale, report.generated_at)}
-        </p>
-        {report.adapted && report.adapted.length > 0 ? (
-          <p className="muted">
-            {t("review.report.adapted")}:{" "}
-            {report.adapted.map((id) => (
-              <code key={id}>{id} </code>
-            ))}
-          </p>
-        ) : null}
+        <div className="section-head">
+          <h2>{t("review.report.title")}</h2>
+        </div>
+        <dl className="meta-row">
+          <div className="meta-item">
+            <dt className="meta-label">{t("review.report.generated")}</dt>
+            <dd className="meta-value">{formatDateTime(locale, report.generated_at)}</dd>
+          </div>
+          {report.adapted && report.adapted.length > 0 ? (
+            <div className="meta-item">
+              <dt className="meta-label">{t("review.report.adapted")}</dt>
+              <dd className="meta-value row">
+                {report.adapted.map((id) => (
+                  <code key={id}>{id}</code>
+                ))}
+              </dd>
+            </div>
+          ) : null}
+        </dl>
       </section>
 
       {report.sections.map((section) => (

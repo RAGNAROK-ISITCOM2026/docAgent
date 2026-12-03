@@ -41,7 +41,9 @@ test("an absent or unknown block language falls back to ltr, never to `auto`", (
 test("isLocale accepts only a supported locale", () => {
   assert.equal(isLocale("fr"), true);
   assert.equal(isLocale("ar"), true);
-  assert.equal(isLocale("en"), false);
+  assert.equal(isLocale("en"), true);
+  // Still a closed set: a language we do not ship is not a locale.
+  assert.equal(isLocale("de"), false);
   assert.equal(isLocale("FR"), false);
   assert.equal(isLocale(null), false);
   assert.equal(isLocale(undefined), false);
@@ -50,15 +52,18 @@ test("isLocale accepts only a supported locale", () => {
 test("negotiates the highest-weighted supported language", () => {
   assert.equal(negotiate("ar"), "ar");
   assert.equal(negotiate("ar-TN,ar;q=0.9"), "ar");
-  assert.equal(negotiate("en-GB,en;q=0.9,ar;q=0.8"), "ar");
-  assert.equal(negotiate("en-US,en;q=0.9,fr;q=0.5,ar;q=0.8"), "ar");
   assert.equal(negotiate("fr-FR,fr;q=0.9,ar;q=0.1"), "fr");
+  // English is a shipped locale now, so it wins when it is the highest-weighted entry instead
+  // of being skipped in favour of a lower-weighted one.
+  assert.equal(negotiate("en-GB,en;q=0.9,ar;q=0.8"), "en");
+  assert.equal(negotiate("en-US,en;q=0.9,fr;q=0.5,ar;q=0.8"), "en");
+  assert.equal(negotiate("ar;q=0.9,en;q=0.8"), "ar");
 });
 
 test("falls back to the default for an absent or unsupported header", () => {
   assert.equal(negotiate(null), "fr");
   assert.equal(negotiate(""), "fr");
-  assert.equal(negotiate("en,de,es"), "fr");
+  assert.equal(negotiate("de,es,it"), "fr");
 });
 
 test("a malformed or oversized Accept-Language cannot crash negotiation", () => {
@@ -68,10 +73,20 @@ test("a malformed or oversized Accept-Language cannot crash negotiation", () => 
   assert.ok(isLocale(negotiate(`${"a,".repeat(2000)}ar`)));
 });
 
-test("the two catalogs expose exactly the same keys", () => {
-  const fr = JSON.parse(readFileSync(new URL("../messages/fr.json", import.meta.url), "utf8"));
-  const ar = JSON.parse(readFileSync(new URL("../messages/ar.json", import.meta.url), "utf8"));
-  assert.deepEqual(Object.keys(fr).sort(), Object.keys(ar).sort());
+test("every catalog exposes exactly the same keys", () => {
+  // Driven by LOCALES rather than a hardcoded pair: adding a locale must not be able to add an
+  // unchecked catalog, which is exactly how a half-translated language ships.
+  const keysOf = (locale: string): string[] =>
+    Object.keys(
+      JSON.parse(readFileSync(new URL(`../messages/${locale}.json`, import.meta.url), "utf8")),
+    ).sort();
+
+  const reference = keysOf(DEFAULT_LOCALE);
+  assert.ok(reference.length > 0, "the default catalog must not be empty");
+  for (const locale of LOCALES) {
+    if (locale === DEFAULT_LOCALE) continue;
+    assert.deepEqual(keysOf(locale), reference, `${locale}.json must match ${DEFAULT_LOCALE}.json`);
+  }
 });
 
 test("every catalog value is a non-empty string", () => {
@@ -209,10 +224,10 @@ test("every reviewer reason key satisfies ReviewDecision.reason_key and is trans
 });
 
 test("both bundles cover every ui.* key packages/ui declares", () => {
-  // The design system holds no catalog: it resolves its labels from what web supplies, so a key
-  // it declares and web omits renders as a bare key on screen.
+  // The design system holds no catalog: it resolves its labels from what the app supplies, so a
+  // key it declares and the catalogues omit renders as a bare key on screen.
   const keysSource = readFileSync(
-    new URL("../../../packages/ui/src/i18n/keys.ts", import.meta.url),
+    new URL("../ds/i18n/keys.ts", import.meta.url),
     "utf8",
   );
   const required = [...keysSource.matchAll(/"(ui\.[a-z0-9_.]+)"/g)].map((match) => match[1]);

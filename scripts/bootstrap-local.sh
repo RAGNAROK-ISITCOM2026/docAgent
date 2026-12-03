@@ -42,7 +42,7 @@ Usage:
   scripts/bootstrap-local.sh --help
 
 What it does, in order
-  1. toolchain  verify bash, docker, docker compose, uv (required) and node, pnpm/npm
+  1. toolchain  verify bash, docker, docker compose, uv (required) and node, bun
                 (only if a JS workspace manifest exists - none does yet).
   2. venv       create ./.venv with `uv venv --python <series>` if it is absent. If it exists
                 with the wrong interpreter series this is a FAILURE, not a fix: the script
@@ -252,15 +252,15 @@ else
 fi
 
 # The JS workspace does not exist yet: apps/web and packages/* hold a README only. node is
-# therefore advisory, and a missing pnpm is not a prerequisite failure.
+# therefore advisory, and a missing bun is not a prerequisite failure.
 JS_MANIFESTS=()
-for m in package.json pnpm-workspace.yaml apps/web/package.json packages/ui/package.json; do
+for m in package.json bun.lock apps/web/package.json packages/ui/package.json; do
   [[ -f "$m" ]] && JS_MANIFESTS+=("$m")
 done
 
 if [[ ${#JS_MANIFESTS[@]} -eq 0 ]]; then
   record "tool:js-workspace" skip \
-    "no package.json or pnpm-workspace.yaml in the repo yet; node/pnpm not required"
+    "no package.json or bun.lock in the repo yet; node/bun not required"
   if command -v node >/dev/null 2>&1; then
     record "tool:node" skip "node $(node --version 2>/dev/null) present; unused until apps/web"
   fi
@@ -276,12 +276,12 @@ else
   else
     record "tool:node" missing "node absent but a JS workspace manifest exists"
   fi
-  if command -v pnpm >/dev/null 2>&1; then
-    record "tool:pnpm" pass "$(pnpm --version 2>/dev/null)"
+  if command -v bun >/dev/null 2>&1; then
+    record "tool:bun" pass "$(bun --version 2>/dev/null)"
   elif command -v npm >/dev/null 2>&1; then
-    record "tool:pnpm" skip "pnpm absent; npm $(npm --version 2>/dev/null) present as a fallback"
+    record "tool:bun" skip "bun absent; npm $(npm --version 2>/dev/null) present as a fallback"
   else
-    record "tool:pnpm" missing "neither pnpm nor npm is installed"
+    record "tool:bun" missing "neither bun nor npm is installed"
   fi
 fi
 

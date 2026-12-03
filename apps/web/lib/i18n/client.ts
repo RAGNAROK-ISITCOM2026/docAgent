@@ -1,4 +1,5 @@
 import ar from "../../messages/ar.json";
+import en from "../../messages/en.json";
 import fr from "../../messages/fr.json";
 import { DEFAULT_LOCALE, type Locale } from "./config";
 
@@ -7,7 +8,7 @@ import { DEFAULT_LOCALE, type Locale } from "./config";
 // copy, they carry no identifier, and a locale switch must not need a round trip.
 type Catalog = Record<string, string>;
 
-const CATALOGS: Record<Locale, Catalog> = { fr, ar };
+const CATALOGS: Record<Locale, Catalog> = { fr, ar, en };
 
 export type Translate = (key: string, values?: Record<string, string | number>) => string;
 

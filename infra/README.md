@@ -52,8 +52,9 @@ infra/
 
 Not committed, generated at deploy time and **must be git-ignored**:
 `env/*.env` (rendered from the secret store by the operator) and `env/images.digests.env`
-(written by the CI build stage; see `compose/compose.prod.yaml`). There is no `.gitignore` in the
-repository yet.
+(written by the CI build stage; see `compose/compose.prod.yaml`). Both are covered by the
+repo-root `.gitignore` line 7, with `!infra/env/*.env.example` on line 8 keeping the templates
+committed.
 
 ## 3. Interfaces & contracts
 
@@ -77,12 +78,12 @@ timeout or a payload cap must cite this file rather than invent a number.
 ### P0
 - [ ] Freeze the capacity contract numbers in `capacity/budget.md` and reference them from every
       compose file.
-- [ ] Write `env/*.env.example` with variable **names** only; CI fails if a value-looking string
+- [x] Write `env/*.env.example` with variable **names** only; CI fails if a value-looking string
       appears.
 - [ ] Run `scripts/vps-capacity-probe` on an idle stack and record baseline RSS per unit.
 - [ ] Run `scripts/ocr-benchmark` on a representative French / Modern Standard Arabic / bilingual
       corpus; record pages-per-minute, peak RSS and per-page duration.
-- [ ] Set and document the queue-depth back-pressure threshold and the per-tenant quotas
+- [x] Set and document the queue-depth back-pressure threshold and the per-tenant quotas
       (max size, max pages, max duration) in `capacity/thresholds.md`.
 - [ ] Verify encryption at rest on every data volume; without verified encryption, no real
       document is accepted.

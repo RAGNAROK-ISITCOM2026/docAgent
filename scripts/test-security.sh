@@ -39,7 +39,7 @@ Options:
 What this gate asserts
   deps-audit[python]   pip-audit over the resolved lockfile, not over whatever happens to be
                        installed. No lockfile means no audit: that is a missing prerequisite.
-  deps-audit[node]     pnpm audit. Reported NOT APPLICABLE while no package.json exists, since
+  deps-audit[node]     bun audit. Reported NOT APPLICABLE while no package.json exists, since
                        there are no Node dependencies to audit - not "skipped".
   image-scan[<ref>]    trivy image, scanners vuln+secret+misconfig, failing on the severities
                        infra/docker/scan/policy.md section 2 declares. The thresholds are read
@@ -285,28 +285,28 @@ would not be the released set"
 
 # --------------------------------------------------------------------- dependency audit: node
 audit_node() {
-  local rc=0 out="${SCRATCH}/pnpm-audit.txt"
+  local rc=0 out="${SCRATCH}/bun-audit.txt"
   if [[ ! -f "package.json" ]]; then
     record "deps-audit[node]" n/a \
       "no package.json exists, so there is no Node dependency set. This is an empty set, not a \
 skipped check - it becomes a real gate the moment apps/web ships a manifest"
     return 0
   fi
-  if ! command -v pnpm >/dev/null 2>&1; then
-    record "deps-audit[node]" prereq "pnpm is absent; enable it with: corepack enable pnpm"
+  if ! command -v bun >/dev/null 2>&1; then
+    record "deps-audit[node]" prereq "bun is absent; install it from https://bun.sh"
     return 0
   fi
-  if [[ ! -f "pnpm-lock.yaml" ]]; then
+  if [[ ! -f "bun.lock" ]]; then
     record "deps-audit[node]" prereq \
-      "package.json exists but pnpm-lock.yaml does not; refusing to audit an unlocked tree"
+      "package.json exists but bun.lock does not; refusing to audit an unlocked tree"
     return 0
   fi
-  timeout "$TOOL_TIMEOUT" pnpm audit --audit-level=high >"$out" 2>&1 || rc=$?
+  timeout "$TOOL_TIMEOUT" bun audit --audit-level=high >"$out" 2>&1 || rc=$?
   tail -n 30 "$out" >&2
   case "$rc" in
     0) record "deps-audit[node]" pass "no advisory at high or above" ;;
-    124) record "deps-audit[node]" fail "pnpm audit exceeded the ${TOOL_TIMEOUT}s budget" ;;
-    *) record "deps-audit[node]" fail "pnpm audit reported findings (exit ${rc})" ;;
+    124) record "deps-audit[node]" fail "bun audit exceeded the ${TOOL_TIMEOUT}s budget" ;;
+    *) record "deps-audit[node]" fail "bun audit reported findings (exit ${rc})" ;;
   esac
 }
 

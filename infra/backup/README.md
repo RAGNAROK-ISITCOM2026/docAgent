@@ -28,22 +28,36 @@ returned to service**.
 
 ```
 infra/backup/
-  README.md                 # this file
-  scope.md                  # store -> what is captured, method, schedule, size estimate
+  README.md                   # this file
+  scope.md              [x]   # store -> what is captured, method, schedule, size estimate
   jobs/
-    postgres-dump.md        # consistent logical dump + WAL window, verified exit code
-    versity-volume.md       # POSIX volume snapshot/sync of the VersityGW data tree
-    tinyauth-sqlite.md      # SQLite online backup, not a file copy of a live DB
-    qdrant-snapshot.md      # only when the qdrant profile is enabled
-    config-bundle.md        # compose files, collector config, allowlist, pins.lock
-  encryption.md             # algorithm, key distinct from production, envelope format
-  keys.md                   # custody, rotation schedule, access list, break-glass procedure
-  retention.md              # 30-day rolling window, expiry job, verification of expiry
+    postgres-dump.md    [x]   # consistent logical dump + WAL window, verified exit code
+    versity-volume.md   [x]   # POSIX volume snapshot/sync of the VersityGW data tree
+    tinyauth-sqlite.md  [x]   # SQLite online backup, not a file copy of a live DB
+    qdrant-snapshot.md  [x]   # only when the qdrant profile is enabled
+    config-bundle.md    [x]   # compose files, collector config, allowlist, pins.lock
+    postgres.sh         [ ]   # EXECUTABLE dispatched by scripts/backup-run.sh
+    objects.sh          [ ]   # EXECUTABLE
+    tinyauth.sh         [ ]   # EXECUTABLE
+    qdrant.sh           [ ]   # EXECUTABLE (qdrant profile only)
+    config.sh           [ ]   # EXECUTABLE
+  encryption.md         [x]   # algorithm, key distinct from production, envelope format
+  keys.md               [x]   # custody, rotation schedule, access list, break-glass procedure
+  retention.md          [x]   # 30-day rolling window, expiry job, verification of expiry
   restore/
-    runbook.md              # ordered restore steps per store, with stop conditions
-    erasure-replay.md       # MANDATORY step before a restored store serves traffic
-    drill-log.md            # date, operator, scope, duration, outcome, defects found
+    runbook.md          [x]   # ordered restore steps per store, with stop conditions
+    erasure-replay.md   [x]   # MANDATORY step before a restored store serves traffic
+    drill-log.md        [x]   # date, operator, scope, duration, outcome, defects found
+    verify-counts.sh    [ ]   # EXECUTABLE for restore step 10
+    erasure-replay.sh   [ ]   # EXECUTABLE for restore steps 11-13 (fetch|replay|verify)
 ```
+
+`[x]` exists · `[ ]` not written. **The `.md` files are method contracts; the `.sh` files are
+what the scripts actually call.** `scripts/backup-run.sh` (`gate_job_scripts`) and
+`scripts/restore-drill.sh:134-146` (`STEP_IMPL`) dispatch to the seven executables above. None
+exists, so both scripts report them as **missing prerequisites** rather than running an undefined
+job or passing without them — the intended fail-closed state. Writing them is file work, not a
+host problem; *executing* them is **[NEEDS-HOST]**.
 
 ## 3. Interfaces & contracts
 
@@ -73,7 +87,7 @@ treated as failure.
 ## 4. Implementation plan
 
 ### P0
-- [ ] Write `scope.md` with one row per store, its method, schedule and size estimate.
+- [x] Write `scope.md` with one row per store, its method, schedule and size estimate.
 - [ ] Implement the PostgreSQL, VersityGW volume, Tinyauth SQLite and configuration backup jobs.
 - [ ] Encrypt every archive with a key **distinct from the production encryption key**; record the
       algorithm and envelope format in `encryption.md`.
@@ -84,7 +98,7 @@ treated as failure.
       documented and validated region, encryption, restricted access, proven erasure) before the
       first real backup leaves the VPS.
 - [ ] Set 30-day rolling retention and an expiry job; verify expiry actually deletes, with evidence.
-- [ ] Write `restore/runbook.md` and `restore/erasure-replay.md`.
+- [x] Write `restore/runbook.md` and `restore/erasure-replay.md`.
 - [ ] **Execute the first full restore drill in P0** on a clean target, with the erasure replay
       step included, and record it in `drill-log.md`. Until this passes, the platform does not
       accept real documents.

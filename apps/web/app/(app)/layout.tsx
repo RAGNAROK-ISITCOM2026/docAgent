@@ -1,55 +1,71 @@
+import type { ReactNode } from "react";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
+import { AppNav } from "@/components/AppNav";
+import { BrandMark } from "@/components/BrandMark";
 import { LocaleSwitch } from "@/components/LocaleSwitch";
+import { ThemeSwitch } from "@/components/ThemeSwitch";
 import { serverSession } from "@/lib/bff/server";
 import { i18n } from "@/lib/i18n";
+import { DEFAULT_THEME, THEME_COOKIE, isTheme } from "@/lib/theme";
 
 /**
- * Authenticated shell. Identity is re-read from the request here and again in every route
+ * Authenticated shell: a workbench, so destinations stand in a rail beside the work rather
+ * than as tabs above it. Identity is re-read from the request here and again in every route
  * handler; this layout renders chrome, it does not grant anything.
  */
-export default async function AppLayout({ children }: { children: React.ReactNode }) {
+export default async function AppLayout({ children }: { children: ReactNode }) {
   const { locale, t } = await i18n();
+  const cookie = (await cookies()).get(THEME_COOKIE)?.value;
+  const theme = isTheme(cookie) ? cookie : DEFAULT_THEME;
   const session = await serverSession();
-  // A request without trusted forwarded identity gets no shell. edge-auth is what sends a
-  // visitor to a login; the app does not improvise one.
-  if (session === null) notFound();
+  // A request without trusted forwarded identity gets no shell. `/login` is edge-auth's own
+  // route (Tinyauth, behind Caddy's forward_auth), so this points at the existing login rather
+  // than improvising one: the app still issues no credential and grants nothing.
+  if (session === null) redirect("/login");
+
+  const nav = [
+    { href: "/workspace", label: t("app.nav.workspace") },
+    { href: "/privacy", label: t("app.nav.privacy") },
+  ] as const;
 
   return (
     <div className="app-shell">
       <header className="app-header">
-        <strong>{t("app.name")}</strong>
-        <nav className="app-nav" aria-label={t("app.nav.label")}>
-          <ul>
-            <li>
-              <Link href="/workspace">{t("app.nav.workspace")}</Link>
-            </li>
-            <li>
-              <Link href="/privacy">{t("app.nav.privacy")}</Link>
-            </li>
-          </ul>
-        </nav>
-        <LocaleSwitch locale={locale} />
+        <Link className="brand" href="/workspace">
+          <span className="brand-mark">
+            <BrandMark />
+          </span>
+          <span className="brand-name">{t("app.name")}</span>
+        </Link>
+        {/* Presentation preferences, grouped: both write a cookie and re-render, neither
+            carries an identifier, and both stay out of print. */}
+        <div className="header-tools">
+          <ThemeSwitch theme={theme} locale={locale} />
+          <LocaleSwitch locale={locale} />
+        </div>
       </header>
 
-      <main id="main" className="app-main stack">
-        {/* An AI-produced result says so, on every authenticated surface. */}
-        <p className="notice muted">{t("app.ai.disclosure")}</p>
-        {children}
-      </main>
+      <div className="app-body">
+        <div className="rail">
+          <AppNav label={t("app.nav.label")} items={nav} />
+          <div className="rail-foot">
+            <ul>
+              <li>
+                <Link href="/privacy-notice">{t("app.footer.privacyNotice")}</Link>
+              </li>
+              <li>
+                <Link href="/ai-disclosure">{t("app.footer.aiDisclosure")}</Link>
+              </li>
+            </ul>
+          </div>
+        </div>
 
-      <footer className="app-footer">
-        <nav aria-label={t("app.nav.label")}>
-          <ul>
-            <li>
-              <Link href="/privacy-notice">{t("app.footer.privacyNotice")}</Link>
-            </li>
-            <li>
-              <Link href="/ai-disclosure">{t("app.footer.aiDisclosure")}</Link>
-            </li>
-          </ul>
-        </nav>
-      </footer>
+        <main id="main" className="app-main">
+          {children}
+        </main>
+      </div>
     </div>
   );
 }

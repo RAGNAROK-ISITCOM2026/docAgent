@@ -31,13 +31,20 @@ export function RightsRequestList({
           <h3>
             <code>{request.request_id}</code>
           </h3>
-          <p className="row">
-            <span>{t(`privacy.request.kind.${request.kind}`)}</span>
-            <span>{t(`privacy.state.${request.state}`)}</span>
-            <span className="muted">
-              {t("privacy.list.column.opened")} {formatDateTime(locale, request.opened_at)}
-            </span>
-          </p>
+          <dl className="meta-row">
+            <div className="meta-item">
+              <dt className="meta-label">{t("privacy.request.kind")}</dt>
+              <dd className="meta-value">{t(`privacy.request.kind.${request.kind}`)}</dd>
+            </div>
+            <div className="meta-item">
+              <dt className="meta-label">{t("privacy.stores.column.state")}</dt>
+              <dd className="meta-value">{t(`privacy.state.${request.state}`)}</dd>
+            </div>
+            <div className="meta-item">
+              <dt className="meta-label">{t("privacy.list.column.opened")}</dt>
+              <dd className="meta-value">{formatDateTime(locale, request.opened_at)}</dd>
+            </div>
+          </dl>
 
           {request.access_blocked ? (
             <p className="blocked" role="status">
@@ -45,39 +52,41 @@ export function RightsRequestList({
             </p>
           ) : null}
 
-          <table>
-            <caption>{t("privacy.stores.title")}</caption>
-            <thead>
-              <tr>
-                <th scope="col">{t("privacy.stores.column.store")}</th>
-                <th scope="col">{t("privacy.stores.column.action")}</th>
-                <th scope="col">{t("privacy.stores.column.state")}</th>
-                <th scope="col">{t("privacy.stores.column.verified")}</th>
-                <th scope="col">{t("privacy.stores.column.proof")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {request.stores.map((store) => (
-                <tr key={`${request.request_id}:${store.store}`}>
-                  <th scope="row">
-                    <code>{store.store}</code>
-                  </th>
-                  <td>{t(`privacy.store.action.${store.action}`)}</td>
-                  <td>{t(`privacy.store.state.${store.state}`)}</td>
-                  <td>{formatDateTime(locale, store.verified_at)}</td>
-                  <td>
-                    {store.proof_count === 0
-                      ? t("privacy.store.proof.clean")
-                      : store.proof_count === null || store.proof_count === undefined
-                        ? ""
-                        : t("privacy.store.proof.residual", {
-                            count: formatInteger(locale, store.proof_count),
-                          })}
-                  </td>
+          <div className="table-scroll">
+            <table>
+              <caption>{t("privacy.stores.title")}</caption>
+              <thead>
+                <tr>
+                  <th scope="col">{t("privacy.stores.column.store")}</th>
+                  <th scope="col">{t("privacy.stores.column.action")}</th>
+                  <th scope="col">{t("privacy.stores.column.state")}</th>
+                  <th scope="col">{t("privacy.stores.column.verified")}</th>
+                  <th scope="col">{t("privacy.stores.column.proof")}</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {request.stores.map((store) => (
+                  <tr key={`${request.request_id}:${store.store}`}>
+                    <th scope="row">
+                      <code>{store.store}</code>
+                    </th>
+                    <td>{t(`privacy.store.action.${store.action}`)}</td>
+                    <td>{t(`privacy.store.state.${store.state}`)}</td>
+                    <td>{formatDateTime(locale, store.verified_at)}</td>
+                    <td>
+                      {store.proof_count === 0
+                        ? t("privacy.store.proof.clean")
+                        : store.proof_count === null || store.proof_count === undefined
+                          ? ""
+                          : t("privacy.store.proof.residual", {
+                              count: formatInteger(locale, store.proof_count),
+                            })}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </section>
       ))}
     </div>

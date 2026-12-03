@@ -85,27 +85,39 @@ Provenance reference, for illustration only:
 
 ## 4. Implementation plan
 
-> **Status (this change)** — implemented: `schemas.py`, `validation.py` (caps + MIME sniffing),
-> `quarantine.py` (fail-closed gate and state machine), `antivirus.py` (timeout => unavailable),
-> `versions.py` (hash, version chain, provenance, object keys), `service.py` (404-not-403 read),
-> `router.py`. Not yet: `models.py`, resumable upload sessions, OCR status projection.
+> **Status (verified 2026-12-03)** — implemented **and tested**: `schemas.py`, `validation.py`
+> (caps + MIME sniffing), `quarantine.py` (fail-closed gate and state machine), `antivirus.py`
+> (timeout => unavailable), `versions.py` (hash, version chain, provenance, object keys),
+> `service.py` (404-not-403 read, tenant-scoped list post-filter).
+>
+> Corrections to the previous status block: `router.py` is written but imported by **no test**,
+> and `POST /documents` does **not** publish an OCR job — it returns a fabricated `job_id`
+> (`router.py:81`) and never calls `../jobs`. `GateResult.may_publish_ocr_job` is therefore proven
+> as a predicate while no code path acts on it.
+>
+> Not implemented at all: `models.py`, the upload-session table with its TTL and cleanup (there is
+> no `POST /documents/uploads` route, despite the endpoint table in `../../README.md`), OCR status
+> projection, and freeze support — `DocumentState` has no frozen state, so a restriction request
+> cannot yet stop LLM, RAG and export at the document level.
 
 ### P0
 - [ ] Upload session table with hard expiry (`DOCUMENTS_UPLOAD_SESSION_TTL`) and cleanup job.
-- [ ] Validate declared extension against sniffed MIME; reject on mismatch. Enforce
+- [x] Validate declared extension against sniffed MIME; reject on mismatch. Enforce
       `DOCUMENTS_MAX_FILE_BYTES` and `DOCUMENTS_MAX_PAGES` before accepting bytes where possible.
-- [ ] Compute SHA-256 on completion; store as the version's immutable content hash.
-- [ ] Antivirus scan is mandatory and fail-closed: scanner unavailable, timeout or error leaves the
+- [x] Compute SHA-256 on completion; store as the version's immutable content hash.
+- [x] Antivirus scan is mandatory and fail-closed: scanner unavailable, timeout or error leaves the
       file in quarantine and raises an operational alert. No "scan skipped" path exists.
-- [ ] Sensitivity level is chosen at upload; an absent or unrecognised value is stored as
+- [x] Sensitivity level is chosen at upload; an absent or unrecognised value is stored as
       `Sensitive` and triggers the Sensitive handling rules.
-- [ ] Block acceptance when `../privacy` reports no legal basis and purpose for the document type.
-- [ ] Quarantine state machine with explicit transitions, each written to the audit log.
-- [ ] Version model: a new version never mutates an earlier one; originals are immutable except
+- [x] Block acceptance when `../privacy` reports no legal basis and purpose for the document type.
+- [x] Quarantine state machine with explicit transitions, each written to the audit log.
+      *(transitions proven; the per-transition audit row is not — `accept_upload` logs the gate
+      outcome but never calls `../policy/audit.record` for a state change.)*
+- [x] Version model: a new version never mutates an earlier one; originals are immutable except
       through an explicit, traced GDPR erasure or rectification.
-- [ ] Provenance contract implemented and asserted: every IR block has a stable `block_id`, and a
+- [x] Provenance contract implemented and asserted: every IR block has a stable `block_id`, and a
       citation that cannot be resolved to `(version, hash, page, block)` is a hard error.
-- [ ] S3 key layout with `tenant_id` as the first segment; reject any key the tenant scope cannot
+- [x] S3 key layout with `tenant_id` as the first segment; reject any key the tenant scope cannot
       produce.
 - [ ] Publish the OCR job only after the document leaves quarantine.
 - [ ] Freeze support: a frozen document refuses LLM, RAG and export (restriction/objection).

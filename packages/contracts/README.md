@@ -111,9 +111,22 @@ schemas/*.json + openapi/api-v1.yaml     # hand-written, reviewed, versioned
 - [x] Write `queues/ocr.jobs.json`, `export.jobs.json`, `privacy.erasure.json` — references only.
 - [x] Write `openapi/api-v1.yaml` for upload, document read, run creation, SSE events and export.
 - [x] Write `schemas/agui-event.json` for the P0 lifecycle events.
-- [ ] Add `scripts/generate` and `scripts/check-drift`; wire the drift check into CI as a blocking job.
-      Both entry points are written; the blocking CI job is not wired yet.
-- [ ] Add a CI job that rejects a hand edit under `generated/`.
+- [x] Add `scripts/generate` and `scripts/check-drift`; wire the drift check into CI as a blocking job.
+      `scripts/contracts-generate.sh --check` stages and diffs without writing; the
+      `contract-drift` gate runs it (`.github/workflows/ci.yml`), and `gate-summary` counts a
+      non-success result as a failure and exits 1. Branch protection still has to be extended to
+      *require* this gate — a repository setting, not a file. **The gate is wired but currently
+      red**: the generators themselves fail (see the next item), so it blocks correctly rather
+      than passing falsely.
+- [ ] Add a CI job that rejects a hand edit under `generated/`. The `contract-drift` gate is the
+      intended mechanism — a hand edit makes the regenerated output differ, so the diff fails — but
+      it cannot do that job today: measured 2026-12-03, `scripts/contracts-generate.sh --check`
+      fails 4 of 7 generators and exits 1 having written nothing, so drift is **unproven** for
+      `ts/api-v1`, `python/api_v1`, `python/schemas` and `python/queues`. A hand edit in those four
+      outputs would currently go undetected. Causes: `datamodel-codegen` is unavailable to the
+      active interpreter (see below), and `openapi-typescript@7.13.0` crashes against the
+      installed `typescript@7.0.2` (`Cannot read properties of undefined (reading
+      'createKeywordTypeNode')`). Fix the toolchain, then this ticks with the gate already wired.
 
 ### P1
 - [x] Write `execution-plan.json`, `claim.json`, `finding.json`, `export-manifest.json`.

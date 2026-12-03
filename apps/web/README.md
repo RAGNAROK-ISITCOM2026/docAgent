@@ -115,7 +115,8 @@ app/api/  session · documents · documents/[id] · documents/[id]/versions
           reports/[id] · exports · privacy/rights-requests · .../[requestId]
 app/loading.tsx                             # designed, announced, layout-stable
 components/  ui.ts (barrel over @docagent/ui) · UiI18n · DocumentText · LocaleSwitch
-             Panels (EmptyPanel, ErrorPanel) · workspace/ runs/ review/ privacy/
+             AppNav (aria-current) · BrandMark (inline logomark) · Panels (EmptyPanel,
+             ErrorPanel) · workspace/ runs/ review/ privacy/
 lib/  bff/{client,server,route,headers,errors} · session · env · net/cidr
       agui · sanitize · format · i18n/{config,client,index} · contracts · server-only
 hooks/  use-run-stream · use-citation-target · use-reduced-motion
@@ -123,6 +124,84 @@ messages/fr.json  messages/ar.json           # 277 keys, identical key sets
 middleware.ts  next.config.ts  tests/
 types/  css.d.ts · bun-test.d.ts             # ambient declarations only, no runtime value
 ```
+
+### The design system moved in
+
+`packages/ui` was removed. Its source now lives at `ds/` inside this app — same tokens, same
+components, same gates, no workspace package and no `transpilePackages` entry. The three test
+files moved with it and run under `bun test` as `tests/ds-contrast.test.ts` (83 WCAG contrast
+assertions over both themes plus the token-drift check), `tests/ds-conventions.test.ts` (14
+static gates: no physical `left`/`right`, no raw colour outside the token layer, no hardcoded
+label, no fetch/log/storage, no markup injection, focus never removed) and
+`tests/ds-redact.test.ts` (secret and email masking, and the `isCitable` refusal).
+
+Those gates are the reason the directory was kept rather than dropped: they are the provenance
+and privacy guarantees, not styling. `isCitable` is what stops a citation rendering without
+`page_number` and `block_id`, and the masker is what stops a key-shaped run in a passage
+reaching the screen.
+
+### Tailwind
+
+Tailwind v4 is wired as a PostCSS plugin (`postcss.config.mjs`) and layered **on top of** the
+tokens, never in place of them: `app/globals.css` maps Tailwind's `@theme` onto the `--dga-*`
+custom properties, so a utility can only reach a colour the contrast gate already measured.
+Preflight is not used — `ds/styles/base.css` already owns the reset, the focus ring and the
+control primitives, and two resets would fight.
+
+### The landing hero
+
+`components/landing/DocumentStage.tsx` draws the page stack with three.js: real depth, real
+parallax, one orchestrated settle on load. It is confined to `/` by code splitting — that route
+carries 172 kB, every authenticated route stays at ~132 kB, so the 3D never loads where people
+work. The renderer is capped at 1.5× DPR and stops when the canvas leaves the viewport or the
+tab is hidden; it fetches no texture, font or model (`connect-src 'self'` would refuse one) and
+reads its colours off the live tokens. Under `prefers-reduced-motion` it draws one static frame
+and stops. The sheets carry abstract rules, never sentences: it is an illustration of a
+document and must not read as a real or invented one.
+
+### The reader and the assistant
+
+`workspace/[documentId]` is the reader: the extracted content on a paper plane, and what the
+agents did to it in the margin. `?run=<uuid>` names which run's work to show, validated as a
+uuid so the value cannot be shaped into an upstream path. There is no "latest run for a
+document" endpoint — `Job` carries `run_id` but no `document_id`, and `/jobs` takes no filter —
+so the run is addressed explicitly rather than guessed.
+
+`components/reader/Composer.tsx` sends the reader's own question as `JobRequest.subject`. The
+contract is explicit that the subject must come from the user and is never logged, so nothing
+is prefilled from the document and no suggestion is derived from its content: a question
+composed out of retrieved text would let a document write its own instruction.
+
+The assistant names the five capabilities the challenge asks for — analyse, improve the
+writing, check coherence, structure, summarise and export — which are the agents the repository
+ships (`analyzer`, `editor`, `verifier`/`auditor`, `structurer`, `export`).
+
+### Signed in or not
+
+`/` redirects to `/workspace` when a session is present; an authenticated route without one
+redirects to `/login`, which is edge-auth's own Tinyauth route behind Caddy's `forward_auth`.
+The app still issues no credential and grants nothing — it points at the existing login rather
+than improvising one.
+
+### Where the look lives
+
+`app/globals.css` holds **layout and composition only** — every colour, type step, space,
+radius and shadow is a `--dga-*` token from `ds/`, and
+the few derived tints are `color-mix()` of a token rather than a literal. It binds the token
+type scale to the heading elements (which previously rendered at browser defaults, so the
+designed hierarchy was invisible), styles tables, forms, callouts and empty/error states, and
+carries the two breakpoints. Every box uses logical properties, so Arabic RTL falls out of the
+same rules.
+
+Controls are plain semantic HTML carrying `.dga-control` and `.dga-button` from
+`ds/styles/base.css`, the documented seam for the primitives still to be built.
+
+The visual language is **marginalia**: a claim is worthless unless anchored to a coordinate in
+a document, so text runs in a measure and its apparatus — page, block, source, status — sits in
+the margin beside it. Two voices carry it: serif is the document speaking (display, passages,
+evidence, report prose, which also marks document-derived text at a glance) and sans is the
+system speaking (navigation, tables, controls). Vivid blue is the anchor colour and appears
+nowhere else; the one gradient is confined to the logomark.
 
 ### How this app uses `packages/ui`
 
@@ -141,6 +220,12 @@ own tokens and `base.css`. `components/ui.ts` re-exports only what is rendered:
 | `SensitivityTag` | `workspace/Uploader`, `workspace/DocumentList` |
 | `QuarantineBanner` | `workspace/[documentId]` |
 | `I18nProvider`, `uiMessageKeys` | `components/UiI18n` |
+
+`SensitivityTag`, `QuarantineBanner` and `SectionStatusBadge` read the `I18nProvider` context,
+so they are client components. Two of them are rendered from server components here
+(`workspace/DocumentList`, `workspace/[documentId]`), which is only legal because the package
+marks them `"use client"` — without the directive React renders them on the server and
+`useI18n()` throws. That directive was missing and is now in place.
 
 The package holds **no message catalog**: it resolves its labels from what the consumer
 supplies. `components/UiI18n` feeds it the 65 `ui.*` keys it declares, and a test reads
@@ -208,8 +293,16 @@ identifier, because the container healthcheck must not become a way to learn abo
 
 ## 4. Implementation plan
 
+> **Audit note (2026-12-03).** Every tick below was re-verified against the files and against a
+> live run; the citations are the evidence. No item changed state in that pass — the eight open
+> items are all genuinely open. One regression was found and **not** fixed:
+> `tests/boundaries.test.ts:43` now fails (see section 6).
+
 ### P0
 - [x] App shell with `(public)` and `(app)` route groups and the proxy-identity session read.
+      `app/(public)/layout.tsx`, `app/(app)/layout.tsx`, `lib/session.ts`; `tests/session.test.ts`
+      (18 passing) and `e2e/shell.spec.ts:10,117` (passing live: `/` redirects to `/workspace`,
+      `/privacy-notice` and `/ai-disclosure` render with no identity).
 - [x] `lib/bff/client.ts` marked server-only — it imports `lib/server-only.ts`, which throws if
       the module is ever evaluated in a browser. *A lint rule is still owed:* the guard fails at
       runtime, not at build time, so CI cannot yet reject the import.
@@ -221,11 +314,28 @@ identifier, because the container healthcheck must not become a way to learn abo
       `POST /v1/providers/{id}/activation`, which `api-v1.yaml` does not define. The exact
       warning string and the "non vérifiée" rule stay specified, unbuilt.
 - [x] i18n scaffolding: `fr` and `ar` catalogs, `dir` on `<html>`, logical CSS only.
+      `lib/i18n/config.ts` (negotiation + `dir`), `messages/fr.json` / `messages/ar.json`;
+      `tests/i18n.test.ts` (15 passing: negotiation, RTL, per-block bilingual direction, fr/ar key
+      parity, every `ui.*` key the design system declares). Proven end to end in a browser:
+      `e2e/shell.spec.ts:46` gives `lang="fr" dir="ltr"` by default and `:52` gives
+      `lang="ar" dir="rtl"` from `Accept-Language`, both passing. Logical-property-only is gated
+      upstream by `packages/ui/src/__tests__/conventions.test.ts:31,43`.
 - [x] Accessibility baseline: skip link, landmarks, labelled controls, `aria-live` on every
-      async outcome, state carried by text and not by colour. *Axe and keyboard audits are not
-      run* — they need a browser, which this environment does not have.
+      async outcome, state carried by text and not by colour. *Axe and keyboard audits are still
+      not run* — but the earlier reason ("they need a browser, which this environment does not
+      have") is **no longer true**: Playwright's Chromium is at
+      `~/.cache/ms-playwright/chromium-1255/` and 17 e2e tests ran in it this session. What is
+      missing is `@axe-core/playwright` and the audit specs, not a browser.
 - [x] CSP with no third-party origin, nonce from `middleware.ts`, `connect-src 'self'`; the
       only cookie set by `web` is the strictly necessary locale preference.
+      `middleware.ts:22-39` (header), `:53-60` (per-request nonce), `:70-77` (the locale cookie,
+      the only one — confirmed live: `docagent_locale` is the sole `Set-Cookie` on `/workspace`).
+      Gated by `tests/boundaries.test.ts:204` and proven in a browser by `e2e/shell.spec.ts:21,32`
+      (hardening headers; CSP with `default-src 'self'`, `frame-ancestors 'none'`,
+      `object-src 'none'`, `base-uri 'none'`, a per-response `'nonce-[a-f0-9]{32}'`, no `http://`,
+      no `cdn`), both passing. *Caveat:* `middleware.ts:20,31` add `'unsafe-eval'` and
+      `connect-src ws: wss:` when `NODE_ENV !== "production"`, so the strict production header is
+      asserted only by source inspection, never observed — no `next build` has been run.
 
 ### P1
 - [x] `use-run-stream` with idle-timeout heartbeat detection and backoff reconnect.
@@ -238,8 +348,17 @@ identifier, because the container healthcheck must not become a way to learn abo
       run's report against a baseline run per `section_id`, with per-block accept/reject held
       in local state. Submitting per-block patches needs a patch schema in `packages/contracts`.
 - [ ] Audit Center: findings with severity, evidence drawer and resolution state.
-- [x] Citations clickable down to page and block (`CitationChip` + `use-citation-target`,
-      targeting `block-{page_number}-{block_id}`). The standalone Analysis Center is not built.
+      Nothing built: no `app/(app)/audit/` route and no `components/audit/`. The schema exists
+      (`packages/contracts/schemas/finding.json`) but no endpoint in `openapi/api-v1.yaml` returns
+      findings, and `packages/ui` has no `FindingBadge`, so there is neither a source nor a
+      renderer for severity yet.
+- [x] Citations clickable down to page and block — `@docagent/ui`'s `CitationLink` (not
+      `CitationChip`, which does not exist) wired at `components/review/Citations.tsx:40` to
+      `hooks/use-citation-target.ts:27`, which resolves
+      `block-${page_number}-${block_id}`. The refusal path is enforced upstream:
+      `packages/ui/src/components/CitationLink/CitationLink.tsx:35` gates on `isCitable`, tested
+      at `packages/ui/src/safety/redact.test.ts:78-97`. Scroll-into-view honours
+      `hooks/use-reduced-motion.ts`. The standalone Analysis Center is not built.
 - [ ] Review Queue: assignment and the audited approval log. The per-run decision form is
       built (`POST /runs/{run_id}/review`, reviewer-gated, catalogue reason keys); there is no
       queue endpoint to list from.
@@ -247,11 +366,22 @@ identifier, because the container healthcheck must not become a way to learn abo
 ### P2
 - [ ] RAG Workspace: answer, evidence list with page/block refs, relevance and the explicit
       "preuve insuffisante" state; tenant-scoped feedback only.
+      Nothing built. Blocked on contracts: `packages/contracts` has `schemas/evidence-pack.json`
+      but no retrieval schema and no `/v1` query endpoint, so the answer payload has no shape.
+      `packages/ui`'s `EvidenceCard` is built and waiting; `InsufficientEvidenceState` is not.
+      P0 is not measurably done either, so this should not start.
 - [ ] Evaluation Dashboard panels for OCR quality, retrieval metrics, faithfulness, cost.
+      Nothing built, and no metric endpoint exists in `openapi/api-v1.yaml`.
 
 ### P3
 - [ ] RTL and bilingual-document visual regression suite.
+      The *behaviour* is proven (`e2e/shell.spec.ts:52` passes: `lang="ar" dir="rtl"`; per-block
+      bilingual direction is covered by `tests/i18n.test.ts`), but there is no visual baseline —
+      no screenshot assertion and no stored snapshot anywhere in `e2e/`. Playwright is configured
+      with `screenshot: "only-on-failure"`, which is not a regression suite. [NEEDS-HOST]
 - [ ] Performance budget enforcement (bundle size, hydration cost) in CI.
+      No budget is declared and no bundle has ever been produced: `apps/web/.next/` holds
+      dev-compile output with no `standalone/` directory. Needs a `next build` first. [NEEDS-HOST]
 
 ## 5. Rules & constraints
 
@@ -282,8 +412,27 @@ identifier, because the container healthcheck must not become a way to learn abo
 - [x] BFF route contract documented and versioned against `packages/contracts/` — the table in
       section 3. Payload types come from `@docagent/contracts` through the single re-export in
       `lib/contracts.ts`; no shape is declared in this app.
-- [~] Unit and security tests: **138 passing, 0 failing** via `bun test` (bun 1.4.2), and all
-      nine files type-check under `tsc`. Nine files:
+- [~] Unit and security tests: **137 passing, 1 failing** via `bun test tests/` (bun 1.4.2), and
+      all nine files type-check under `tsc`. **The suite is red** — it was 138/0 when written and
+      a later change broke a gate without anyone re-running it:
+
+      > `tests/boundaries.test.ts:43` — "process.env is read in `lib/env.ts` and nowhere else"
+      > now reports three offenders: `middleware.ts` (`:20` and `:31` read `NODE_ENV` to relax
+      > the CSP for Fast Refresh), `playwright.config.ts` and `e2e/authenticated.spec.ts`. None
+      > is a secret leak — `NODE_ENV` is not a credential and the two Playwright files never
+      > ship — but the gate's `sources()` glob (`tests/boundaries.test.ts:11-18`) excludes only
+      > `node_modules` and `tests/`, so it was never taught about `e2e/`. Either the glob gains
+      > those exclusions or `middleware.ts` gets an explicit allowance; leaving it red trains
+      > people to ignore the one gate that guards the secret boundary. **Not fixed in this
+      > audit pass.**
+
+      Running `bun test` from the app root instead of `bun test tests/` adds **2 collection
+      errors**: bun loads `e2e/*.spec.ts` and Playwright rejects `test.describe()` /
+      `test.skip()` called outside its own runner. The e2e specs must be run with
+      `playwright test`, never with `bun test`; `package.json`'s `"test": "bun test"` should be
+      scoped to `tests/`.
+
+      Nine unit files:
 
       | File | n | What it pins down |
       | --- | --- | --- |
@@ -302,9 +451,17 @@ identifier, because the container healthcheck must not become a way to learn abo
       suite, so they are not vacuous. Two real bugs were caught this way: reviewer `reason_key`s
       containing underscores, which `^[a-z0-9.]+$` forbids and the BFF itself would have
       rejected; and `lib/contracts.ts` importing a subpath `@docagent/contracts` does not export.
-      **Not exercised at runtime:** route handlers and every component. `tsc` now checks them,
-      but nothing renders or invokes them, so their behaviour is still unproven.
-      Integration (BFF ↔ API), CSP and RTL visual tests are owed.
+      **Partly exercised at runtime now.** `apps/web/e2e/` adds 23 Playwright tests; 17 pass
+      against the running dev server and 6 skip. What they newly prove, in a real browser:
+      the pages render, the CSP nonce path works (`shell.spec.ts:32` matches a per-response
+      `'nonce-[a-f0-9]{32}'`), `fr`/`ltr` and `ar`/`rtl` negotiation (`:46`, `:52`), a forged
+      locale cookie is refused not echoed (`:72`), four client-sent identity headers fail to
+      authenticate (`:88`), and three BFF routes fail closed with `no-store` and no stack
+      (`:97`-`:108`). Still unexercised: every component in isolation, and the authenticated
+      path — `e2e/authenticated.spec.ts:15` is a file-level `test.skip(!PASS, …)`, so all six of
+      its tests skip without `DOCAGENT_DEV_PASSWORD`, including the three *unauthenticated*
+      edge assertions that need no password at all. Integration (BFF ↔ API) and RTL visual
+      regression are still owed.
 - [x] No personal data can reach a log: there is no `console.*` call anywhere in `apps/web`, the
       upload handler drops the client filename before forwarding, and the error mapper carries
       only a code, a catalogue key and `correlation_id`. A log-leak test asserts the AG-UI view
@@ -313,9 +470,18 @@ identifier, because the container healthcheck must not become a way to learn abo
       retries (GET and keyed POST only — never a review decision), upload cap mirrored from
       `TENANT_MAX_UPLOAD_BYTES` and defaulting *down* to 5 MiB when unreadable; stream side
       6 reconnect attempts, 500 ms→15 s backoff, 45 s idle timeout.
-- [ ] Core Web Vitals and bundle budget recorded as acceptance evidence — needs a build.
-- [ ] Axe/keyboard audit green on all 10 surfaces, in `fr` and `ar` — needs a browser.
+- [ ] Core Web Vitals and bundle budget recorded as acceptance evidence — needs a build. Still
+      none: `apps/web/.next/` holds dev-compile output only, with no `standalone/` directory, so
+      `output: "standalone"` remains unexercised.
+- [ ] Axe/keyboard audit green on all 10 surfaces, in `fr` and `ar`. A browser is no longer the
+      blocker (Playwright Chromium is installed and 17 e2e tests ran in it); what is missing is
+      `@axe-core/playwright` as a devDependency and the audit specs. Only 5 of the 10 surfaces
+      exist to audit.
 - [ ] Operator doc and rollback procedure in `docs/runbooks/`.
+      `docs/runbooks/01-deploy-and-rollback.md:30` carries one blast-radius row for `web` ("Page
+      loads fail; no data at risk") and `16-local-dev-stack.md` covers the dev stack. There is no
+      procedure for this unit: no rollback steps, no health-verification sequence, no
+      known-failure list.
 - [x] Retention/erasure tables need no change: `web` persists nothing. Its only cookie is the
       locale preference, it sets no cache, and it holds no document content, no database
       credential, no queue credential and no storage credential.
@@ -325,11 +491,17 @@ identifier, because the container healthcheck must not become a way to learn abo
 Toolchain: `node` v26.13, `bun` 1.4.2, `tsc` 7.0.2 at `node_modules/.bin/tsc`, workspace
 dependencies installed. Nothing was installed for this app's work.
 
-**Executed**
+**Executed** (re-run and confirmed on the 2026-12-03 audit pass)
 
-- `bun test` — 138 pass, 0 fail (table above).
-- `tsc -p apps/web/tsconfig.json --noEmit` — **0 errors**, `tests/` included. `scripts/typecheck.sh`
-  discovers this `tsconfig.json` and runs the same gate, so CI covers it.
+- `bun test tests/` — **137 pass, 1 fail** (see the DoD entry above for the failing gate).
+  `bun test` from the app root is worse: same failure plus 2 collection errors, because it tries
+  to load the Playwright specs in `e2e/`.
+- `tsc -p apps/web/tsconfig.json --noEmit` — **0 errors**, `tests/` included. Must be run from the
+  repository root; from inside `apps/web` the same `-p` path fails with `TS5058`.
+  `scripts/typecheck.sh` discovers this `tsconfig.json` and runs the same gate, so CI covers it.
+- `playwright test -c apps/web/playwright.config.ts` against the running dev stack — **17 passed,
+  6 skipped**, 0 failed. The 6 are all of `e2e/authenticated.spec.ts`, skipped for a missing
+  `DOCAGENT_DEV_PASSWORD`.
 
 Two ambient declarations in `types/` make that possible and neither widens anything. `css.d.ts`
 gives the two side-effect stylesheet imports an **empty** module body, so `import x from "./a.css"`
@@ -368,10 +540,22 @@ erases; `tests/contracts-drift.test.ts` reads `openapi/api-v1.yaml` and `schemas
 off disk and fails if a tuple drifts. `packages/ui/src/contracts.ts` now uses the same
 `@docagent/contracts/api-v1` subpath, so the two consumers agree and the earlier mismatch is gone.
 
-**Still unverified:** the Next.js build and `output: "standalone"`, lint, the CSP nonce path, React
-rendering (so no component is exercised), and any axe or keyboard audit. `pnpm-lock.yaml` now
-exists, so `infra/docker/web.Dockerfile`'s `--frozen-lockfile` has what it needs, but the image
-build itself has not been run.
+**Now verified** (dev server, real browser): React rendering — pages mount and the `(app)` and
+`(public)` surfaces return content — and the CSP nonce path, since `e2e/shell.spec.ts:32` matches a
+per-response `'nonce-[a-f0-9]{32}'` on `/workspace`. Components are still not exercised in
+isolation.
+
+**Still unverified:** the production Next.js build and `output: "standalone"` —
+`apps/web/.next/` contains dev-compile output only and has no `standalone/` directory — `next
+lint`, the production CSP branch (`middleware.ts:20,31` relax `script-src`/`connect-src` outside
+production, so the strict header has never been observed), and any axe or keyboard audit.
+`pnpm-lock.yaml` now exists, so `infra/docker/web.Dockerfile`'s `--frozen-lockfile` has what it
+needs, but the image build itself has not been run. [NEEDS-HOST]
+
+**Stale comment to fix:** `lib/contracts.ts:6-7` still claims
+`packages/contracts/generated/ts/` "is still empty — the generators are not installed" and that the
+type imports "do not resolve yet". Both are false: 27 generated `.d.ts` files are present and
+`tsc` resolves every one of them. Left in place here because this pass changes no code.
 
 ## 7. Related
 

@@ -26,7 +26,30 @@ them lives in `../orchestrator/`.
 - Approval permission checks and audit storage — `../../api/app/policy/`.
 - Any mutation of an original document — `../../api/app/privacy/` only.
 
-## 2. Planned structure
+## 2. Structure
+
+Shipped today — **one** subpackage, and it is not one of the ten agents contracted in §3:
+
+```
+agents/
+  structurer/              # report-structure selection -- see structurer/README.md
+    subject.py  selector.py  adapt.py  templates/  lexicons/
+    tests/                 # 596 tests, all passing
+```
+
+`agents/structurer/` answers "what shape should this report have?" from the user's subject and
+*evidence statistics only*. It is **not** the "Structurer / Export Agent" of §3, which converts
+validated facts into a schema-conformant artifact payload and does not exist. The naming
+collision is a real trap — see the §4 note on that item.
+
+There is no `base/`. A `find` across this unit for `contract.py`, `runtime.py`, `context.py`,
+`untrusted.py`, `tools.py`, `prompts/` or `schemas/` returns nothing, so **none of the ten agent
+contracts in §3 has an implementation**: the five fields under each heading below are
+specification text, not enforced code. Of the agents named there, zero are built — no
+Ingestion-OCR, Analyzer, Retriever, Auditor, Editor, Verifier, Structurer/Export, Evaluator or
+Human Reviewer module exists.
+
+Still specified, not built:
 
 ```
 agents/
@@ -135,15 +158,43 @@ Every agent declares the same five fields. Values below are the spec's contracts
 ### P1
 - [ ] Implement `base/contract.py` and refuse to register an agent missing any of the five fields.
 - [ ] Publish one versioned JSON Schema per agent output in `packages/contracts`.
+      **5 of 9 published, and unconsumed.** Present: `analyzer`, `auditor`, `editor`,
+      `structurer`, `verifier` — each as an `.in.json` / `.out.json` pair under
+      `packages/contracts/schemas/agents/`, with a shared `_agent-envelope.json`, TypeScript and
+      Pydantic models generated under `packages/contracts/generated/`, and tests in
+      `packages/contracts/tests/test_agent_contracts.py` (`test_pair_exists`,
+      `test_input_carries_identity_and_imposed_limits`, `test_output_reports_an_outcome`,
+      `test_output_cannot_widen_a_limit`). Missing: Ingestion-OCR, Retriever, Evaluator and
+      Human Reviewer. Also **nothing in `services/worker-agent` imports or validates against any
+      of them** — `structurer.out.json` requires `fallback_used` and `outcome`, while the shipped
+      `docagent_shared.report.ReportStructure` has neither and adds `intent`/`domain`. Schema and
+      code are already divergent.
 - [ ] Implement the context budget: max IR blocks, max evidence passages, explicit truncation
       recorded in the output rather than silently dropped.
 - [ ] Implement `base/untrusted.py` so document and evidence text is always delimited as data.
+      **The behaviour exists, in the wrong place and for one caller only:**
+      `../export/citations.py` has `escape_passage()` (strips control characters and bidi
+      overrides, collapses newlines) and `quote_excerpt()` (guillemet-delimited, deterministically
+      truncated), proved by `test_escape_passage_keeps_injection_payloads_literal`,
+      `test_escape_passage_drops_bidi_overrides_but_keeps_arabic_untouched` and
+      `test_injected_generator_receives_inert_excerpts_and_must_cite_them`. It is export-local,
+      not a shared `base/` primitive, so no future agent inherits it.
 - [ ] Declare per-role tool allowlists and wire them into the Tool Broker.
+      **Blocked: there is no Tool Broker.** A grep for `ToolBroker` / `tool_broker` and a `find`
+      for a `broker/` directory across `services/` and `packages/` both return nothing. The only
+      shipped bound on tool use is the numeric `AGENT_MAX_TOOL_CALLS` ceiling on store searches
+      per run (`SupervisorState.tool_calls_used`) — a budget, with no schema check, no per-role
+      allowlist, no timeout and no audit record. §5's "Tools only via the Tool Broker" is a rule
+      awaiting an enforcement point.
 - [ ] Implement Analyzer with the three-way fact / inference / missing split in its schema.
 - [ ] Implement Auditor findings typing and the no-proof-of-falsehood rule as a validator.
 - [ ] Implement Editor as patch-only; assert the original object is never written.
 - [ ] Implement Verifier with per-patch verdicts and no self-approval of sensitive operations.
 - [ ] Implement Structurer with hard schema validation and no-overwrite semantics.
+      **Not satisfied by `structurer/`.** This item means the §3 Structurer / Export Agent
+      (validated facts → artifact payload, no silent overwrite). The shipped
+      `agents/structurer/` is a different actor: it picks a report *outline* and writes nothing.
+      Do not tick this against it.
 - [ ] Implement Evaluator reporting per metric and per task, with the global score last.
 - [ ] Implement the Human Reviewer payload, decision intake and approval-time re-authorization.
 - [ ] Add the person-affecting classifier that forces review and records the contest route.

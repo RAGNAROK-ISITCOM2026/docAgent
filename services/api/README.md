@@ -96,32 +96,53 @@ returns the original response instead of creating a second job.
 
 ## 4. Implementation plan
 
-> **Status (this change)** — the unit is packaged (`pyproject.toml`, `docagent-api`, path
+> **Status (verified 2026-12-03)** — the unit is packaged (`pyproject.toml`, `docagent-api`, path
 > dependency on `../shared`) and the domain layer is implemented and tested with **pydantic and
-> pytest only**: 336 tests green. fastapi is not installed in this environment, so the router and
-> app layer (`main.py`, `factory.py`, `api_v1.py`, `*/router.py`, `core/deps.py`) is written and
-> byte-compiled but **never executed**. Every rule it depends on — identity trust, the ACL
-> predicate, caps, the quarantine gate, the log allowlist, the SSRF gate — lives in plain-Python
-> modules that import without a web framework, which is why the suite can prove them today.
+> pytest only**: 353 tests green, `ruff check` and `ruff format --check` clean.
+>
+> Correction to the previous status block: **fastapi is now installed** (0.165.0). `create_app()`
+> imports, builds, and emits an OpenAPI document with 16 paths, so the app layer is no longer
+> "never executed". What is still missing is *coverage*, not the framework: `main.py`,
+> `factory.py`, `api_v1.py`, every `*/router.py`, `core/deps.py`, `core/middleware.py` and
+> `core/health.py` are imported by **no test**. `TestClient` is still unavailable because `httpx`
+> is not installed — that, not fastapi, is what blocks router tests.
+>
+> Every rule the router layer delegates to — identity trust, the ACL predicate, caps, the
+> quarantine gate, the log allowlist, the SSRF gate, idempotency, back-pressure — lives in
+> plain-Python modules and *is* proven by the suite today. The gap is the transport seam: the
+> middleware order, the `Retry-After` header, the identity-refusal audit log line and the
+> `response_model` rule are all written and all unasserted.
 
 **Lint and type gates.** `ruff check` and `ruff format` are clean. `mypy` runs `strict` and is
 clean, but only when invoked from this directory (`cd services/api && mypy app tests`) or with
 `--config-file services/api/pyproject.toml`: mypy reads config from the current directory only, so
-running it from the repo root silently drops `strict` and every override below. Two waivers are
+running it from the repo root silently drops `strict` and every override below. **Unverified as of
+2026-12-03**: the repo `.venv` cannot run mypy (`ModuleNotFoundError: librt.internal`), so the
+"clean" claim rests on CI, not on a local run. Two waivers are
 declared in `pyproject.toml`, both consequences of fastapi being an optional extra:
 `ignore_missing_imports` for `fastapi.*`, and `untyped-decorator` for the seven modules whose route
-decorators then resolve to `Any`. Both disappear once fastapi is installed; no other check is
-relaxed anywhere in this unit.
+decorators then resolve to `Any`. Both were meant to disappear once fastapi is installed — it now
+is, and both waivers are **still in `pyproject.toml`**: they should be deleted and `mypy` re-run.
+No other check is relaxed anywhere in this unit.
 
 ### P0
-- [x] `create_app()` with ordered middleware: correlation id → identity trust → request context →
-      structured logging → error envelope. *(written, not executed: fastapi absent)*
+- [ ] `create_app()` with ordered middleware: correlation id → identity trust → request context →
+      structured logging → error envelope. *(written and importable — fastapi 0.165 is installed and
+      `create_app()` builds a 16-path OpenAPI document — but `app/factory.py` and
+      `app/core/middleware.py` have no test, so the order is unproven.)*
 - [x] Reject `Remote-*` headers from outside `API_TRUSTED_PROXY_CIDRS` with a security-audit log line.
-- [x] Pydantic request and response models for every route; `response_model` mandatory, no bare dicts.
-- [x] `/api/v1` router with the version pinned in one place; `openapi/v1.json` still to be generated.
+      *(refusal and header-stripping proven by 12 assertions; the `_log.security` call that records
+      the attempt sits in the untested `core/middleware.py`.)*
+- [ ] Pydantic request and response models for every route; `response_model` mandatory, no bare dicts.
+      *(true today — 17 of 18 routes carry a `response_model`, the SSE stream being the exception —
+      but no test asserts it, so a new bare-dict route would pass CI.)*
+- [ ] `/api/v1` router with the version pinned in one place; `openapi/v1.json` still to be generated.
+      *(`app/__init__.py:4` is the single pin; no test asserts it and no document is generated.)*
 - [x] Idempotency key derivation, request hash, replay and conflict; the store is a port.
-- [x] Per-tenant quotas (documents/day, pages/day, max file size, max pages, max run duration);
-      Redis counters use the mandatory scoped key with a TTL.
+- [ ] Per-tenant quotas (documents/day, pages/day, max file size, max pages, max run duration);
+      Redis counters use the mandatory scoped key with a TTL. *(the policy, the caps and the refusal
+      are implemented and tested; the Redis counter itself does not exist — nothing increments, so
+      `create_job` is always called with `used=0`.)*
 - [x] Job creation: PostgreSQL row first, then RabbitMQ publish; references only, never content.
       Publisher confirms belong to the adapter behind the port.
 - [x] Back-pressure: `429` with `Retry-After` when queue depth exceeds the operational threshold.
