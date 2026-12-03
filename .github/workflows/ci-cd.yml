@@ -475,18 +475,25 @@ jobs:
           fi
 
       - name: Operator env files present
+        env:
+          OPERATOR_ENV_DIR: ${{ vars.DOCAGENT_ENV_DIR || '/etc/docagent' }}
         run: |
           set -Eeuo pipefail
           # Operator and capacity settings are rendered on the VPS from the secret store and are
-          # git-ignored; CI never writes them. A missing one means compose would start a unit
-          # with defaults, so refuse instead.
+          # git-ignored; CI never writes them. They live OUTSIDE the checkout (runbook 15 step 2)
+          # because actions/checkout runs `git clean -ffdx`, which deletes ignored files, so a
+          # file kept in infra/env/ would never survive to this step. Copy them in for this run.
+          # A missing one means compose would start a unit with defaults, so refuse instead.
           missing=()
           for unit in edge-auth web api worker-ocr worker-agent data observability; do
-            [[ -f "infra/env/${unit}.env" ]] || missing+=("infra/env/${unit}.env")
+            [[ -f "${OPERATOR_ENV_DIR}/${unit}.env" ]] || missing+=("${OPERATOR_ENV_DIR}/${unit}.env")
           done
           if (( ${#missing[@]} )); then
             echo "::error::operator env file(s) absent on the VPS: ${missing[*]}"; exit 1
           fi
+          for unit in edge-auth web api worker-ocr worker-agent data observability; do
+            install -m 600 "${OPERATOR_ENV_DIR}/${unit}.env" "infra/env/${unit}.env"
+          done
 
       - name: Materialise the container env from GitHub secrets
         id: env
@@ -907,7 +914,9 @@ jobs:
         if: always()
         run: |
           set -Eeuo pipefail
-          for f in "${RUNNER_TEMP}/docagent.env" "${RUNNER_TEMP}/docagent.rollback.env"; do
+          # The operator copies too: their source of truth stays in the operator env dir.
+          for f in "${RUNNER_TEMP}/docagent.env" "${RUNNER_TEMP}/docagent.rollback.env" \
+                   infra/env/{edge-auth,web,api,worker-ocr,worker-agent,data,observability}.env; do
             [[ -f "$f" ]] || continue
             shred -u "$f" 2>/dev/null || rm -f "$f"
           done
