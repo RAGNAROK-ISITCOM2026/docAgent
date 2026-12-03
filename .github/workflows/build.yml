@@ -369,7 +369,7 @@ jobs:
     outputs:
       artifact: image-digests-${{ github.sha }}
     steps:
-      - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8 — TODO(pin): resolve with `gh api repos/actions/download-artifact/commits/v4.1.8 --jq .sha`
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v4.1.8 — TODO(pin): resolve with `gh api repos/actions/download-artifact/commits/v4.1.8 --jq .sha`
         with:
           pattern: digest-*-${{ github.sha }}
           path: digests
