@@ -330,7 +330,7 @@ jobs:
 
       - name: Upload SBOM and scan report
         if: always()
-        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0 — TODO(pin): resolve with `gh api repos/actions/upload-artifact/commits/v4.6.0 --jq .sha`
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4.6.0 — TODO(pin): resolve with `gh api repos/actions/upload-artifact/commits/v4.6.0 --jq .sha`
         with:
           name: supply-chain-${{ matrix.key }}-${{ github.sha }}
           path: |
@@ -341,7 +341,7 @@ jobs:
 
       - name: Upload digest
         if: inputs.push
-        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0 — TODO(pin): resolve with `gh api repos/actions/upload-artifact/commits/v4.6.0 --jq .sha`
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4.6.0 — TODO(pin): resolve with `gh api repos/actions/upload-artifact/commits/v4.6.0 --jq .sha`
         with:
           name: digest-${{ matrix.key }}-${{ github.sha }}
           path: ${{ runner.temp }}/digests/${{ matrix.key }}.json
@@ -403,7 +403,7 @@ jobs:
           print(json.dumps({k: v["digest"] for k, v in entries.items()}, indent=2))
           PY
 
-      - uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0 — TODO(pin): resolve with `gh api repos/actions/upload-artifact/commits/v4.6.0 --jq .sha`
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4.6.0 — TODO(pin): resolve with `gh api repos/actions/upload-artifact/commits/v4.6.0 --jq .sha`
         with:
           name: image-digests-${{ github.sha }}
           path: image-digests.json
