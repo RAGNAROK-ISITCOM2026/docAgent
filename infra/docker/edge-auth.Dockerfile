@@ -25,7 +25,7 @@ ARG SOURCE_DATE_EPOCH
 
 # ------------------------------------------------------------------ nginx ----
 # pins.lock: nginx -- TODO(pin)
-FROM nginx:1.27.3-alpine@sha256:814a8e88df978ade80e584cc5b333144b9372a8e3c98872d07137dbf3b44d0e4 AS nginx
+FROM nginx:1.31.0-alpine@sha256:2f07d83bf561b506400dc183b1b2003803e39efbd22451f848adaba14d28c7c7 AS nginx
 
 ARG GIT_SHA
 ARG SOURCE_DATE_EPOCH
