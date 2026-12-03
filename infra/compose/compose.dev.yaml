@@ -1,0 +1,163 @@
+# Development override. NEVER used on the VPS and never combined with compose.prod.yaml.
+#
+#   docker compose -f compose.yaml -f compose.observability.yaml -f compose.dev.yaml up -d --build
+#
+# STATUS: specified, NOT deployed.
+#
+# What dev relaxes (and what it does NOT):
+#   RELAXED  bind-mounted source for hot reload; read_only rootfs off for the units that reload;
+#            doubled memory so a debugger and a reloader fit; verbose logs.
+#   NOT RELAXED  the port rule -- still exactly one ports: entry, on edge-auth. There is no
+#            debug port, no exposed database, no admin UI, not even on loopback. Reach a unit
+#            with `docker compose exec`, or through edge-auth, or not at all. A habit formed in
+#            dev is the habit that ships.
+#   NOT RELAXED  cap_drop, no-new-privileges, non-root user, worker-ocr egress denial,
+#            the no-Docker-socket rule, and the no-personal-data logging rule.
+#
+# FIXTURES ARE SYNTHETIC ONLY. The `seed` profile loads generated documents. Loading a real
+# tenant document into a dev stack is a personal-data transfer with no legal basis: forbidden.
+
+name: docagent
+
+services:
+  edge-auth:
+    environment:
+      # Caddy's internal CA instead of ACME: a dev host has no public DNS name to validate.
+      # EDGE_PROXY is baked into the image by the build target, so it is not set here.
+      EDGE_DEV_INTERNAL_TLS: "true"
+      LOG_LEVEL: debug
+
+  tinyauth:
+    environment:
+      LOG_LEVEL: debug
+
+  web:
+    read_only: false # Next.js dev server writes .next/ into the bind-mounted source tree
+    build:
+      target: dev # multi-stage dev target: toolchain present, no production build step
+    volumes:
+      - type: bind
+        source: ../../apps/web
+        target: /app/apps/web
+        bind: { create_host_path: false }
+      - type: bind
+        source: ../../packages
+        target: /app/packages
+        read_only: true
+        bind: { create_host_path: false }
+    environment:
+      NODE_ENV: development
+      LOG_LEVEL: debug
+    mem_limit: 1536m
+    memswap_limit: 1536m
+    healthcheck:
+      start_period: 120s # the dev server compiles on first request
+
+  api:
+    read_only: false # uvicorn --reload writes __pycache__ into the bind-mounted source tree
+    build:
+      target: dev
+    command: ["uvicorn", "docagent.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+    volumes:
+      - type: bind
+        source: ../../services/api
+        target: /app/services/api
+        bind: { create_host_path: false }
+      - type: bind
+        source: ../../services/shared
+        target: /app/services/shared
+        bind: { create_host_path: false }
+      - type: bind
+        source: ../../packages/contracts
+        target: /app/packages/contracts
+        read_only: true
+        bind: { create_host_path: false }
+    environment:
+      APP_ENV: development
+      LOG_LEVEL: debug
+    mem_limit: 1536m
+    memswap_limit: 1536m
+
+  migrations:
+    build:
+      target: dev
+    environment:
+      APP_ENV: development
+
+  worker-ocr:
+    read_only: false
+    build:
+      target: dev
+    volumes:
+      - type: bind
+        source: ../../services/worker-ocr
+        target: /app/services/worker-ocr
+        bind: { create_host_path: false }
+      - type: bind
+        source: ../../services/shared
+        target: /app/services/shared
+        bind: { create_host_path: false }
+    environment:
+      APP_ENV: development
+      LOG_LEVEL: debug
+      # Still 1. Concurrency is a contract; raising it in dev hides the queueing behaviour that
+      # production depends on.
+      OCR_CONCURRENCY: "1"
+    mem_limit: 2048m
+    memswap_limit: 2048m
+    # Deliberately NO docagent-egress entry. worker-ocr is offline in dev too, so a developer
+    # cannot accidentally add a network call that production will refuse.
+    networks: [docagent-internal]
+
+  worker-agent:
+    read_only: false
+    build:
+      target: dev
+    volumes:
+      - type: bind
+        source: ../../services/worker-agent
+        target: /app/services/worker-agent
+        bind: { create_host_path: false }
+      - type: bind
+        source: ../../services/shared
+        target: /app/services/shared
+        bind: { create_host_path: false }
+    environment:
+      APP_ENV: development
+      LOG_LEVEL: debug
+    mem_limit: 1024m
+    memswap_limit: 1024m
+
+  postgres:
+    # Dev keeps the production logging posture: a developer must never get used to seeing
+    # statement text, because the same config ships.
+    mem_limit: 512m
+    memswap_limit: 512m
+
+  seed:
+    profiles: ["seed"]
+    image: docagent/api:${GIT_SHA:-dev}
+    build:
+      context: ../..
+      dockerfile: infra/docker/api.Dockerfile
+      target: dev
+    user: "10002:10002"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+    env_file: ["../env/api.env"]
+    environment:
+      APP_ENV: development
+      FIXTURE_SOURCE: synthetic # a non-synthetic value must make the loader refuse
+    # Generates its own documents; it never reads a corpus from the host.
+    command: ["python", "-m", "docagent.devtools.seed", "--synthetic-only"]
+    tmpfs:
+      - /tmp:size=64m,mode=1777,noexec,nosuid,nodev
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: 0.5
+    pids_limit: 128
+    networks: [docagent-internal]
+    depends_on:
+      api: { condition: service_healthy }

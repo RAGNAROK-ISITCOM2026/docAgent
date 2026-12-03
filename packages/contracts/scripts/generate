@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# packages/contracts generation entry point.
+#
+# Thin, deliberate wrapper over scripts/contracts-generate.sh at the repository root: that
+# script owns the generator invocations, the DO-NOT-EDIT banners, the stale-artefact sweep and
+# the drift gate. Duplicating any of it here would give the repository two ways to produce
+# generated/, and the drift gate can only mean something if there is exactly one.
+#
+# Usage: scripts/generate [ts|python|all] [--check] [--json]
+set -Eeuo pipefail
+
+SCRIPT_NAME="packages/contracts/scripts/generate"
+CONTRACTS_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+REPO_ROOT="$(cd "${CONTRACTS_DIR}/../.." && pwd)"
+ROOT_SCRIPT="${REPO_ROOT}/scripts/contracts-generate.sh"
+
+TARGET="all"
+PASSTHROUGH=()
+
+log() { printf '%s\n' "$*" >&2; }
+die_misuse() { log "error: $*"; log "usage: ${SCRIPT_NAME} [ts|python|all] [--check] [--json]"; exit 2; }
+
+usage() {
+  cat <<'TXT'
+packages/contracts/scripts/generate - produce generated/ts and generated/python
+
+Usage:
+  scripts/generate              # both targets, writes generated/
+  scripts/generate ts           # same pass; see the note on atomicity below
+  scripts/generate --check      # drift gate, writes nothing (same as scripts/check-drift)
+
+Targets
+  all | ts | python   Generation is one atomic pass: the TypeScript types and the Pydantic
+                      models come from the same schema set and are written together. A
+                      half-generated tree would let the drift gate pass over a contract
+                      nobody generated, so a named target is accepted and logged, not
+                      narrowed.
+
+Generators, by name. Nothing here installs anything and nothing is fetched at generation
+time: an unpinned fetch would make the output irreproducible, which is what the drift gate
+exists to detect.
+  node_modules/.bin/openapi-typescript   pnpm add -D openapi-typescript
+  node_modules/.bin/json2ts              pnpm add -D json-schema-to-typescript
+  .venv/bin/datamodel-codegen            .venv/bin/pip install datamodel-code-generator
+
+Exit codes
+  0  generation succeeded, or --check found no drift
+  1  --check found drift, or a generator produced no output
+  2  misuse, or a prerequisite is missing: the root script, a schema, VERSION, or a
+     generator named above. Never 0 with nothing generated.
+TXT
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --help|-h) usage; exit 0 ;;
+    ts|python|all) TARGET="$1"; shift ;;
+    --check|--json) PASSTHROUGH+=("$1"); shift ;;
+    *) die_misuse "unknown argument: $1" ;;
+  esac
+done
+
+[[ -f "$ROOT_SCRIPT" ]] || die_misuse "root generator not found: ${ROOT_SCRIPT}"
+[[ -x "$ROOT_SCRIPT" ]] || die_misuse "root generator is not executable: ${ROOT_SCRIPT}"
+
+# Named up front so a missing toolchain reports every generator at once instead of one per
+# re-run. The root script checks again; this duplication is cheap and the message is clearer.
+missing=()
+[[ -x "${REPO_ROOT}/node_modules/.bin/openapi-typescript" ]] \
+  || missing+=("openapi-typescript (pnpm add -D openapi-typescript)")
+[[ -x "${REPO_ROOT}/node_modules/.bin/json2ts" ]] \
+  || missing+=("json-schema-to-typescript (pnpm add -D json-schema-to-typescript)")
+if [[ ! -x "${REPO_ROOT}/.venv/bin/datamodel-codegen" ]] \
+   && ! command -v datamodel-codegen >/dev/null 2>&1; then
+  missing+=("datamodel-code-generator (.venv/bin/pip install datamodel-code-generator)")
+fi
+if [[ ${#missing[@]} -gt 0 ]]; then
+  log "error: ${#missing[@]} generator(s) are not installed:"
+  for item in "${missing[@]}"; do log "  - ${item}"; done
+  log "Install them from the lockfile, then re-run. Nothing was written."
+  exit 2
+fi
+
+[[ "$TARGET" == "all" ]] && log "${SCRIPT_NAME}: generating ts and python"
+[[ "$TARGET" != "all" ]] && log "${SCRIPT_NAME}: target '${TARGET}' requested; generation is atomic, producing both"
+
+exec "$ROOT_SCRIPT" --repo-root "$REPO_ROOT" \
+  --contracts-dir "${CONTRACTS_DIR#"${REPO_ROOT}/"}" \
+  ${PASSTHROUGH[@]+"${PASSTHROUGH[@]}"}

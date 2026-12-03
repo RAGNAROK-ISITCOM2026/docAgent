@@ -1,0 +1,81 @@
+name: Bug report
+description: Something behaves differently from the contract or the spec.
+labels: [bug, triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Never paste personal data here.** No document content or excerpt, no
+        filename, no email, no cookie, no API key, no prompt, no LLM response,
+        no user question. Use `correlation_id` / `run_id` / `job_id` to point at
+        a run — that is what they are for. If a problem cannot be described
+        without personal data, use private vulnerability reporting instead.
+  - type: dropdown
+    id: unit
+    attributes:
+      label: Deployment unit
+      options:
+        - edge-auth
+        - web
+        - api
+        - worker-ocr
+        - worker-agent
+        - data (postgres / redis / rabbitmq / versitygw)
+        - observability
+        - CI/CD or the self-hosted runner
+        - unknown
+    validations:
+      required: true
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Impact
+      options:
+        - blocks a release
+        - wrong result for a user
+        - degraded performance or capacity
+        - cosmetic
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+      description: Quote the contract, the spec section or the README line it contradicts.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction
+      description: Steps with synthetic data only.
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: correlation
+    attributes:
+      label: correlation_id / run_id
+      description: Identifiers only — never a payload.
+  - type: input
+    id: version
+    attributes:
+      label: Version or image digest
+      placeholder: 'git sha, or ghcr.io/<owner>/docagent-<unit>@sha256:...'
+  - type: checkboxes
+    id: hygiene
+    attributes:
+      label: Before submitting
+      options:
+        - label: This report contains no personal data, no secret and no document content.
+          required: true
+        - label: This is not a security vulnerability (those go through private reporting).
+          required: true

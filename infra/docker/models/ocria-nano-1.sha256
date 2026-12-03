@@ -1,0 +1,22 @@
+# Digest register for the OCRia-nano-1 artefact baked into the worker-ocr image.
+#
+# Format: GNU `sha256sum` check file. Paths are relative to /opt/models inside the `weights`
+# stage of worker-ocr.Dockerfile, i.e. relative to the directory that receives
+# vendor/models/ocria-nano-1/ from the build context.
+#
+# Rules
+#   - One line per file in the artefact. No wildcards, no directory entries.
+#   - A line is added only together with the provenance record in docs/adr (model source URL,
+#     publisher, licence, download date, person who verified it).
+#   - The build fails while a digest is the zero placeholder. That is the fail-closed state:
+#     no verified artefact, no OCR image.
+#
+# Resolve with, on the machine that staged the artefact:
+#   cd vendor/models && find ocria-nano-1 -type f -print0 | sort -z \
+#     | xargs -0 sha256sum | sed 's# ocria-nano-1/# ocria-nano-1/#'
+#
+# TODO(pin): replace every placeholder below with the real digest of the reviewed artefact.
+0000000000000000000000000000000000000000000000000000000000000000  ocria-nano-1/model.onnx
+0000000000000000000000000000000000000000000000000000000000000000  ocria-nano-1/config.json
+0000000000000000000000000000000000000000000000000000000000000000  ocria-nano-1/tokenizer.json
+0000000000000000000000000000000000000000000000000000000000000000  ocria-nano-1/LICENSE

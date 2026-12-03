@@ -1,0 +1,51 @@
+# External observability — ships telemetry off-VPS to a managed Grafana stack.
+#
+# STATUS: specified, NOT deployed. No DPA has been signed and no region validated.
+#
+# FAIL CLOSED. Externalizing observability is a personal-data transfer. It is gated on the
+# checklist in infra/observability/offvps-checklist.md: signed DPA, documented and validated
+# region, encryption in transit and at rest, restricted access, and PROVEN erasure. The
+# `obs-external-preflight` one-shot below refuses to start unless every checklist variable is
+# present, and alloy depends on it completing successfully. No checklist, no shipping.
+#
+# Why an override file and not only a profile: a profile cannot conditionally extend an
+# always-on service. Adding `-f compose.obs-external.yaml` is what enables external shipping;
+# the `obs-external` profile carries the preflight gate, which compose activates automatically
+# because alloy depends on it.
+
+name: docagent
+
+services:
+  obs-external-preflight:
+    profiles: ["obs-external"]
+    image: ${ALLOY_IMAGE:-grafana/alloy:v1.10.0} # reuses a pinned image; no extra pin to track
+    user: "473:473"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+    env_file: ["../env/observability.env"]
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      # Asserts presence only. It never echoes a value, and it is not proof the DPA exists -- it
+      # is proof an operator recorded the checklist outcome before enabling the transfer.
+      - >-
+        for v in OFFVPS_DPA_SIGNED OFFVPS_REGION OFFVPS_ENCRYPTION_VERIFIED
+        OFFVPS_ERASURE_PROVEN OBS_EXTERNAL_LOKI_ENDPOINT OBS_EXTERNAL_PROM_REMOTE_WRITE_URL; do
+        eval "val=\$$$$v";
+        if [ -z "$$val" ]; then echo "off-VPS checklist incomplete: $$v is unset" >&2; exit 1; fi;
+        done;
+        echo "off-VPS checklist variables present"
+    tmpfs:
+      - /tmp:size=8m,mode=1777,noexec,nosuid,nodev
+    mem_limit: 64m
+    memswap_limit: 64m
+    cpus: 0.1
+    pids_limit: 32
+    networks: [docagent-internal]
+
+  alloy:
+    # Egress is added only here, never in the base file.
+    networks: [docagent-internal, docagent-egress]
+    depends_on:
+      obs-external-preflight: { condition: service_completed_successfully }

@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docagent.local/schemas/common/provenance.json",
+  "title": "Provenance",
+  "description": "Required on every claim, citation and block. One page and one block, deliberately: a reference spanning pages could not answer 'which page is this from'.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "document_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "version_id":  { "type": "string", "minLength": 1, "maxLength": 64 },
+    "source_hash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$", "description": "Hash of the exact version cited, so a later version cannot silently reinterpret a claim." },
+    "page_number": { "type": "integer", "minimum": 1 },
+    "block_id":    { "type": "string", "minLength": 1, "maxLength": 64 }
+  },
+  "required": ["document_id", "version_id", "source_hash", "page_number", "block_id"]
+}

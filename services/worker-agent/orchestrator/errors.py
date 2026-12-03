@@ -1,0 +1,71 @@
+"""Typed orchestrator failures. Business/domain errors live in docagent_shared.errors."""
+
+from __future__ import annotations
+
+from typing import ClassVar
+
+from docagent_shared.errors import DocAgentError
+
+
+class PlanValidationError(DocAgentError):
+    """A plan is malformed, or it tried to drop a review that policy imposes."""
+
+    code: ClassVar[str] = "plan_validation_failed"
+
+
+class RunAdmissionRejected(DocAgentError):
+    """AGENT_MAX_CONCURRENT_RUNS is saturated; the run is refused, not queued in-process."""
+
+    code: ClassVar[str] = "run_admission_rejected"
+
+
+class RunStepLimitExceeded(DocAgentError):
+    """The graph step cap was reached, so a cycle or a retry storm cannot spin."""
+
+    code: ClassVar[str] = "run_step_limit_exceeded"
+
+
+class RunDeadlineExceeded(DocAgentError):
+    """AGENT_RUN_TIMEOUT_SECONDS elapsed between nodes."""
+
+    code: ClassVar[str] = "run_deadline_exceeded"
+
+
+class RunToolCallLimitExceeded(DocAgentError):
+    """AGENT_MAX_TOOL_CALLS is exhausted; a refinement search is refused, never skipped quietly."""
+
+    code: ClassVar[str] = "run_tool_call_limit_exceeded"
+
+
+class NodeFailed(DocAgentError):
+    """A node exhausted its retry budget. Carries the error class name, never its message."""
+
+    code: ClassVar[str] = "node_failed"
+
+
+class GraphEngineUnavailable(DocAgentError):
+    """The requested graph engine is not available. There is no silent fallback."""
+
+    code: ClassVar[str] = "graph_engine_unavailable"
+
+
+class RunContractError(DocAgentError):
+    """An `agent.runs` delivery broke its contract. Never requeued: a replay replays the bug.
+
+    Carries field names and error types only. A pydantic ValidationError message echoes the
+    rejected input, which on this queue could be a user question or a document excerpt.
+    """
+
+    code: ClassVar[str] = "run_contract_violation"
+
+
+class RunInputUnavailable(DocAgentError):
+    """The stored run command behind `plan_ref` could not be read. Transient: retryable."""
+
+    code: ClassVar[str] = "run_input_unavailable"
+
+
+class WorkerConfigError(DocAgentError):
+    """The consumer configuration is refused at startup. A bad budget is never a warning."""
+
+    code: ClassVar[str] = "worker_config_invalid"

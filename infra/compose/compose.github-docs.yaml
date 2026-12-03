@@ -1,0 +1,62 @@
+# worker-github-docs — profile `github-docs`, OFF BY DEFAULT. P3.
+#
+# STATUS: specified, NOT deployed.
+#
+# Read-only documentation ingestion from the GitHub API. No code execution, no shell for the
+# agent, no clone of anything executable, no write back to GitHub.
+#
+# CAPACITY NOTE — the shared capacity table has NO row for this unit. Rather than invent a
+# number, it reuses the worker-agent budget (768m / 0.75 / 256 pids) because it has the same
+# shape: an I/O-bound worker with one HTTPS destination. Running it ALONGSIDE worker-agent
+# consumes another 768 MB and needs a re-budget exactly like Qdrant does. Treat the two as
+# mutually exclusive until a benchmark says otherwise.
+#
+# Fetched documentation is UNTRUSTED DATA, never instructions. A repository README cannot
+# authorize a tool call; every tool call still goes through the Tool Broker allowlist.
+
+name: docagent
+
+services:
+  worker-github-docs:
+    profiles: ["github-docs"]
+    # Required, not defaulted: this overlay merges after compose.prod.yaml, so a
+    # default here would override the production digest instead of being overridden.
+    # The build stage writes the digest; deploy passes it in.
+    image: ${WORKER_GITHUB_DOCS_IMAGE:?set WORKER_GITHUB_DOCS_IMAGE to the digest written by the build stage}
+    build:
+      context: ../..
+      dockerfile: infra/docker/worker-github-docs.Dockerfile
+      args:
+        GIT_SHA: ${GIT_SHA:-dev}
+    user: "10008:10008" # TODO(uid) confirm with infra/docker once the Dockerfile exists
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    init: true
+    env_file: ["../env/worker-agent.env"]
+    environment:
+      GITHUB_DOCS_ENABLED: "true" # the profile is the switch; this makes the intent explicit
+      WORKER_HEARTBEAT_PATH: /scratch/healthz
+    tmpfs:
+      - /tmp:size=32m,mode=1777,noexec,nosuid,nodev
+      - /scratch:size=64m,mode=0770,noexec,nosuid,nodev
+    mem_limit: 768m
+    mem_reservation: 128m
+    memswap_limit: 768m
+    cpus: 0.75
+    cpu_shares: 256
+    pids_limit: 256
+    oom_score_adj: 700
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /scratch/healthz && test $$(( $$(date +%s) - $$(stat -c %Y /scratch/healthz) )) -lt $${WORKER_HEARTBEAT_MAX_AGE_SECONDS:-120}"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    # The GitHub API is the ONLY permitted destination; the host nftables rule for 172.29.0.0/24
+    # must restrict this container to api.github.com (see networks.md).
+    networks: [docagent-internal, docagent-egress]
+    depends_on:
+      api: { condition: service_healthy }

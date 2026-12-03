@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docagent.local/schemas/execution-plan.json",
+  "title": "Execution plan",
+  "description": "The Decision Maker's only output: WHICH workflow runs, in which order, and why. It selects; it never grants. There is deliberately no field for a role, a permission, an ACL, a tool, an allowlist, a budget, a limit or a review waiver — `additionalProperties: false` plus the `grantsNothing` guard below make the absence enforced rather than merely documented, so a compromised or prompt-injected planner cannot widen its own authority through its output. Permissions come from the ACL, tools from the Tool Broker allowlist, budgets from the queue message. `review_required` records what policy demands; a plan can raise it, and nothing here can remove a review.",
+  "type": "object",
+  "additionalProperties": false,
+  "allOf": [{ "$ref": "#/$defs/grantsNothing" }],
+  "$defs": {
+    "grantsNothing": {
+      "description": "Field names that would turn a plan into an authorisation. Forbidden at every level of the plan.",
+      "not": {
+        "anyOf": [
+          { "required": ["role"] }, { "required": ["roles"] },
+          { "required": ["permission"] }, { "required": ["permissions"] },
+          { "required": ["grant"] }, { "required": ["grants"] },
+          { "required": ["scope"] }, { "required": ["scopes"] },
+          { "required": ["acl"] }, { "required": ["acl_override"] },
+          { "required": ["capability"] }, { "required": ["capabilities"] },
+          { "required": ["tool"] }, { "required": ["tools"] },
+          { "required": ["tool_allowlist"] }, { "required": ["allowlist"] },
+          { "required": ["budget"] }, { "required": ["budgets"] },
+          { "required": ["limits"] }, { "required": ["max_tool_calls"] },
+          { "required": ["max_cost_micros"] }, { "required": ["timeout_seconds"] },
+          { "required": ["skip_review"] }, { "required": ["bypass_review"] },
+          { "required": ["waive_review"] }, { "required": ["review_waiver"] },
+          { "required": ["override"] }, { "required": ["overrides"] },
+          { "required": ["elevate"] }, { "required": ["impersonate"] },
+          { "required": ["service_account"] }, { "required": ["credentials"] },
+          { "required": ["api_key"] }
+        ]
+      }
+    },
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "allOf": [{ "$ref": "#/$defs/grantsNothing" }],
+      "properties": {
+        "step_id":    { "type": "string", "pattern": "^[a-z0-9_-]+$", "maxLength": 64 },
+        "agent":      { "type": "string", "enum": ["structurer", "analyzer", "auditor", "editor", "verifier", "evaluator"], "description": "Closed enum. A workflow cannot invent a node, and an agent name is not a tool grant." },
+        "depends_on": { "type": "array", "uniqueItems": true, "maxItems": 16, "items": { "type": "string", "pattern": "^[a-z0-9_-]+$", "maxLength": 64 } },
+        "reason_key": { "type": "string", "pattern": "^[a-z0-9._]+$", "maxLength": 128, "description": "Why this step is in the plan, as a catalogue key. Auditable and translatable; never model prose." },
+        "optional":   { "type": "boolean", "description": "A skippable step. A step policy marks mandatory is simply not in this category." }
+      },
+      "required": ["step_id", "agent", "reason_key"]
+    }
+  },
+  "properties": {
+    "plan_id":          { "type": "string", "minLength": 1, "maxLength": 64 },
+    "plan_hash":        { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$", "description": "Hash of the selected workflow and step order, so the plan executed is provably the plan validated." },
+    "workflow_id":      { "type": "string", "pattern": "^[a-z0-9._-]+$", "maxLength": 64, "description": "Key of a workflow that already exists in the registry. Selection only — a plan cannot define a new workflow." },
+    "workflow_version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "steps":            { "type": "array", "minItems": 1, "maxItems": 32, "items": { "$ref": "#/$defs/step" } },
+    "review_required":  { "type": "boolean", "description": "Records whether this run must stop for a human. Required, so 'nobody said' can never be read as 'no review needed'." },
+    "review_reason_key": { "type": "string", "pattern": "^[a-z0-9._]+$", "maxLength": 128 },
+    "decision": {
+      "type": "object",
+      "additionalProperties": false,
+      "allOf": [{ "$ref": "#/$defs/grantsNothing" }],
+      "description": "How the workflow was chosen. Classification of the user's own question — never the question text.",
+      "properties": {
+        "intent":        { "type": "string", "enum": ["summarize", "compare", "audit", "extract", "timeline", "risk", "procedure", "decision", "unknown"] },
+        "domain":        { "type": "string", "enum": ["legal", "finance", "hr", "technical", "medical", "administrative", "general"] },
+        "confidence":    { "type": "number", "minimum": 0, "maximum": 1 },
+        "rationale_key": { "type": "string", "pattern": "^[a-z0-9._]+$", "maxLength": 128 },
+        "fallback_used": { "type": "boolean", "description": "True when confidence was too low and the baseline workflow was selected. Low confidence falls back; it never improvises." }
+      },
+      "required": ["intent", "domain", "confidence", "rationale_key", "fallback_used"]
+    },
+    "created_at": { "type": "string", "format": "date-time" }
+  },
+  "required": ["plan_id", "workflow_id", "workflow_version", "steps", "review_required", "decision", "created_at"]
+}

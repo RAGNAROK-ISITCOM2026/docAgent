@@ -1,0 +1,38 @@
+/* Printing a finding, an evidence list or a diff must stay legible in black and
+   white: colour is dropped, so every state falls back to its text label and border. */
+
+@media print {
+  .dga-root {
+    background: #fff;
+    color: #000;
+  }
+
+  .dga-surface,
+  .dga-chip {
+    box-shadow: none;
+    border-color: #000;
+    background: #fff;
+    color: #000;
+  }
+
+  /* Solid fills waste toner and hide text; keep the heavy border instead so an
+     unsupported section is still the loudest thing on the page. */
+  .dga-badge--unsupported {
+    background: #fff !important;
+    color: #000 !important;
+    border-width: var(--dga-border-width-finding);
+  }
+
+  /* Interactive affordances mean nothing on paper. */
+  .dga-print-hide,
+  .dga-button { display: none !important; }
+
+  /* A citation must remain traceable on paper, so expand the reference. */
+  .dga-citation { text-decoration: none; color: #000; }
+  .dga-citation::after { content: " [" attr(data-print-ref) "]"; font-size: 0.85em; }
+
+  .dga-evidence-card,
+  .dga-diff-row { break-inside: avoid; }
+
+  .dga-progress-track { border: 1px solid #000; }
+}

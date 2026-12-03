@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docagent.local/schemas/agents/analyzer.in.json",
+  "title": "Analyzer input",
+  "description": "Mission: turn one document version, or one evidence pack, into atomic claims. At least one source is required — an Analyzer with no document and no evidence has nothing to analyse and must not produce claims from the question alone. `field_keys` scopes the mission: the agent extracts what was asked for and reports the rest as missing rather than volunteering whatever it noticed.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "invocation":    { "$ref": "./_agent-envelope.json#/$defs/invocation" },
+    "document":      { "$ref": "./_agent-envelope.json#/$defs/documentRef" },
+    "document_ir":   { "$ref": "../document-ir.json", "description": "Inlined in-process only. The queue carries a reference; the IR itself never travels on the bus." },
+    "evidence_pack": { "$ref": "../evidence-pack.json" },
+    "subject":       { "$ref": "./_agent-envelope.json#/$defs/subject" },
+    "field_keys": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 200,
+      "uniqueItems": true,
+      "description": "What to look for. Every key must come back as a claim: extracted, inferred, or explicitly missing.",
+      "items": { "type": "string", "pattern": "^[a-z0-9_.]+$", "maxLength": 128 }
+    },
+    "page_range": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Optional page scope, for the per-file cap on a one-vCPU worker.",
+      "properties": {
+        "from_page": { "type": "integer", "minimum": 1 },
+        "to_page":   { "type": "integer", "minimum": 1 }
+      },
+      "required": ["from_page", "to_page"]
+    },
+    "allow_inference": { "type": "boolean", "default": false, "description": "False by default. When false the agent may return extracted and missing claims only — inference is opt-in, never a silent convenience." }
+  },
+  "required": ["invocation", "field_keys"],
+  "anyOf": [
+    { "required": ["document_ir"] },
+    { "required": ["evidence_pack"] }
+  ]
+}

@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docagent.local/schemas/finding.json",
+  "title": "Finding",
+  "description": "A typed problem the Auditor raised about a document or a corpus. `evidence` is required and non-empty: an accusation without a page and a block is not actionable and cannot be refuted. The suggested resolution is an i18n key, so a finding can be shown in any language and cannot smuggle generated prose into the UI as an instruction. Closing a finding needs a human review record — an agent never closes its own finding.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "finding_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "type": {
+      "type": "string",
+      "enum": [
+        "contradiction", "unsupported_statement", "missing_mandatory_field",
+        "inconsistent_amount", "inconsistent_date", "expired_validity",
+        "duplicate_clause", "unsigned_document", "illegible_page",
+        "outdated_reference", "incomplete_procedure", "policy_violation",
+        "formatting_defect", "other"
+      ]
+    },
+    "severity": { "type": "string", "enum": ["info", "low", "medium", "high", "critical"] },
+    "status":   { "type": "string", "enum": ["open", "acknowledged", "resolved", "dismissed", "false_positive"] },
+    "summary_key": { "type": "string", "pattern": "^[a-z0-9._]+$", "maxLength": 128, "description": "Catalogue key for the human-readable summary. Keeps the finding translatable and free of document content." },
+    "summary": { "type": "string", "maxLength": 1000, "description": "Optional prose detail derived from the document: personal data. Stored and displayed, never logged." },
+    "evidence": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "description": "Where the problem is. Required: a finding with no provenance cannot be checked or contested.",
+      "items": { "$ref": "./common/provenance.json" }
+    },
+    "claim_ids": { "type": "array", "uniqueItems": true, "maxItems": 32, "items": { "type": "string", "maxLength": 64 }, "description": "Claims that triggered the finding, so a reviewer sees whether it rests on extracted or inferred ground." },
+    "resolution_key": { "type": "string", "pattern": "^[a-z0-9._]+$", "maxLength": 128, "description": "Suggested fix, from the resolution catalogue. A suggestion only: it grants nothing and performs nothing." },
+    "resolution_note": { "type": "string", "maxLength": 1000, "description": "Reviewer note. Stored, never logged." },
+    "requires_human_review": { "type": "boolean", "description": "Set by policy. An agent may raise it to true; nothing in this schema can lower it." },
+    "confidence":  { "type": "number", "minimum": 0, "maximum": 1 },
+    "detected_by": { "type": "string", "enum": ["auditor", "verifier", "analyzer", "human", "rule"] },
+    "detected_at": { "type": "string", "format": "date-time" },
+    "review_record_id": { "type": "string", "minLength": 1, "maxLength": 64, "description": "Proof that a human decided. Required to leave the open/acknowledged states." },
+    "resolved_at": { "type": ["string", "null"], "format": "date-time" }
+  },
+  "required": ["finding_id", "type", "severity", "status", "summary_key", "evidence", "confidence", "detected_by", "detected_at"],
+  "allOf": [
+    {
+      "if": { "properties": { "status": { "enum": ["resolved", "dismissed", "false_positive"] } }, "required": ["status"] },
+      "then": { "required": ["review_record_id"] }
+    }
+  ]
+}

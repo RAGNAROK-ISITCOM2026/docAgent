@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docagent.local/queues/_queue-envelope.json",
+  "title": "Queue message envelope",
+  "description": "RabbitMQ carries REFERENCES ONLY. `additionalProperties: false` plus `not` guards below are the enforcement: a producer cannot add a content field without the schema rejecting it, so a review cannot be the only thing standing between a payload and a leak.",
+  "type": "object",
+  "$defs": {
+    "noContentFields": {
+      "description": "Field names that would carry document content, a prompt, a response or a person. Forbidden everywhere on the bus.",
+      "not": {
+        "anyOf": [
+          { "required": ["text"] }, { "required": ["content"] }, { "required": ["body"] },
+          { "required": ["excerpt"] }, { "required": ["passage"] }, { "required": ["passages"] },
+          { "required": ["prompt"] }, { "required": ["response"] }, { "required": ["completion"] },
+          { "required": ["question"] }, { "required": ["filename"] }, { "required": ["file_name"] },
+          { "required": ["email"] }, { "required": ["subject_text"] }, { "required": ["ocr_text"] }
+        ]
+      }
+    }
+  }
+}

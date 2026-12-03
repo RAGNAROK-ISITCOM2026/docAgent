@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docagent.local/queues/export.jobs.json",
+  "title": "docagent.export job message",
+  "allOf": [{ "$ref": "./_queue-envelope.json#/$defs/noContentFields" }],
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "identity":   { "$ref": "../schemas/common/identity.json" },
+    "result_ref": { "type": "string", "minLength": 1, "maxLength": 128, "description": "Reference to the validated, reviewed result. An unreviewed result is not exportable." },
+    "format":     { "type": "string", "enum": ["pdf", "docx", "json", "csv"] },
+    "settings": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "include_citations": { "type": "boolean", "description": "Default true; an export without provenance is not a DocAgent export." },
+        "locale":            { "type": "string", "pattern": "^[a-z]{2}(-[A-Z]{2})?$" },
+        "redact_sensitive":  { "type": "boolean" }
+      }
+    },
+    "review_record_id": { "type": "string", "minLength": 1, "maxLength": 64, "description": "Proof a human approved this result; required when policy imposes review." },
+    "attempt": { "type": "integer", "minimum": 1 }
+  },
+  "required": ["identity", "result_ref", "format", "attempt"]
+}

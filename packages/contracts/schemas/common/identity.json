@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docagent.local/schemas/common/identity.json",
+  "title": "Identity and correlation envelope",
+  "description": "Carried by every call and every event, for security and audit only. Never used to score a person.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "tenant_id":      { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_-]+$" },
+    "user_id":        { "type": "string", "minLength": 1, "maxLength": 64, "description": "Pseudonymous subject reference. Never an email address." },
+    "service_id":     { "type": "string", "minLength": 1, "maxLength": 64, "description": "Set instead of user_id for a machine caller." },
+    "job_id":         { "type": "string", "format": "uuid" },
+    "run_id":         { "type": "string", "format": "uuid" },
+    "correlation_id": { "type": "string", "minLength": 8, "maxLength": 64 },
+    "acl_version":    { "type": "string", "minLength": 1, "maxLength": 32, "description": "Part of every cache key; a stale ACL must miss the cache." }
+  },
+  "required": ["tenant_id", "correlation_id"],
+  "oneOf": [
+    { "required": ["user_id"],    "not": { "required": ["service_id"] } },
+    { "required": ["service_id"], "not": { "required": ["user_id"] } }
+  ]
+}

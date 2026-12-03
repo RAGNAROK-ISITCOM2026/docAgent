@@ -1,0 +1,85 @@
+# Build context = repo root for every image in infra/docker/.
+# Deny-by-default: a file reaches the build context only if it is re-included below.
+# Rationale: an allowlist is the only way to guarantee that a future secret, key, dump or
+# fixture added anywhere in the tree cannot silently enter a layer or the build cache.
+*
+
+# --- Application sources the Dockerfiles copy -------------------------------
+!apps/
+!packages/
+!services/
+
+# --- Workspace manifests and lockfiles (deterministic installs) -------------
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!tsconfig.json
+!tsconfig.base.json
+!pyproject.toml
+!uv.lock
+
+# --- Model artefacts for worker-ocr (operator-staged, verified at build) ----
+!vendor/models/
+!infra/docker/models/
+
+# --- Legal text shipped with the images -------------------------------------
+!LICENSE
+!LICENSE.md
+
+# --- Re-exclusions inside the included paths (junk, caches, build output) ---
+**/node_modules/
+**/.pnpm-store/
+**/.next/
+**/.turbo/
+**/.venv/
+**/venv/
+**/__pycache__/
+**/*.pyc
+**/*.pyo
+**/.pytest_cache/
+**/.ruff_cache/
+**/.mypy_cache/
+**/dist/
+**/build/
+**/coverage/
+**/.cache/
+**/*.log
+
+# --- Re-exclusions: never in a build context, even if re-included above -----
+# Secrets and credential material. Names only ever appear in docs; values live
+# in the external secret store.
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/*.crt
+**/id_rsa*
+**/credentials
+**/credentials.*
+**/*.ctmpl
+**/secrets/
+
+# Test fixtures and sample documents: real or synthetic document bytes must not
+# enter an image layer (privacy + image size).
+**/tests/fixtures/
+**/test-fixtures/
+**/__snapshots__/
+**/fixtures/
+evaluation/corpus/
+
+# Design sources and documentation are not build inputs.
+assets/
+docs/
+docagent.html
+README.md
+**/README.md
+.claude/
+.github/
+infra/compose/
+infra/env/
+infra/observability/
+infra/backup/
+scripts/
+db/

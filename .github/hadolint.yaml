@@ -1,0 +1,24 @@
+# hadolint configuration used by the ci.yml "hadolint" gate.
+# Rules are tightened, never loosened: an ignore entry needs a reason here.
+failure-threshold: warning
+
+trustedRegistries:
+  - docker.io
+  - ghcr.io
+
+# DL3007 (latest tag) and DL3006 (untagged FROM) must stay enabled: the
+# conventions require every base pinned name:tag@sha256:<digest>.
+ignored: []
+
+override:
+  error:
+    - DL3006  # untagged base image
+    - DL3007  # :latest base image
+    - DL3002  # last USER is root
+    - DL3020  # use COPY instead of ADD
+    - DL3004  # sudo in an image
+    - DL4006  # pipefail missing before a pipe in RUN
+    - DL3027  # apt instead of apt-get
+    - DL3009  # apt lists left in the layer
+    - DL3015  # --no-install-recommends missing
+    - DL3059  # consecutive RUN layers

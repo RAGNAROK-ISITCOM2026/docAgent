@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docagent.local/schemas/agents/analyzer.out.json",
+  "title": "Analyzer output",
+  "description": "Claims only, each already carrying its own provenance and its extracted/inferred/missing marker — see claim.json. `coverage` must account for every requested field key; a key that appears in neither the claims nor the counters is a silent omission, which is the failure mode this block exists to make visible.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "claims":   { "type": "array", "maxItems": 500, "items": { "$ref": "../claim.json" } },
+    "language": { "type": "string", "pattern": "^[a-z]{2}(-[A-Z]{2})?$" },
+    "coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "requested":      { "type": "integer", "minimum": 0 },
+        "extracted":      { "type": "integer", "minimum": 0 },
+        "inferred":       { "type": "integer", "minimum": 0 },
+        "missing":        { "type": "integer", "minimum": 0 },
+        "pages_examined": { "type": "integer", "minimum": 0 },
+        "pages_needing_review": { "type": "integer", "minimum": 0, "description": "Doubtful OCR pages touched. A claim drawn from one of these is never reported as certain." }
+      },
+      "required": ["requested", "extracted", "inferred", "missing"]
+    },
+    "outcome": { "$ref": "./_agent-envelope.json#/$defs/outcome" }
+  },
+  "required": ["claims", "coverage", "outcome"]
+}

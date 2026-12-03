@@ -1,0 +1,48 @@
+# Per-IP rate limits.
+#
+# BUILD DEPENDENCY: `rate_limit` is NOT part of standard Caddy. The edge-auth image must
+# be built with github.com/mholt/caddy-ratelimit (xcaddy). Without that module Caddy
+# fails to start with "unrecognized directive: rate_limit" - a hard, visible failure,
+# never a silent loss of the login rate limit. See infra/docker/edge-auth.Dockerfile.
+#
+# Key is {http.request.client_ip}, not remote.host: client_ip honours trusted_proxies, so
+# behind a CDN we limit the real caller instead of limiting the CDN's egress IP (which
+# would throttle every user at once). With no trusted proxy the two are identical.
+#
+# Limits are a starting point for an 8 GB / 4 vCPU host; tune against measured P95 and
+# record evidence in docs/runbooks/.
+
+# (rate_limit_login) - strict. Credential stuffing and MFA brute force target this path.
+(rate_limit_login) {
+	rate_limit {
+		zone edge_login {
+			key {http.request.client_ip}
+			# Budget from the shared env example. Default is deliberately tiny: a missing
+			# variable must not silently widen the login limit.
+			events {$EDGE_RATE_LIMIT_LOGIN_PER_MINUTE:10}
+			window 5m
+		}
+	}
+}
+
+# (rate_limit_api) - looser. Normal UI use issues many small calls per page.
+(rate_limit_api) {
+	rate_limit {
+		zone edge_api {
+			key {http.request.client_ip}
+			events {$EDGE_RATE_LIMIT_API_PER_MINUTE:120}
+			window 1m
+		}
+	}
+}
+
+# (rate_limit_web) - loosest. Static assets and document pages.
+(rate_limit_web) {
+	rate_limit {
+		zone edge_web {
+			key {http.request.client_ip}
+			events 300
+			window 1m
+		}
+	}
+}

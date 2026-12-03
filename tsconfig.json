@@ -1,0 +1,9 @@
+{
+  "// purpose": "Solution-style root: holds no sources of its own. Each workspace project is a separate tsconfig and is type-checked on its own; this file exists so editors and `tsc -b` can find them all.",
+  "extends": "./tsconfig.base.json",
+  "files": [],
+  "references": [
+    { "path": "./apps/web" },
+    { "path": "./packages/ui" }
+  ]
+}

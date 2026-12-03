@@ -1,0 +1,128 @@
+# Stage 3 of test -> build -> deploy, and the only entry point for a release.
+# Gating: `build` below *is* build.yml called as a reusable workflow, and
+# build.yml's own first job *is* ci.yml. One run graph, one commit SHA:
+#   test (ci.yml) -> build (build.yml) -> deploy (here)
+# Never triggered by pull_request.
+name: deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      reason:
+        description: 'Why this deploy is being run (recorded in the run log; no personal data).'
+        type: string
+        required: false
+        default: 'manual deploy'
+
+permissions:
+  contents: read
+
+concurrency:
+  # Never cancel a deploy in flight: a half-applied compose change is worse
+  # than a queued one.
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: build
+    uses: ./.github/workflows/build.yml
+    permissions:
+      contents: read
+      packages: write
+    with:
+      push: true
+
+  deploy:
+    name: deploy to production
+    needs: build
+    runs-on: [self-hosted, linux, x64, docagent-vps]
+    timeout-minutes: 30
+    # Required reviewer is configured on the GitHub Environment, not here:
+    # a human approves every production deploy.
+    environment:
+      name: production
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Refuse any fork or pull-request trigger
+        env:
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          set -Eeuo pipefail
+          case "$GITHUB_EVENT_NAME" in
+            pull_request|pull_request_target)
+              echo "::error::${GITHUB_EVENT_NAME} must never reach the self-hosted runner"
+              exit 1 ;;
+          esac
+          if [[ -n "${HEAD_REPO:-}" && "${HEAD_REPO}" != "${GITHUB_REPOSITORY}" ]]; then
+            echo "::error::head repository ${HEAD_REPO} is not ${GITHUB_REPOSITORY} — refusing"
+            exit 1
+          fi
+
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2 — TODO(pin): resolve with `gh api repos/actions/checkout/commits/v4.2.2 --jq .sha`
+        with:
+          persist-credentials: false
+
+      - name: Runner preflight (deploy mode)
+        run: scripts/runner/runner-preflight.sh --mode deploy --json
+
+      - name: Fetch the digest set produced by the build stage
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8 — TODO(pin): resolve with `gh api repos/actions/download-artifact/commits/v4.1.8 --jq .sha`
+        with:
+          name: ${{ needs.build.outputs.digest-artifact }}
+          path: ${{ runner.temp }}/deploy
+
+      - name: Log in to GHCR
+        env:
+          GHCR_USER: ${{ github.actor }}
+          GHCR_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -Eeuo pipefail
+          printf '%s' "$GHCR_PASSWORD" | docker login ghcr.io --username "$GHCR_USER" --password-stdin
+
+      - name: Deploy (pull by digest, up, wait healthy, smoke)
+        id: apply
+        env:
+          DOCAGENT_ENV_FILE: ${{ vars.DOCAGENT_ENV_FILE }}
+          EDGE_PUBLIC_HOSTNAME: ${{ vars.EDGE_PUBLIC_HOSTNAME }}
+          EDGE_PROXY: ${{ vars.EDGE_PROXY }}
+        run: |
+          set -Eeuo pipefail
+          scripts/deploy-stack.sh \
+            --target production \
+            --digests "${RUNNER_TEMP}/deploy/image-digests.json" \
+            --yes --json
+
+      # Any failure above — pull, up, health wait, or smoke — rolls the stack
+      # back to the digest set recorded before the switch, then fails the run.
+      - name: Automatic rollback
+        if: failure() && steps.apply.outcome != 'skipped'
+        env:
+          DOCAGENT_ENV_FILE: ${{ vars.DOCAGENT_ENV_FILE }}
+          EDGE_PUBLIC_HOSTNAME: ${{ vars.EDGE_PUBLIC_HOSTNAME }}
+          EDGE_PROXY: ${{ vars.EDGE_PROXY }}
+        run: |
+          set -Eeuo pipefail
+          echo "::error::deploy failed — rolling back to the previous digest set"
+          scripts/rollback-stack.sh --target production --yes --json
+
+      - name: Upload deployment record
+        if: always()
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0 — TODO(pin): resolve with `gh api repos/actions/upload-artifact/commits/v4.6.0 --jq .sha`
+        with:
+          name: deploy-record-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/deploy
+          if-no-files-found: warn
+          retention-days: 90
+
+      - name: Drop registry credentials
+        if: always()
+        run: docker logout ghcr.io || true

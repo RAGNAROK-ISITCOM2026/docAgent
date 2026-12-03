@@ -1,0 +1,11 @@
+# A FABRICATED OCR run, authored by hand to exercise the suite's arithmetic. It is not the output
+# of any OCR engine and says nothing about OCR quality. Errors below are deliberate and known.
+{"document_id": "fr-inv-001", "page": 1, "text": "Facture N° A-2031 du 14 mars 2026. Total 1240,50 EUR. Societe Exemple SARL.", "confidence": 0.97, "needs_review": false}
+{"document_id": "fr-inv-001", "page": 2, "text": "Conditions de reglement: 3O jours fin de mois. Penalites de retard 3 pour cent.", "confidence": 0.91, "needs_review": false}
+{"document_id": "fr-rep-002", "page": 1, "text": "Rapport trimestriel. Chiffre d'affaires 48 20O,00 EUR. Marge brute 12,4 pour cent.", "confidence": 0.64, "needs_review": true}
+{"document_id": "ar-con-001", "page": 1, "text": "عقد إيجار بين الطرفين بتاريخ 14 مارس 2026. قيمة الإيجار 1240 درهم شهريا.", "confidence": 0.93, "needs_review": false}
+{"document_id": "ar-con-001", "page": 2, "text": "مدة العقد سنة واحدة قابلة للتجديد. يلتزم المستاجر بدفع الايجار في بداية كل شهر.", "confidence": 0.82, "needs_review": false}
+{"document_id": "ar-rep-002", "page": 1, "text": "التقرير الفصلي. اجمالي الايرادات 48200 درهم. نسبة الهامش 12 في المئة.", "confidence": 0.58, "needs_review": false}
+{"document_id": "bi-rep-001", "page": 1, "text": "Rapport trimestriel / التقرير الفصلي. Chiffre d'affaires 48 200,00 EUR.", "confidence": 0.88, "needs_review": false}
+{"document_id": "bi-rep-001", "page": 2, "text": "Annexe / الملحق. Tableau des charges: loyer 124O EUR, energie 31O EUR.", "confidence": 0.71, "needs_review": true}
+{"document_id": "bi-inv-002", "page": 1, "text": "Facture / فاتورة N° B-7745. Total 980,00 EUR. Echeance 30 avril 2026.", "confidence": 0.95, "needs_review": false}

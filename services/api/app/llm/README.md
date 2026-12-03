@@ -88,6 +88,11 @@ Env var **names** only: `LLM_KEY_ENCRYPTION_KEY_REF`, `LLM_DEFAULT_TIMEOUT_SECON
 
 ## 4. Implementation plan
 
+> **Status (this change)** — implemented: `endpoints.py` (SSRF gate: HTTPS only, global-unicast
+> only, metadata refused, DNS re-resolved and pinned, redirects re-validated), `registry.py`,
+> `modes.py` (A/B/C with the platform key off by default), `gateway.py` (port + `resolve_target`
+> with no fallback), `router.py`. Not yet: `adapters/`, `keys.py`, breaker and cost persistence.
+
 ### P0
 - [ ] Registry schema with, per model: provider, model, version, capabilities, region, price, DPA
       reference, retention period, training usage, transfer mechanism — each with a verification

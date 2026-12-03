@@ -37,16 +37,23 @@ infra/
   docker/               # image build standards and hardening baseline
   observability/        # logs, metrics, traces, dashboards, log allowlist
   backup/               # backup scope, encryption, retention, restore drills
-  env/
-    api.env.example     # names only, no values
+  env/                  # variable NAMES only, never a value; one file per unit
+    api.env.example
     worker-ocr.env.example
-    worker-agent.env.example
+    worker-agent.env.example   # also used by worker-github-docs (profile github-docs)
     web.env.example
     edge-auth.env.example
+    data.env.example           # postgres, redis, rabbitmq, versitygw bootstrap credentials
+    observability.env.example  # alloy, plus the off-VPS checklist gate
   capacity/
     budget.md           # RAM/CPU allocation per unit, recomputed after each benchmark
     thresholds.md       # queue depth, back-pressure, quota values in force
 ```
+
+Not committed, generated at deploy time and **must be git-ignored**:
+`env/*.env` (rendered from the secret store by the operator) and `env/images.digests.env`
+(written by the CI build stage; see `compose/compose.prod.yaml`). There is no `.gitignore` in the
+repository yet.
 
 ## 3. Interfaces & contracts
 

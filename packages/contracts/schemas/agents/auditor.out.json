@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docagent.local/schemas/agents/auditor.out.json",
+  "title": "Auditor output",
+  "description": "Typed findings, each with evidence. An empty `findings` array with `checks_run` at zero is not a clean audit — it is an audit that did not happen, which is why both counters are required. `requires_human_review` can only be raised here; policy decides when review is mandatory and no auditor output can remove it.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "findings": { "type": "array", "maxItems": 500, "items": { "$ref": "../finding.json" } },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "checks_run":        { "type": "integer", "minimum": 0 },
+        "checks_skipped":    { "type": "integer", "minimum": 0, "description": "A skipped check is disclosed, never counted as passed." },
+        "critical":          { "type": "integer", "minimum": 0 },
+        "high":              { "type": "integer", "minimum": 0 },
+        "medium":            { "type": "integer", "minimum": 0 },
+        "low":               { "type": "integer", "minimum": 0 },
+        "info":              { "type": "integer", "minimum": 0 },
+        "claims_without_support": { "type": "integer", "minimum": 0 }
+      },
+      "required": ["checks_run", "checks_skipped"]
+    },
+    "requires_human_review": { "type": "boolean" },
+    "outcome": { "$ref": "./_agent-envelope.json#/$defs/outcome" }
+  },
+  "required": ["findings", "summary", "requires_human_review", "outcome"]
+}

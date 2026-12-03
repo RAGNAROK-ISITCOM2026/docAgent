@@ -27,31 +27,64 @@ registry verification are all scripts, because a rule that cannot be run is not 
 ```
 scripts/
   README.md                     # this file
-  bootstrap-local.sh            # install toolchains, create venv/node_modules, copy env examples, verify versions
-  stack-up.sh                   # bring up the compose stack with a chosen profile set, wait for healthy
-  stack-down.sh                 # stop the stack; volumes preserved unless --purge is passed
-  lint.sh                       # run formatters and linters across web, api and workers in check mode
-  typecheck.sh                  # run TypeScript and Python type checking across all packages
-  test-unit.sh                  # run unit test suites per package with coverage thresholds
-  test-integration.sh           # run integration tests against an ephemeral stack, then tear it down
-  test-security.sh              # run dependency audit, image scan and the hardening assertions
-  test-e2e.sh                   # run the upload -> OCR -> run -> review -> export user journey
-  migrate.sh                    # apply migrations to a target database, asserting a single head
-  migrate-new.sh                # scaffold a migration file with the required docstring declarations
-  migrate-check.sh              # verify pending migrations, naming, isolation proof and the privacy gate
-  seed-synthetic.sh             # load synthetic dev seeds; refuses to run against a production URL
-  ocr-benchmark.sh              # run the representative FR / MSA / bilingual corpus, report pages-per-minute, per-page duration, peak RSS, CER/WER
-  vps-capacity-probe.sh         # sample per-unit RSS, CPU, free system RAM and disk; assert the >= 1 GB floor
-  queue-backpressure-probe.sh   # push synthetic jobs to the queue threshold and assert the API refuses cleanly
-  log-leak-test.sh              # inject fictitious personal data through the pipeline, fail if it appears in logs, traces or metric labels
-  tenant-leak-test.sh           # attempt cross-tenant reads, retrievals, exports and approvals; fail if any succeeds
-  erasure-e2e-test.sh           # create a test document, request erasure, verify no trace remains in any active store
-  backup-run.sh                 # run the backup jobs for a chosen scope and verify archive integrity
-  restore-drill.sh              # restore into an isolated target, replay the erasure register, record the drill entry
-  provider-registry-verify.sh   # check each registered provider's endpoint, region, retention, training-use and activation record
-  cost-report.sh                # summarize provider spend per tenant against its configured budget
-  load-test.sh                  # multi-tenant load profile; publishes P50/P95/P99 and the saturation point
+  # --- CI gates (work today) -------------------------------------------------
+  ci-verify-hardening.sh        # container + workflow hardening baseline; 77 pass / 1 fail (pins)
+  ci-verify-env-examples.sh     # env examples carry NAMES only; 8/8 pass
+  # --- quality gates (exit 2 until ruff/mypy/pytest-cov are added) ----------
+  lint.sh                       # ruff format --check + ruff check, per package
+  typecheck.sh                  # mypy, per package, targets discovered from pytest config
+  test-unit.sh                  # pytest ONE PACKAGE PER INVOCATION; 0 collected = failure
+  test-integration.sh           # ephemeral stack, teardown from an EXIT trap even on failure
+  test-security.sh              # composes the two CI gates + pip-audit + trivy
+  test-e2e.sh                   # upload -> OCR -> run -> review -> export, 10-step journey
+  # --- stack lifecycle -------------------------------------------------------
+  bootstrap-local.sh            # toolchain check, .venv, locked deps, env templates (never overwrites)
+  stack-up.sh                   # compose up + wait healthy; observability overlay in every render
+  dev-stack.sh                  # WORKSTATION only: data services + identity edge as plain
+                                #   containers, then migrations. Not compose, not the VPS.
+  stack-down.sh                 # volumes preserved unless --purge --yes --target; production refused
+  deploy-stack.sh               # pull by digest, up -d, wait healthy, smoke
+  rollback-stack.sh             # restore the previous digest set and re-verify
+  smoke-test.sh                 # edge TLS, 80->443, /healthz, forged Remote-* denied, port surface
+  # --- schema and contracts --------------------------------------------------
+  migrate.sh                    # apply migrations; asserts a single head, never auto-merges
+  migrate-new.sh                # scaffold with the 8 declarations; TODO(personal-data) by default
+  migrate-check.sh              # single head, chain, naming, declarations + the privacy gate
+  seed-synthetic.sh             # synthetic seeds; target AND host allowlist, production absent
+  contracts-generate.sh         # generate from packages/contracts; --check proves drift unwritten
+  # --- privacy and isolation gates (P0, fail closed) -------------------------
+  log-leak-test.sh              # 6 canary classes over 12 sinks; reports field paths, never values
+  tenant-leak-test.sh           # 44 cross-tenant attacks over 8 surfaces
+  erasure-e2e-test.sh           # 15 stores, cross-checked against db/schema/erasure.md
+  # --- capacity and performance ---------------------------------------------
+  vps-capacity-probe.sh         # per-unit RSS/CPU/disk; asserts the >= 1 GB free-RAM floor
+  queue-backpressure-probe.sh   # refusal is the pass condition, not acceptance
+  ocr-benchmark.sh              # FR / MSA / bilingual corpus: pages/min, per-page, peak RSS, CER/WER
+  load-test.sh                  # multi-tenant profile; P50/P95/P99 and the saturation point
+  # --- backup, restore, providers -------------------------------------------
+  backup-run.sh                 # 5 scopes; an unverified archive is not a backup
+  restore-drill.sh              # isolated target only; replays the erasure register
+  provider-registry-verify.sh   # HTTPS only, private/metadata addresses refused, keys by NAME
+  cost-report.sh                # per-tenant spend; states plainly that it does not cap spend
+  # --- self-hosted runner ----------------------------------------------------
+  runner/
+    runner-preflight.sh         # --mode install|build|deploy; read-only
+    install-self-hosted-runner.sh  # pinned version + SHA-256 verified; never curl-pipe-to-shell
+    register-runner.sh          # ephemeral by default; token never a flag
+    unregister-runner.sh        # idempotent
+    github-runner@.service      # hardened systemd template, inside the VPS budget
+    README.md                   # operator steps, each with its verification
 ```
+
+**State: all 34 scripts are written; none has run against a real service.** Only the two
+`ci-verify-*` gates and `bootstrap-local.sh` do real work today. `test-unit.sh` really runs the
+suites (1345 passing) but then exits 2, because `pytest-cov` is absent and an unenforceable
+coverage floor is not a passed gate. Everything else exits **2** (missing prerequisite) or **3**
+(environment unavailable), naming the cause.
+
+**No script exits 0 because it could not run** — verified by invoking all 34. A green tick over
+an unexecuted gate is the one outcome worse than a red one, so the distinction between
+"failed" (1), "cannot run" (2/3) and "passed" (0) is load-bearing throughout.
 
 ## 3. Interfaces & contracts
 
@@ -96,6 +129,15 @@ Benchmark, probe and drill scripts append a dated record to the relevant log
 - [ ] Schedule periodic `restore-drill.sh` runs and keep the drill log current.
 
 ## 5. Rules & constraints
+
+- **Run `mypy` and `pytest` with the package as the working directory, never from the repo root.**
+  `mypy` reads its configuration from the cwd, so `mypy services/api` from the root logs
+  `Config File: Default`, drops `strict` and every `[[tool.mypy.overrides]]`, and reports phantom
+  errors (11 for `services/api`, where the authoritative run is clean). `pytest` has the mirror
+  problem: `services/shared` and `services/worker-agent` each ship a `tests/conftest.py`, and one
+  root invocation puts both on `sys.path` so `from conftest import ...` fails in whichever loses.
+  `typecheck.sh`, `lint.sh` and `test-unit.sh` all iterate per package for this reason — reproduce
+  a finding the way they run it before believing it.
 
 - **No destructive command without an explicit confirmation flag.** Anything that drops a
   database, deletes a volume, purges a queue, rewrites a backup or erases real data requires

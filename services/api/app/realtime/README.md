@@ -73,6 +73,11 @@ realtime/
 
 ## 4. Implementation plan
 
+> **Status (this change)** — implemented: `events.py` (AG-UI envelope that forbids content),
+> `authorization.py` (per-run checks, approval re-checked at approval time), `service.py`
+> (journal before fan-out, bounded resume), `ws_router.py`. Not yet: heartbeat, per-connection
+> back-pressure accounting, and the Redis subscriber.
+
 ### P0
 - [ ] Authenticate the handshake from trusted-proxy identity headers only; reject anonymous
       upgrades and log the attempt as a security event.

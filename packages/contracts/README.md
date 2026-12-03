@@ -48,19 +48,30 @@ packages/contracts/
     finding.json                  # typed finding, severity, evidence, suggested resolution, status
     execution-plan.json           # Decision Maker output: agents, order, reasons, review needed
     agents/
+      _agent-envelope.json        # invocation, imposed limits, usage, outcome, subject, section spec
       analyzer.in.json            # one in/out pair per agent, mission-scoped
       analyzer.out.json           # ...
+      auditor.in.json   auditor.out.json
+      editor.in.json    editor.out.json
+      verifier.in.json  verifier.out.json
+      structurer.in.json structurer.out.json
     export-manifest.json          # artifact ref, format, schema validation report, version
     agui-event.json               # run lifecycle events and client commands
   queues/
+    _queue-envelope.json          # shared noContentFields guard; the event stream applies it too
     ocr.jobs.json                 # references only: object_ref, document_id, version_id, ocr profile
     agent.runs.json               # run_id, plan ref, budgets
     export.jobs.json              # validated result ref, format, export settings
     privacy.erasure.json          # subject or document scope, per-store checklist
-  generated/
+  generated/                      # created by scripts/generate; absent until it has run once
     ts/                           # generated TypeScript types, committed, never edited by hand
     python/                       # generated Pydantic models, committed, never edited by hand
-  scripts/                        # generation and drift-check entry points
+  scripts/
+    generate                      # wraps ../../scripts/contracts-generate.sh; exit 2 on a missing generator
+    check-drift                   # same pass with --check; writes nothing, non-zero on any diff
+  tests/                          # structural tests over the contracts themselves
+  package.json                    # @docagent/contracts: home and exports of generated/ts
+  pyproject.toml                  # docagent-contracts: generated/python as the package body
 ```
 
 ## 3. Interfaces & contracts
@@ -93,25 +104,28 @@ schemas/*.json + openapi/api-v1.yaml     # hand-written, reviewed, versioned
 ## 4. Implementation plan
 
 ### P0
-- [ ] Create `VERSION` at `0.1.0` and the compatibility rules in this README's section 5.
-- [ ] Write `schemas/common/identity.json`, `error.json`, `provenance.json`.
-- [ ] Write `document-ir.json` with page, block, heading path, table, language and coordinates, plus
+- [x] Create `VERSION` (now `1.0.0`) and the compatibility rules in this README's section 5.
+- [x] Write `schemas/common/identity.json`, `error.json`, `provenance.json`.
+- [x] Write `document-ir.json` with page, block, heading path, table, language and coordinates, plus
       the `needs_review` page state for doubtful OCR.
-- [ ] Write `queues/ocr.jobs.json`, `export.jobs.json`, `privacy.erasure.json` — references only.
-- [ ] Write `openapi/api-v1.yaml` for upload, document read, run creation, SSE events and export.
-- [ ] Write `schemas/agui-event.json` for the P0 lifecycle events.
+- [x] Write `queues/ocr.jobs.json`, `export.jobs.json`, `privacy.erasure.json` — references only.
+- [x] Write `openapi/api-v1.yaml` for upload, document read, run creation, SSE events and export.
+- [x] Write `schemas/agui-event.json` for the P0 lifecycle events.
 - [ ] Add `scripts/generate` and `scripts/check-drift`; wire the drift check into CI as a blocking job.
+      Both entry points are written; the blocking CI job is not wired yet.
 - [ ] Add a CI job that rejects a hand edit under `generated/`.
 
 ### P1
-- [ ] Write `execution-plan.json`, `claim.json`, `finding.json`, `export-manifest.json`.
+- [x] Write `execution-plan.json`, `claim.json`, `finding.json`, `export-manifest.json`.
 - [ ] Write `schemas/agents/*.in.json` and `*.out.json` for Analyzer, Auditor, Editor, Verifier,
-      Structurer, Evaluator, plus the Human Reviewer decision shape.
-- [ ] Write `queues/agent.runs.json` with budget and limit fields.
+      Structurer, Evaluator, plus the Human Reviewer decision shape. Done for the first five;
+      Evaluator and the Human Reviewer decision shape are still open.
+- [x] Write `queues/agent.runs.json` with budget and limit fields.
 - [ ] Add the Tool Broker allowlist entry schema with strict argument validation.
 
 ### P2
-- [ ] Write `evidence-pack.json` and the retrieval request schema with the mandatory chunk metadata:
+- [ ] `evidence-pack.json` is written with the mandatory chunk metadata below; the retrieval
+      **request** schema is still open:
       `tenant_id`, `document_id`, `version_id`, `source_hash`, `page_number`, `block_id`,
       `heading_path`, `language`, `content_type`, `chunk_id`, ACL/corpus visibility, `created_at`,
       `embedding_model`, `embedding_version`, dimension, `embedding_provider`, sensitivity, expiry.

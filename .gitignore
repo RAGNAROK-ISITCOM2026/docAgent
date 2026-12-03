@@ -1,0 +1,69 @@
+# Secrets and runtime configuration
+# Compose reads env_file: ../env/<unit>.env — real values therefore land INSIDE the
+# working tree, beside the committed *.env.example templates. These rules are the only
+# thing between an operator filling one in and committing it. Keep the negations narrow.
+*.env
+!*.env.example
+infra/env/*.env
+!infra/env/*.env.example
+.env*
+!.env.example
+!**/.env.example
+
+# Keys, certificates and credential material — never committed, not even "for testing"
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+id_rsa*
+credentials*
+*.ctmpl.out
+
+# Tinyauth account source (the .example is committed, the real file is not)
+apps/edge-auth/tinyauth/users.yml
+apps/edge-auth/tinyauth/data/
+
+# Deploy state written by scripts/deploy-stack.sh
+/var/lib/docagent/
+current-digests.json
+digests*.json
+
+# Baked model artefacts: large, fetched at build time, verified against
+# infra/docker/models/*.sha256
+vendor/models/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+.coverage
+htmlcov/
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+dist/
+build/
+.turbo/
+*.tsbuildinfo
+.pnpm-store/
+
+# Tooling output
+coverage/
+sbom/
+*.sbom.json
+scan-report*.json
+.DS_Store
+*.swp
+*.log
+
+# Playwright E2E artifacts
+apps/web/test-results/
+apps/web/e2e-report/

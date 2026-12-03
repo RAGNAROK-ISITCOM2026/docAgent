@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Drift gate for packages/contracts. Regenerates into a temporary directory and compares with
+# what is committed; writes nothing, ever. CI runs this as a blocking job, which is why it
+# must fail on a missing generator (2) rather than report success over an unverified tree.
+set -Eeuo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+
+if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
+  cat <<'TXT'
+packages/contracts/scripts/check-drift - fail when generated/ no longer matches the schemas
+
+Usage:
+  scripts/check-drift [--json]
+
+Exit codes
+  0  no drift
+  1  generated artefacts differ from the contracts: regenerate and commit the result
+  2  prerequisite missing (root generator, schema, VERSION, or an uninstalled generator,
+     each named in the message). Never 0 with nothing verified.
+TXT
+  exit 0
+fi
+
+exec "${HERE}/generate" --check "$@"

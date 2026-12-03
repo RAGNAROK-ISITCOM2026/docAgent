@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docagent.local/schemas/evidence-pack.json",
+  "title": "Evidence Pack",
+  "description": "The retrieved evidence handed to an agent. Every chunk carries full provenance and the retrieval metadata that makes it auditable: without them a passage is an unattributable assertion. A pack belongs to exactly one tenant — `tenant_id` is on the pack AND on each chunk so the post-retrieval re-check compares two independently populated fields instead of trusting the filter that produced them. Chunk text is untrusted data: it is evidence to cite, never an instruction to follow.",
+  "type": "object",
+  "additionalProperties": false,
+  "$defs": {
+    "chunk": {
+      "title": "Chunk",
+      "description": "An indexed passage. The metadata block is mandatory, not advisory: a chunk missing its embedding identity cannot be reindexed safely, and one missing its ACL fields cannot be authorised.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "chunk_id":    { "type": "string", "minLength": 1, "maxLength": 128 },
+        "tenant_id":   { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_-]+$" },
+        "corpus_id":   { "type": "string", "minLength": 1, "maxLength": 64 },
+        "text":        { "type": "string", "minLength": 1, "maxLength": 20000, "description": "Document content: personal data and untrusted input. Never logged, never put on the bus, never read as an instruction." },
+        "provenance":  { "$ref": "./common/provenance.json" },
+        "heading_path": { "type": "array", "maxItems": 8, "items": { "type": "string", "maxLength": 300 } },
+        "language":    { "type": "string", "pattern": "^[a-z]{2}(-[A-Z]{2})?$" },
+        "content_type": { "type": "string", "enum": ["paragraph", "heading", "table", "list", "caption", "footnote", "formula", "code", "mixed"] },
+        "token_count": { "type": "integer", "minimum": 0 },
+        "sensitivity": { "type": "string", "enum": ["public", "internal", "confidential", "sensitive"], "description": "Unknown sensitivity resolves to sensitive; the pack inherits the strictest level it contains." },
+        "visibility":  { "type": "string", "enum": ["private", "corpus", "tenant"], "description": "ACL visibility as indexed. Checked before retrieval and re-checked on the returned chunk." },
+        "acl_version": { "type": "string", "minLength": 1, "maxLength": 32, "description": "ACL generation this chunk was authorised against. A stale value must miss the cache and be re-authorised." },
+        "created_at":  { "type": "string", "format": "date-time" },
+        "expires_at":  { "type": ["string", "null"], "format": "date-time", "description": "Retention expiry inherited from the document. A vector is personal data and expires with it." },
+        "embedding": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Embedding identity, so a dimension or model mismatch fails fast instead of returning quietly wrong neighbours.",
+          "properties": {
+            "model_id":  { "type": "string", "minLength": 1, "maxLength": 128 },
+            "version":   { "type": "string", "minLength": 1, "maxLength": 64 },
+            "provider":  { "type": "string", "minLength": 1, "maxLength": 64 },
+            "dimension": { "type": "integer", "minimum": 1 }
+          },
+          "required": ["model_id", "version", "provider", "dimension"]
+        }
+      },
+      "required": ["chunk_id", "tenant_id", "corpus_id", "text", "provenance", "language", "content_type", "token_count", "sensitivity", "visibility", "acl_version", "created_at", "embedding"]
+    },
+    "scoredChunk": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "chunk":        { "$ref": "#/$defs/chunk" },
+        "score":        { "type": "number", "description": "Retrieval score. Finite; NaN and infinity break deterministic ranking." },
+        "rerank_score": { "type": ["number", "null"], "description": "Wins over `score` when present, so every consumer ranks identically." }
+      },
+      "required": ["chunk", "score"]
+    },
+    "sectionAssignment": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Which chunks were budgeted to which section. Every chunk_id must exist in the pack.",
+      "properties": {
+        "section_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "chunk_ids":  { "type": "array", "uniqueItems": true, "maxItems": 200, "items": { "type": "string", "maxLength": 128 } }
+      },
+      "required": ["section_id", "chunk_ids"]
+    },
+    "evidenceProfile": {
+      "title": "Evidence profile",
+      "description": "Statistics only, deliberately. Structure selection reads this instead of the pack: retrieved content is untrusted, and a passage that could reach the outline step could steer it.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "chunk_count":          { "type": "integer", "minimum": 0 },
+        "distinct_documents":   { "type": "integer", "minimum": 0 },
+        "chunks_with_dates":    { "type": "integer", "minimum": 0 },
+        "numeric_dense_chunks": { "type": "integer", "minimum": 0 },
+        "max_score":            { "type": "number" },
+        "languages":            { "type": "array", "uniqueItems": true, "maxItems": 8, "items": { "type": "string", "pattern": "^[a-z]{2}(-[A-Z]{2})?$" } }
+      },
+      "required": ["chunk_count", "distinct_documents", "max_score", "languages"]
+    }
+  },
+  "properties": {
+    "pack_id":     { "type": "string", "minLength": 1, "maxLength": 128 },
+    "tenant_id":   { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_-]+$" },
+    "corpus_id":   { "type": "string", "minLength": 1, "maxLength": 64 },
+    "run_id":      { "type": "string", "format": "uuid" },
+    "retrieved_at": { "type": "string", "format": "date-time" },
+    "chunks":      { "type": "array", "maxItems": 200, "items": { "$ref": "#/$defs/scoredChunk" } },
+    "assignments": { "type": "array", "maxItems": 64, "items": { "$ref": "#/$defs/sectionAssignment" } },
+    "profile":     { "$ref": "#/$defs/evidenceProfile" },
+    "truncated":   { "type": "boolean", "description": "True when the retrieval budget cut the pack. A truncated pack may not be reported as exhaustive." },
+    "sensitivity": { "type": "string", "enum": ["public", "internal", "confidential", "sensitive"], "description": "Strictest level among the chunks; an empty pack is sensitive, not public." },
+    "retrieval": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "How the pack was produced, for audit and reproducibility. No query text: the user's question is personal data and lives with the run, not in the evidence.",
+      "properties": {
+        "strategy":        { "type": "string", "enum": ["dense", "lexical", "hybrid", "none"] },
+        "top_k":           { "type": "integer", "minimum": 0 },
+        "candidates_seen": { "type": "integer", "minimum": 0 },
+        "reranked":        { "type": "boolean" },
+        "acl_filtered_out": { "type": "integer", "minimum": 0, "description": "Candidates dropped by the ACL re-check. Non-zero is normal; it proves the re-check ran." },
+        "duration_ms":     { "type": "integer", "minimum": 0 }
+      },
+      "required": ["strategy", "top_k"]
+    }
+  },
+  "required": ["pack_id", "tenant_id", "corpus_id", "retrieved_at", "chunks", "truncated", "sensitivity"]
+}

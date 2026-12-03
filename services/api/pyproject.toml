@@ -1,0 +1,75 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "docagent-api"
+version = "0.1.0"
+description = "DocAgent API plane: public /api/v1 surface, policy, documents, privacy, realtime, LLM gateway"
+requires-python = ">=3.12"
+license = { text = "Proprietary" }
+# The domain layer (policy, context, caps, SSRF checks, log allowlist) needs pydantic and the
+# shared types only. fastapi/uvicorn are the transport and are confined to the router layer, so
+# the rules below stay testable — and enforceable — without a web framework installed.
+dependencies = [
+  "docagent-shared",
+  "pydantic>=2.7",
+]
+
+[project.optional-dependencies]
+http = ["fastapi>=0.115", "uvicorn[standard]>=0.30", "python-multipart>=0.0.9"]
+dev = ["pytest>=8.0"]
+
+[dependency-groups]
+dev = ["pytest>=8.0"]
+
+[tool.uv.sources]
+docagent-shared = { path = "../shared" }
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["app*"]
+exclude = ["tests*", "*.tests", "*.tests.*"]
+
+[tool.pytest.ini_options]
+# `../shared` is a development convenience until docagent-shared is installed; the image
+# installs it as a path dependency instead.
+pythonpath = [".", "../shared", "tests"]
+testpaths = ["tests"]
+addopts = "-q --import-mode=importlib"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+
+[tool.ruff.lint]
+# LoggerPort defines warn(), not stdlib logging.warning(). Ruff's autofix for this
+# rule renames calls to a method the protocol does not have.
+ignore = ["G010"]
+
+# fastapi is an optional extra (`[http]`): the domain layer must stay checkable and testable
+# without a web framework. Only the transport import is unresolvable, so only its stubs are
+# waived — never the errors in our own code.
+[[tool.mypy.overrides]]
+module = ["fastapi", "fastapi.*"]
+ignore_missing_imports = true
+
+# Consequence of the line above: with fastapi unresolved, `@router.get(...)` is an untyped
+# decorator, so strict mode reports every route function in these seven modules. The only
+# waived code is `untyped-decorator`; every other strict check still applies to them, and this
+# block is deleted once fastapi is installed in the checking environment.
+[[tool.mypy.overrides]]
+module = [
+  "app.api_v1",
+  "app.factory",
+  "app.documents.router",
+  "app.jobs.router",
+  "app.llm.router",
+  "app.privacy.router",
+  "app.realtime.ws_router",
+]
+disable_error_code = ["untyped-decorator"]

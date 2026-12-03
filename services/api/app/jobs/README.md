@@ -48,6 +48,10 @@ Schemas live in `packages/contracts/`.
 
 ## 4. Implementation plan
 
+> **Status (this change)** — implemented: `idempotency.py` (key, hash, replay, conflict),
+> `routing.py` (queues, caps, transitions), `schemas.py`, `service.py` (authorize -> quota ->
+> back-pressure -> row -> publish), `router.py`. Not yet: the real publisher and the DLQ path.
+
 ### P0
 - [ ] Job and run tables with explicit status transitions and a terminal-state guard
 - [ ] Idempotency key per `(tenant_id, operation, client_key)`, replaying the stored response

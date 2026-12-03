@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docagent.local/schemas/agents/structurer.in.json",
+  "title": "Structurer input",
+  "description": "Mission: choose the report outline. It sees the user's question and STATISTICS about the evidence — never a passage. That is the point of this schema: retrieved content is untrusted data, and a passage able to reach the outline step could steer the whole report. There is no field here for chunks, passages or document text, and the `noContentFields` guard shared with the queue bus enforces it.",
+  "type": "object",
+  "additionalProperties": false,
+  "allOf": [{ "$ref": "../../queues/_queue-envelope.json#/$defs/noContentFields" }],
+  "properties": {
+    "invocation":       { "$ref": "./_agent-envelope.json#/$defs/invocation" },
+    "subject":          { "$ref": "./_agent-envelope.json#/$defs/subject" },
+    "evidence_profile": { "$ref": "../evidence-pack.json#/$defs/evidenceProfile" },
+    "documents":        { "type": "array", "maxItems": 100, "items": { "$ref": "./_agent-envelope.json#/$defs/documentRef" } },
+    "available_templates": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "description": "The closed set it may choose from. A template absent from this list cannot be selected and cannot be invented.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "template_id": { "type": "string", "pattern": "^[a-z0-9._-]+$", "maxLength": 64 },
+          "intents":     { "type": "array", "maxItems": 16, "items": { "type": "string", "maxLength": 32 } },
+          "domains":     { "type": "array", "maxItems": 16, "items": { "type": "string", "maxLength": 32 } }
+        },
+        "required": ["template_id"]
+      }
+    },
+    "baseline_template_id": { "type": "string", "pattern": "^[a-z0-9._-]+$", "maxLength": 64, "description": "Used when subject confidence is low. Low confidence falls back; it never improvises an outline." }
+  },
+  "required": ["invocation", "subject", "evidence_profile", "available_templates", "baseline_template_id"]
+}

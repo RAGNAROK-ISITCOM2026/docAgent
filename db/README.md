@@ -82,20 +82,48 @@ privilege. `web` has no database credentials.
 ## 4. Implementation plan
 
 ### P0
-- [ ] Create tenancy, identity, documents, versions, `document_acl`, `document_sensitivity` and
-      `s3_object_pointers`.
-- [ ] Create `jobs`, `runs`, `run_events`, `exports`, `export_links`.
-- [ ] Create `audit_log` with pseudonymized actor identities and an append-only constraint.
-- [ ] Create `retention_policies`, `retention_purge_runs`, `rights_requests`,
-      `rights_request_steps` and `erasure_register` — in P0, before the first real document.
-- [ ] Create `legal_basis_per_document_type`; a corpus with no legal basis stays blocked in
-      quarantine (fail closed).
-- [ ] Put `tenant_id` on every tenant-scoped table; add the composite primary/unique keys and
-      foreign keys that make a cross-tenant reference impossible.
-- [ ] Write the canonical ACL predicate in `queries/acl.md` and route all reads through it.
-- [ ] Write the inter-tenant leak test suite: for every read path, assert tenant B cannot reach
-      tenant A's rows, including by guessed id, by join, and by aggregate count.
-- [ ] Size the connection pool small and document the arithmetic against the 8 GB budget.
+
+Revisions `0001_tenancy` … `0006_audit_log` exist under `migrations/versions/` and
+`scripts/migrate-check.sh --json --offline` passes. They have **not** been applied to a
+database yet: Alembic is not installed in this environment, so nothing below that needs a live
+instance is ticked. See `schema/overview.md` for what is deployed versus specified.
+
+- [x] Create tenancy and identity: `tenants`, `users`, `memberships` (`0001_tenancy`).
+      Divergence from the indicative names above: `users`/`memberships`, not
+      `app_users`/`user_roles` — reconciled in `schema/overview.md`.
+- [x] Create documents, versions and the Document IR block index: `documents`,
+      `document_versions`, `document_blocks` (`0002_documents`).
+- [x] Sensitivity and the storage pointer are **columns on `documents`**
+      (`sensitivity`, `storage_bucket`/`storage_key`/`storage_object_version`,
+      `content_sha256`) rather than the separate `document_sensitivity` and
+      `s3_object_pointers` tables sketched above: one row per document, one lock, one index.
+- [ ] `document_acl` — not built. Access is currently role-based through `memberships` plus the
+      sensitivity gate in `queries/acl.md`; a per-document ACL table arrives with sharing (P1)
+      and will carry its own isolation proof.
+- [x] Create `jobs`, `runs`, `run_events` (`0003_jobs_runs`), with an idempotency key, bounded
+      timeout, retry cap and an append-only journal.
+- [ ] `exports`, `export_links` — P1, with the export flow.
+- [x] Create `audit_log` with pseudonymized actor identities, no UPDATE, and a row removal that
+      is refused before the row's own generated `expires_at` (`0006_audit_log`).
+- [x] Create `retention_policies`, `retention_purge_runs` (`0005_retention`),
+      `rights_requests`, `rights_request_steps`, `erasure_register` (`0004_rights`) — before
+      the first real document, as required.
+- [x] Legal basis is enforced **per document**, not per document type: `documents.legal_basis`
+      and `documents.purpose` with a `CHECK` that they are set together, and the generated
+      column `is_processable` that is false without them or without a clean antivirus verdict.
+      A corpus with no legal basis therefore stays blocked (fail closed) with no separate
+      table to keep in sync. A `legal_basis_per_document_type` default table is P1.
+- [x] `tenant_id` on all sixteen tables, `NOT NULL`; composite unique keys and **composite**
+      foreign keys throughout, so a cross-tenant reference cannot be written.
+- [x] Row-level security `ENABLE`d and `FORCE`d on every table with a deny-by-default policy on
+      `docagent.tenant_id`, as the backstop behind the predicate (`schema/tenancy.md`).
+- [x] Write the canonical ACL predicate in `queries/acl.md`.
+- [ ] Route all reads through it in `services/api/` and assert it in that suite.
+- [x] Write the inter-tenant leak test matrix: 18 rows in `schema/tenancy.md`, with rows 1-11
+      implemented as SQL in `fixtures/synthetic/010_isolation_probe.sql`.
+- [ ] Execute that matrix against a live instance and record the evidence.
+- [x] Size the connection pool small and document the arithmetic: `queries/pool.md`
+      (24 connections, ~650 MB worst case inside the 1 GB share).
 - [ ] Confirm the data volume is on encrypted disk; without verified encryption at rest, no real
       document is accepted.
 

@@ -68,10 +68,16 @@ the rollback plan.
 ## 4. Implementation plan
 
 ### P0
-- [ ] Adopt Alembic as the migration tool; commit `alembic.ini` and `env.py` reading the database
-      URL by variable name.
-- [ ] Enforce a single head in CI; a second head fails the build.
-- [ ] Write migrations `0001`–`0006` covering the P0 domains.
+- [x] Adopt Alembic as the migration tool; `alembic.ini` and `env.py` are committed and the
+      database URL is resolved **by name at runtime**, with `lock_timeout` 5 s and
+      `statement_timeout` 15 min set on every migration session. Alembic itself is **not
+      installed in this environment**, so the chain has never been applied; the static gates
+      run with `scripts/migrate-check.sh --offline`.
+- [x] Enforce a single head in CI: `scripts/migrate-check.sh` asserts it statically, without a
+      database, and never auto-merges.
+- [x] Write migrations `0001`–`0006` covering the P0 domains. Final names:
+      `0001_tenancy`, `0002_documents`, `0003_jobs_runs`, `0004_rights`, `0005_retention`,
+      `0006_audit_log` — revision id equals the file stem, as the gate requires.
 - [ ] Add the CI check that every tenant-scoped table created or altered has `tenant_id`,
       a composite constraint preventing cross-tenant references, and an index leading with
       `tenant_id`.
@@ -79,9 +85,13 @@ the rollback plan.
       same change must touch `db/schema/retention.md` and `db/schema/erasure.md`, or the build fails.
 - [ ] Add the inter-tenant leak test to the post-migration test run, so a schema change cannot
       silently open a read path.
-- [ ] Write `rollback/plan-template.md` and require a filled plan in every pull request.
-- [ ] Build synthetic seeds for dev and deterministic fixtures for test; add a CI check that no
-      seed file contains a real document, a real email, or a real name.
+- [x] Write `rollback/plan-template.md` and require a filled plan in every pull request. Each
+      of the six revisions also carries its own rollback plan in its docstring, and two of them
+      (`0004_rights`, `0006_audit_log`) **refuse to downgrade** while evidence exists.
+- [x] Build synthetic seeds for dev and deterministic fixtures for test:
+      `db/fixtures/synthetic/` (two fictitious tenants, `.invalid` contact points, hand-written
+      uuids, hashes that are byte patterns).
+- [ ] Add the CI seed-purity check that rejects any value outside the reserved domains.
 
 ### P1
 - [ ] Practise expand/contract on the first live change: add `findings.severity` as nullable,

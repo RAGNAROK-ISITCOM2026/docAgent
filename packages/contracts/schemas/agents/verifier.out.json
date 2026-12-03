@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docagent.local/schemas/agents/verifier.out.json",
+  "title": "Verifier output",
+  "description": "A verdict per claim plus a verdict for the section. The verifier may DEMOTE — supported to partial, partial to unsupported, anything to contradicted — and it may never promote: there is no field here that rewrites a claim's `support`, so an inferred claim cannot be laundered into an extracted one at the last step. Every non-supported verdict carries a reason key, and every verdict carries the provenance it was checked against.",
+  "type": "object",
+  "additionalProperties": false,
+  "$defs": {
+    "claimVerdict": {
+      "type": "object",
+      "additionalProperties": false,
+      "allOf": [{
+        "description": "No `support` field: a verdict judges a claim, it never relabels how the claim was obtained.",
+        "not": { "anyOf": [{ "required": ["support"] }, { "required": ["inference_basis"] }] }
+      }],
+      "properties": {
+        "claim_id":   { "type": "string", "minLength": 1, "maxLength": 64 },
+        "verdict":    { "type": "string", "enum": ["supported", "partial", "unsupported", "contradicted"] },
+        "citations":  { "type": "array", "maxItems": 32, "items": { "$ref": "../common/provenance.json" }, "description": "What the verdict was checked against." },
+        "reason_key": { "type": "string", "pattern": "^[a-z0-9._]+$", "maxLength": 128 },
+        "confidence": { "type": "number", "minimum": 0, "maximum": 1 }
+      },
+      "required": ["claim_id", "verdict", "confidence"]
+    }
+  },
+  "properties": {
+    "section_id":     { "type": "string", "minLength": 1, "maxLength": 64 },
+    "section_status": { "type": "string", "enum": ["supported", "partial", "unsupported"] },
+    "verdicts":       { "type": "array", "minItems": 1, "maxItems": 200, "items": { "$ref": "#/$defs/claimVerdict" } },
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "supported":    { "type": "integer", "minimum": 0 },
+        "partial":      { "type": "integer", "minimum": 0 },
+        "unsupported":  { "type": "integer", "minimum": 0 },
+        "contradicted": { "type": "integer", "minimum": 0 },
+        "uncited_sentences": { "type": "integer", "minimum": 0, "description": "Sentences with no reachable citation. Counted, never rewritten away." }
+      },
+      "required": ["supported", "partial", "unsupported", "contradicted"]
+    },
+    "requires_human_review": { "type": "boolean", "description": "Raised when anything is contradicted or uncited. Only raised here, never lowered." },
+    "outcome": { "$ref": "./_agent-envelope.json#/$defs/outcome" }
+  },
+  "required": ["section_id", "section_status", "verdicts", "counts", "requires_human_review", "outcome"]
+}

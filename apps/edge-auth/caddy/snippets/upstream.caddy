@@ -1,0 +1,41 @@
+# Upstream proxy defaults.
+#
+# Caddy sets X-Forwarded-For / -Proto / -Host itself on reverse_proxy, after
+# (strip_client_identity) removed the client's attempt at the same headers, so downstream
+# units see values derived from the real connection only.
+
+# (proxy_request) - ordinary request/response traffic (web, API).
+(proxy_request) {
+	header_up X-Request-Id {http.request.header.X-Request-Id}
+	transport http {
+		dial_timeout 3s
+		response_header_timeout 60s
+		read_timeout 120s
+		write_timeout 120s
+	}
+}
+
+# (proxy_stream) - long-lived AG-UI event stream and WebSocket.
+# flush_interval -1 disables response buffering: with buffering on, streamed tokens and
+# progress events would arrive in batches and the UI would look frozen. Caddy performs
+# the WebSocket upgrade automatically; no manual Upgrade/Connection handling is needed.
+(proxy_stream) {
+	header_up X-Request-Id {http.request.header.X-Request-Id}
+	flush_interval -1
+	transport http {
+		dial_timeout 3s
+		read_timeout 1h
+		write_timeout 1h
+	}
+}
+
+# (upload_limit) - caps the request body. EDGE_MAX_BODY_SIZE is expressed in PLAIN BYTES
+# so the exact same value also parses in Nginx's client_max_body_size (Caddy would accept
+# "25MB", Nginx would not; Nginx would accept "25m", Caddy would not). Must stay aligned
+# with the tenant upload quota enforced by the API. Exceeding it yields 413 via
+# (typed_errors).
+(upload_limit) {
+	request_body {
+		max_size {$EDGE_MAX_BODY_SIZE:26214400}
+	}
+}

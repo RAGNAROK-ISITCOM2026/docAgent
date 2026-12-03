@@ -1,0 +1,128 @@
+# Production override. Images by DIGEST only; never a moving tag, never a local build.
+#
+#   docker compose -f compose.yaml -f compose.observability.yaml -f compose.prod.yaml \
+#     --env-file ../env/images.digests.env pull
+#   docker compose -f compose.yaml -f compose.observability.yaml -f compose.prod.yaml \
+#     --env-file ../env/images.digests.env up -d --no-build
+#
+# `--no-build` matters: compose.yaml carries a build: block so CI can build, and this file cannot
+# unset it. Passing --build in production would replace a reviewed digest with whatever the
+# working tree happens to contain.
+#
+# STATUS: specified, NOT deployed. No digest has been produced; no deploy has run.
+#
+# DIGEST INJECTION -- the contract with CI.
+# The build stage pushes each image by digest to GHCR and writes ONE file as a job artifact:
+#     infra/env/images.digests.env     (generated, never committed, must be git-ignored)
+# containing exactly these interpolation variables, one KEY=value per line:
+#     GHCR_OWNER                       lowercased ${{ github.repository_owner }}
+#     WEB_IMAGE_DIGEST                 sha256:...
+#     API_IMAGE_DIGEST                 sha256:...
+#     WORKER_OCR_IMAGE_DIGEST          sha256:...
+#     WORKER_AGENT_IMAGE_DIGEST        sha256:...
+#     EDGE_AUTH_IMAGE_DIGEST           sha256:...  digest of the SELECTED proxy variant
+#     EDGE_PROXY                       caddy | nginx -- must match the built variant
+#     POSTGRES_IMAGE                   name:tag@sha256:...   from infra/docker/pins.lock
+#     REDIS_IMAGE                      name:tag@sha256:...
+#     RABBITMQ_IMAGE                   name:tag@sha256:...
+#     VERSITYGW_IMAGE                  name:tag@sha256:...
+#     TINYAUTH_IMAGE                   name:tag@sha256:...
+#     ALLOY_IMAGE                      name:tag@sha256:...
+#     QDRANT_IMAGE                     name:tag@sha256:...   (profile qdrant only)
+# Every variable below uses the ${VAR:?message} form: a missing digest aborts the deploy with a
+# named error instead of silently falling back to a tag. ROLLBACK is therefore the same command
+# with the previous run's images.digests.env.
+
+name: docagent
+
+# json-file with rotation, so a log flood cannot fill the disk the stores live on. No logging
+# driver that needs the Docker socket, and no syslog socket mounted from the host.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  edge-auth:
+    # The repository name carries the proxy variant, because caddy and nginx are two separate
+    # images from two Dockerfile targets -- not one image with a runtime switch.
+    image: ghcr.io/${GHCR_OWNER:?set GHCR_OWNER in images.digests.env}/docagent-edge-auth-${EDGE_PROXY:-caddy}@${EDGE_AUTH_IMAGE_DIGEST:?set EDGE_AUTH_IMAGE_DIGEST in images.digests.env}
+    pull_policy: always
+    logging: *logging
+    environment:
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+
+  tinyauth:
+    image: ${TINYAUTH_IMAGE:?set TINYAUTH_IMAGE from infra/docker/pins.lock}
+    pull_policy: always
+    logging: *logging
+
+  web:
+    image: ghcr.io/${GHCR_OWNER:?set GHCR_OWNER in images.digests.env}/docagent-web@${WEB_IMAGE_DIGEST:?set WEB_IMAGE_DIGEST in images.digests.env}
+    pull_policy: always
+    logging: *logging
+    environment:
+      NODE_ENV: production
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+
+  api:
+    image: ghcr.io/${GHCR_OWNER:?set GHCR_OWNER in images.digests.env}/docagent-api@${API_IMAGE_DIGEST:?set API_IMAGE_DIGEST in images.digests.env}
+    pull_policy: always
+    logging: *logging
+    environment:
+      APP_ENV: production
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      # Privacy logging is not a toggle in production. The api must refuse to start if a
+      # configuration asks it to log content, prompts, filenames or identifiers.
+      PRIVACY_LOG_REDACTION: enforced
+
+  migrations:
+    image: ghcr.io/${GHCR_OWNER:?set GHCR_OWNER in images.digests.env}/docagent-api@${API_IMAGE_DIGEST:?set API_IMAGE_DIGEST in images.digests.env}
+    pull_policy: always
+    logging: *logging
+    environment:
+      APP_ENV: production
+
+  worker-ocr:
+    image: ghcr.io/${GHCR_OWNER:?set GHCR_OWNER in images.digests.env}/docagent-worker-ocr@${WORKER_OCR_IMAGE_DIGEST:?set WORKER_OCR_IMAGE_DIGEST in images.digests.env}
+    pull_policy: always
+    logging: *logging
+    environment:
+      APP_ENV: production
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      PRIVACY_LOG_REDACTION: enforced
+
+  worker-agent:
+    image: ghcr.io/${GHCR_OWNER:?set GHCR_OWNER in images.digests.env}/docagent-worker-agent@${WORKER_AGENT_IMAGE_DIGEST:?set WORKER_AGENT_IMAGE_DIGEST in images.digests.env}
+    pull_policy: always
+    logging: *logging
+    environment:
+      APP_ENV: production
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      PRIVACY_LOG_REDACTION: enforced
+
+  postgres:
+    image: ${POSTGRES_IMAGE:?set POSTGRES_IMAGE from infra/docker/pins.lock}
+    pull_policy: always
+    logging: *logging
+
+  redis:
+    image: ${REDIS_IMAGE:?set REDIS_IMAGE from infra/docker/pins.lock}
+    pull_policy: always
+    logging: *logging
+
+  rabbitmq:
+    image: ${RABBITMQ_IMAGE:?set RABBITMQ_IMAGE from infra/docker/pins.lock}
+    pull_policy: always
+    logging: *logging
+
+  versitygw:
+    image: ${VERSITYGW_IMAGE:?set VERSITYGW_IMAGE from infra/docker/pins.lock}
+    pull_policy: always
+    logging: *logging
+
+  alloy:
+    image: ${ALLOY_IMAGE:?set ALLOY_IMAGE from infra/docker/pins.lock}
+    pull_policy: always
+    logging: *logging

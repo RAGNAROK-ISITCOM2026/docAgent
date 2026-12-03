@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docagent.local/schemas/export-manifest.json",
+  "title": "Export manifest",
+  "description": "What was exported, from which version, validated how, and approved by whom. The manifest describes the artifact; it is not the artifact and never embeds it. `download` describes a short-lived, user-bound, revocable reference — there is no field for a durable or shareable URL, because an export link that outlives its authorisation is an uncontrolled copy. A manifest whose validation failed or whose review is missing is not exportable: the schema requires the evidence of both.",
+  "type": "object",
+  "additionalProperties": false,
+  "$defs": {
+    "validationIssue": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Field NAMES and pointers only. Echoing the offending value here would copy document content into a manifest that travels further than the document.",
+      "properties": {
+        "code":    { "type": "string", "pattern": "^[a-z_]+$", "maxLength": 64 },
+        "pointer": { "type": "string", "maxLength": 256, "description": "JSON Pointer into the exported result." },
+        "count":   { "type": "integer", "minimum": 1 }
+      },
+      "required": ["code", "pointer"]
+    }
+  },
+  "properties": {
+    "manifest_id":      { "type": "string", "minLength": 1, "maxLength": 64 },
+    "tenant_id":        { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_-]+$" },
+    "run_id":           { "type": "string", "format": "uuid" },
+    "contract_version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$", "description": "packages/contracts VERSION the result was validated against, so an old export stays interpretable." },
+    "format":           { "type": "string", "enum": ["pdf", "docx", "json", "csv"] },
+    "artifact_ref":     { "type": "string", "minLength": 1, "maxLength": 512, "description": "Object storage key. Never a presigned URL: a URL stored in a manifest is a credential stored in a manifest." },
+    "content_hash":     { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$", "description": "Hash of the produced bytes. Lets a recipient prove the file was not altered after approval." },
+    "byte_size":        { "type": "integer", "minimum": 0 },
+    "locale":           { "type": "string", "pattern": "^[a-z]{2}(-[A-Z]{2})?$" },
+    "redacted":         { "type": "boolean", "description": "True when sensitive spans were removed for this audience." },
+    "include_citations": { "type": "boolean", "description": "An export without provenance is not a DocAgent export; false is a deliberate, recorded choice." },
+    "sources": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 500,
+      "description": "Exact document versions the export rests on. Required: an export that cannot name its sources cannot be re-verified when a document changes.",
+      "items": { "$ref": "./common/provenance.json" }
+    },
+    "section_count":    { "type": "integer", "minimum": 0 },
+    "citation_count":   { "type": "integer", "minimum": 0 },
+    "unsupported_section_ids": { "type": "array", "maxItems": 64, "items": { "type": "string", "maxLength": 64 }, "description": "Sections exported without sufficient evidence. Disclosed, never dropped from the manifest to make an export look clean." },
+    "validation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schema_id":   { "type": "string", "minLength": 1, "maxLength": 256, "description": "$id of the schema the result was checked against." },
+        "valid":       { "type": "boolean" },
+        "error_count": { "type": "integer", "minimum": 0 },
+        "issues":      { "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/validationIssue" } },
+        "validated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["schema_id", "valid", "error_count", "validated_at"]
+    },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Proof a human approved. Recorded by reference: the reviewer is a pseudonymous id, never a name or an email.",
+      "properties": {
+        "review_record_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "decision":         { "type": "string", "enum": ["approve", "reject", "request_changes"] },
+        "reviewer_id":      { "type": "string", "minLength": 1, "maxLength": 64 },
+        "decided_at":       { "type": "string", "format": "date-time" }
+      },
+      "required": ["review_record_id", "decision", "reviewer_id", "decided_at"]
+    },
+    "download": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Reference to a short-lived, user-bound, revocable download. No URL, no token, no bearer value: the API mints one per request against this reference.",
+      "properties": {
+        "reference":    { "type": "string", "minLength": 1, "maxLength": 128 },
+        "expires_at":   { "type": "string", "format": "date-time" },
+        "bound_user_id": { "type": "string", "minLength": 1, "maxLength": 64, "description": "Only this subject may redeem it. An unbound link is a public link." },
+        "revoked":      { "type": "boolean" },
+        "max_downloads": { "type": "integer", "minimum": 1 }
+      },
+      "required": ["reference", "expires_at", "bound_user_id", "revoked"]
+    },
+    "exported_at": { "type": "string", "format": "date-time" },
+    "expires_at":  { "type": ["string", "null"], "format": "date-time", "description": "Retention of the artifact itself. Null only for a format the tenant retention table declares permanent." }
+  },
+  "required": ["manifest_id", "tenant_id", "run_id", "contract_version", "format", "artifact_ref", "content_hash", "byte_size", "sources", "validation", "review", "exported_at"]
+}

@@ -36,39 +36,65 @@ This README is the index for the four shipped subgraphs plus one optional extens
 - Erasure, rectification, limitation execution — `../api/app/privacy/`.
 - WebSocket fan-out to browsers — `../api/app/realtime/`.
 
-## 2. Planned structure
+## 2. Structure
+
+Shipped today — the subject-driven report library (**P2**, library only: no process, no network,
+every external dependency behind an injected port). P0 is not done, so none of this is deployed.
+
+```
+worker-agent/
+  pyproject.toml           # docagent-worker-agent; pydantic + docagent-shared; langgraph extra
+  conftest.py              # shared pytest fakes and builders for every module below
+  orchestrator/            # supervisor graph + Decision Maker -- see orchestrator/README.md
+    __init__.py  decision.py  state.py  nodes.py  graph.py  errors.py  entrypoint.py
+    tests/conftest.py  test_decision.py  test_graph.py  test_state.py
+    # pipeline: analyse_subject -> retrieve -> profile_evidence -> select_structure
+    #           -> refine_section_evidence -> plan_section_evidence -> render_report
+    #           -> review_gate   (the last three are structural, not plan steps)
+  rag/                     # see rag/README.md
+    chunking.py  embeddings.py  retrieval.py  filters.py  reranking.py  budget.py  evidence.py
+    tests/
+  agents/
+    structurer/            # see agents/structurer/README.md
+      subject.py  selector.py  adapt.py
+      templates/registry.py  templates/definitions.py
+      lexicons/fr.py  lexicons/ar.py  lexicons/en.py
+      tests/
+  export/                  # see export/README.md
+    report.py  citations.py
+    tests/
+  tests/                   # cross-module suite: pipeline, degradation, inter-tenant isolation
+    corpus.py  pipeline.py  probes.py  test_pipeline_end_to_end.py
+```
+
+Entry points, by owner module (the contract nine modules import):
+
+| Module | Public entry points |
+| --- | --- |
+| `orchestrator` | `build_graph()`, `DecisionMaker`, `SupervisorState`, `RunLimits`, `Ports` |
+| `rag` | `chunk_document()`, `embed_chunks()`, `retrieve()`, `build_filters()`, `assert_tenant_isolation()`, `rerank()`, `apply_budget()`, `build_evidence_pack()`, `profile_evidence()` |
+| `agents.structurer` | `analyse_subject()`, `select_structure()`, `adapt_to_evidence()`, `resolve_template()`, `get_template()`, `TEMPLATE_REGISTRY`, `lexicons.resolve_query_terms()` |
+| `export` | `render_report()`, `collect_citations()` |
+
+Still specified, not built — the P1 run plane:
 
 ```
 worker-agent/
   consumer.py              # RabbitMQ consumer for run commands, ack/nack, DLQ
   runner.py                # run bootstrap: state init, budget, deadline, teardown
-  scheduler/
-    slots.py               # named slots: cpu_heavy, llm_io, retrieval, export
-    limits.py              # per-run and per-tenant concurrency caps
-    backpressure.py        # refuse/defer when queue depth or RAM margin is breached
-  budget/
-    accounting.py          # token, cost, wall-clock and node-count counters
-    guards.py              # hard stop when a budget is exhausted, typed failure
-  broker/
-    registry.py            # tool allowlist per agent role
-    invoker.py             # strict schema in/out, timeout, audit record
-  state/
-    store.py               # checkpoint persistence (PostgreSQL), versioned state
-    retention.py           # purge checkpoints 7 days after run end
-  orchestrator/            # see orchestrator/README.md
-  agents/                  # see agents/README.md
-  rag/                     # see rag/README.md
-  export/                  # see export/README.md
-  github_docs/             # see github_docs/README.md (disabled by default)
-  observability/
-    events.py              # AG-UI event emission, ids only
-    metrics.py             # route accuracy, retries, abandon rate, cost per run
-  tests/
-    test_lifecycle.py      # nine steps, ordering, cancellation
-    test_concurrency.py    # heavy-task cap respected under load
-    test_budget.py         # budget exhaustion fails the run cleanly
-    test_broker.py         # tool outside the allowlist is refused
+  scheduler/               # slots.py, limits.py, backpressure.py
+  budget/                  # accounting.py, guards.py
+  broker/                  # registry.py (tool allowlist per role), invoker.py
+  state/                   # store.py (checkpoints in PostgreSQL), retention.py (7-day purge)
+  orchestrator/            # edges.py, supervisor/, decision_maker/, retention/
+  agents/                  # base/, analyzer.py, auditor.py, editor.py, verifier.py, ...
+  github_docs/             # optional P3 subgraph, disabled by default
+  observability/           # events.py (AG-UI, ids only), metrics.py
 ```
+
+The console script `docagent-worker-agent` (used as the image `CMD`) validates its configuration
+and exits with a config error: there is no run consumer yet, and pretending otherwise would fake a
+working worker.
 
 ## 3. Interfaces & contracts
 

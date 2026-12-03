@@ -31,17 +31,27 @@ runner in `harness/`.
 ```
 evaluation/
   README.md                  # this file
-  metrics/
+  metrics/                   # NOT BUILT
     ocr.md                   # CER, WER, read quality, critical-field exact match, tables, needs_review
     llm.md                   # schema validity, task completion, latency, tokens, errors, fallback, cost
     rag.md                   # context precision/recall, hit rate, MRR/NDCG, citation accuracy, Faithfulness
     agentic.md               # goal accuracy, tool-call accuracy, route accuracy, retries, abandon, override
-  roles.md                   # RAGAS / Faithfulness / NLI / business rules / human review, and their limits
-  reporting.md               # what a published score must carry; the per-document-type breakdown
-  baselines/                 # one file per suite: current baseline, threshold, date, config hash
-  datasets/                  # the annotated corpus (see its own README)
-  harness/                   # the runner, validators, gates (see its own README)
+  roles.md                   # NOT BUILT - the roles table currently lives in section 5 below
+  reporting.md               # NOT BUILT - the reporting rule currently lives in section 5 below
+  baselines/                 # BUILT - one file per METRIC, not per suite (see its own README)
+  datasets/                  # BUILT (contract + one synthetic dataset; see its own README)
+  harness/                   # BUILT in part (see its own README)
 ```
+
+Baselines are one file per **metric**, not per suite: a suite file would hold several numbers with
+different directions and different thresholds, and the first one to be relaxed would take the
+others with it.
+
+Machine-read files under `evaluation/` are **JSON or JSONL, not YAML**. PyYAML is not in the
+project venv and the harness may not add a dependency, so the planned `registry.yaml` and
+`MANIFEST.yaml` became `MANIFEST.schema.json` and `MANIFEST.json`. Suite definitions are still
+planned as YAML in `harness/README.md`; whichever lands, it must be parseable with the standard
+library.
 
 ## 3. Interfaces & contracts
 
@@ -63,13 +73,21 @@ evaluation/
 
 ### P0
 - [ ] Write `metrics/ocr.md`: CER, WER, read quality, exact match on critical fields, table
-      structure score, and the share of pages set to `needs_review`.
+      structure score, and the share of pages set to `needs_review`. CER, WER, the page-confidence
+      distribution and the three `needs_review` rates are now **defined in code and in
+      `harness/ocr_quality/README.md` §3**; this file still needs the prose definitions for read
+      quality, critical-field exact match and table structure.
 - [ ] Write `reporting.md`: every score carries model, version, prompt, configuration and document
-      type; a score without them is not publishable.
+      type; a score without them is not publishable. The required fields are enumerated in
+      `baselines/README.md` §3 in the meantime.
 - [ ] Write `roles.md` with the table in section 5.
-- [ ] Create `baselines/` with the OCR suite baseline file and its regression threshold.
+- [x] Create `baselines/` — **15 metric files, every one reading `unmeasured`**, plus
+      `unit-coverage.md` with the floor deliberately unset. No regression threshold is recorded,
+      because a threshold without a baseline is a guess with authority.
 - [ ] Define the three non-functional suites that `harness/` must run: inter-tenant leak, log leak
-      with injected fake personal data, end-to-end erasure.
+      with injected fake personal data, end-to-end erasure. Two exist as pytest suites under
+      `../services/worker-agent/tests/`; **end-to-end erasure is implemented nowhere** and must
+      not be reported as passing.
 
 ### P1
 - [ ] Write `metrics/llm.md`: schema validity rate, task completion, latency P50/P95/P99, token
@@ -144,7 +162,11 @@ French, Modern Standard Arabic and bilingual corpora here.
 ## 7. Related
 
 - [datasets/](./datasets/) — the annotated FR / MSA / bilingual corpus and its rules
+- [baselines/](./baselines/) — one file per metric; every system baseline is `unmeasured`
 - [harness/](./harness/) — the runner, validators, gates and result storage
+- [harness/ocr_quality/](./harness/ocr_quality/) — CER/WER, confidence, `needs_review`
+- [harness/rag_quality/](./harness/rag_quality/) — hit rate, MRR/NDCG, citations, abstention
+- [harness/agent_quality/](./harness/agent_quality/) — outcomes, retries, broker, override
 - [../docs/contracts/](../docs/contracts/) — the contracts whose validity is measured (spec 12)
 - [../docs/compliance/](../docs/compliance/) — legal basis for any corpus derived from real data
 - [../docs/architecture/](../docs/architecture/) — the capacity model these measurements feed

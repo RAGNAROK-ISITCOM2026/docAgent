@@ -1,0 +1,143 @@
+# Hardened systemd template for one self-hosted GitHub Actions runner instance.
+#
+# %i is the install instance created by install-self-hosted-runner.sh --instance
+# (default: gh-runner), so the unit is enabled as: github-runner@gh-runner.
+#
+# Installed to /etc/systemd/system/github-runner@.service by install-self-hosted-runner.sh.
+# Enable it only AFTER runbook 15 step 4 (fork-PR approval and repository scope) is done.
+
+[Unit]
+Description=GitHub Actions self-hosted runner (%i)
+Documentation=https://github.com/actions/runner
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+
+# --- identity ---------------------------------------------------------------
+# Never root. A job on a root runner owns the host, and this host holds tenant documents.
+User=gh-runner
+Group=gh-runner
+
+WorkingDirectory=/opt/github-runner/%i
+ExecStart=/opt/github-runner/%i/run.sh
+
+# --- restart policy ---------------------------------------------------------
+# An ephemeral runner exits 0 after exactly one job, by design. Restarting it automatically
+# would be wrong: the registration is consumed, so run.sh would come straight back up with no
+# credentials and spin. Restart only on an abnormal exit, and rate-limit that too.
+#
+# Consequence, stated plainly: after each job the unit goes inactive and the next job needs a
+# fresh registration (register-runner.sh). That is the cost of one-job-per-registration. If you
+# want it continuous, drive re-registration from a timer or an ephemeral-runner controller --
+# do NOT switch to Restart=always with a persistent registration to make the symptom go away.
+Restart=on-failure
+RestartSec=30s
+StartLimitIntervalSec=600
+StartLimitBurst=3
+
+# Give a running job time to finish before SIGKILL; the runner handles SIGTERM itself.
+KillMode=process
+KillSignal=SIGTERM
+TimeoutStopSec=5min
+
+# --- resource caps: the VPS budget -----------------------------------------
+# infra/capacity/budget.md section 1: 8192 MB host, 6592 MB committed to the stack, a hard floor
+# of 1024 MB free => 576 MB of real headroom. The runner agent gets 512 MB of that.
+#
+# MemoryHigh throttles and reclaims before MemoryMax OOM-kills, so a heavy job degrades instead
+# of dying mid-step.
+#
+# IMPORTANT, and the most misread line in this file: these caps bound the runner AGENT and its
+# direct children. They do NOT bound an image build. With rootless Docker, BuildKit runs under
+# the user's own dockerd service, in a different cgroup, so `docker buildx build` is not
+# accounted here. Cap the build too, or the budget is theatre:
+#   - put a matching MemoryMax/CPUQuota on the rootless docker user unit, and/or
+#   - pass --memory to the build, and/or
+#   - move image builds off the VPS (infra/README.md section 5 contemplates exactly this).
+MemoryHigh=384M
+MemoryMax=512M
+MemorySwapMax=0
+
+# 100% of one core out of four. CPU priority belongs to the API plane; a build must never make
+# the API unresponsive. CPUWeight is below the default 100 so that under contention the stack
+# wins and the build simply takes longer.
+CPUQuota=100%
+CPUWeight=20
+IOWeight=20
+
+# Concurrency 1: one runner instance, and a tight process ceiling so a runaway build cannot
+# fork-bomb the host. Raise only with a measured reason.
+TasksMax=256
+LimitNOFILE=8192
+
+# The runner is the most expendable thing on this box. If the kernel must choose, it dies before
+# postgres or the API.
+OOMScoreAdjust=800
+OOMPolicy=continue
+
+# --- hardening --------------------------------------------------------------
+# A job is untrusted code by definition. These are the limits that still hold when the workflow
+# is hostile.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+RemoveIPC=yes
+
+# ProtectSystem=strict makes the whole filesystem read-only; name the two paths that must not be.
+# Nothing else on this host is writable by the runner - not /etc, not another unit's data, not a
+# tenant volume.
+ReadWritePaths=/opt/github-runner/%i
+ReadWritePaths=/var/lib/github-runner/%i
+
+# The runner needs no capability at all: it is a .NET process that polls an HTTPS queue.
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+# IPv4/IPv6 plus the local socket family for the rootless Docker/BuildKit socket. No AF_PACKET,
+# so a job cannot sniff or forge frames on the host network.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @obsolete @mount @reboot @swap @raw-io @module
+SystemCallArchitectures=native
+SystemCallErrorNumber=EPERM
+
+# Deliberately NOT set here, with the reason:
+#   PrivateDevices=yes   - breaks rootless Docker's access to /dev/fuse (fuse-overlayfs).
+#   PrivateNetwork=yes   - the runner must reach api.github.com; it would never pick up a job.
+#   ProtectSystem=full   - weaker than strict; strict is what we want.
+#   IPAddressAllow/Deny  - egress allow-listing belongs at the host firewall, not here:
+#                          GitHub's address ranges change and a stale list fails confusingly.
+
+# --- environment ------------------------------------------------------------
+# Rootless Docker's socket lives under the user's runtime dir. If you use a BuildKit socket
+# instead, set BUILDKIT_HOST here and leave DOCKER_HOST unset.
+# These are read by runner-preflight.sh --mode build to decide whether a build can run at all.
+#
+# %U is the numeric uid of User= above, resolved by systemd at start.
+Environment=HOME=/var/lib/github-runner/%i
+Environment=XDG_RUNTIME_DIR=/run/user/%U
+Environment=DOCKER_HOST=unix:///run/user/%U/docker.sock
+
+# NEVER put a token, a registration secret or a provider API key in this file or in a drop-in.
+# /etc/systemd/system is world-readable, and `systemctl show` prints Environment= verbatim.
+# Registration happens out of band, via register-runner.sh, which reads the token from a prompt
+# or a named environment variable at run time.
+
+[Install]
+WantedBy=multi-user.target

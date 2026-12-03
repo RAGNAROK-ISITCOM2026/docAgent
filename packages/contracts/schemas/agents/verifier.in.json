@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docagent.local/schemas/agents/verifier.in.json",
+  "title": "Verifier input",
+  "description": "Mission: check that a rendered section says only what its claims and citations support. It receives the section as written plus the claims it was built from; both are needed, because verification compares them. The verifier is the last gate before a human, so its input carries no ruleset to reinterpret and no option to relax a threshold.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "invocation":   { "$ref": "./_agent-envelope.json#/$defs/invocation" },
+    "section_id":   { "type": "string", "minLength": 1, "maxLength": 64 },
+    "body":         { "type": "string", "minLength": 1, "maxLength": 50000, "description": "The rendered prose to verify: personal data, never logged." },
+    "citations":    { "type": "array", "maxItems": 200, "items": { "$ref": "../common/provenance.json" } },
+    "claims":       { "type": "array", "minItems": 1, "maxItems": 200, "items": { "$ref": "../claim.json" } },
+    "evidence_pack": { "$ref": "../evidence-pack.json", "description": "The passages the claims cite, so support can be checked against the source and not against the model's memory." },
+    "min_confidence": { "type": "number", "minimum": 0, "maximum": 1, "description": "Threshold below which a claim is reported unsupported. Supplied by policy; the verifier cannot move it." }
+  },
+  "required": ["invocation", "section_id", "body", "claims"]
+}

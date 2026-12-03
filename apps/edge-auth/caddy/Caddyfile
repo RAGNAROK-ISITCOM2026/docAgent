@@ -1,0 +1,215 @@
+# DocAgent edge-auth - Caddy implementation (DEFAULT, EDGE_PROXY=caddy)
+#
+# The single public door. Terminates TLS, asks Tinyauth who the caller is, strips every
+# identity header the client sent, and forwards inward with a fixed allowlist.
+#
+# Contract parity: apps/edge-auth/nginx/ implements the SAME contract. Any behavioural
+# change here must be mirrored there, or an operator switching EDGE_PROXY silently
+# changes the security posture.
+#
+# NOT YET VALIDATED against a running stack or a real certificate.
+
+{
+	# Fail closed on configuration: EDGE_PUBLIC_HOSTNAME and EDGE_ACME_EMAIL have no
+	# default. If they are unset Caddy refuses to start rather than serving on a wrong
+	# name or registering an ACME account without a contact.
+	email {$EDGE_ACME_EMAIL}
+
+	# Unprivileged ports, so cap_drop:[ALL] survives a public HTTPS listener. Compose
+	# publishes 443->8443 and 80->8080. Set explicitly to match EXPOSE in
+	# infra/docker/edge-auth.Dockerfile.
+	http_port 8080
+	https_port 8443
+
+	# Caddy's automatic redirect would emit `https://host:8443/` because it uses the
+	# configured https_port - correct inside the container, wrong for the client behind the
+	# port mapping. The redirect is therefore written by hand on the :8080 site below,
+	# targeting the literal public hostname with no port. Certificate management stays ON;
+	# only the generated redirect routes are disabled.
+	auto_https disable_redirects
+
+	# The admin API can rewrite the running configuration and read certificates. It is
+	# unnecessary at runtime (config comes from this file) so it is off, not merely bound
+	# to loopback. This also removes the default /metrics endpoint - metrics are served on
+	# the private listener below instead.
+	admin off
+
+	# rate_limit comes from github.com/mholt/caddy-ratelimit. If the image was built
+	# without it, Caddy fails here with "unknown directive" - loudly, never silently
+	# dropping the login rate limit.
+	order rate_limit before basicauth
+
+	servers {
+		# h3 is deliberately absent. The deployment contract publishes 443/tcp only; HTTP/3
+		# would need 443/udp published, widening the public surface.
+		protocols h1 h2
+
+		# Reject a request whose Host does not match the TLS SNI. Prevents routing a
+		# request to a different site than the one the certificate was issued for.
+		strict_sni_host on
+
+		# THE RISK: anything listed here is believed when it says "the client is X.X.X.X"
+		# via X-Forwarded-For. Trust 0.0.0.0/0 and any caller can forge their own IP -
+		# defeating the per-IP rate limit and poisoning access logs and abuse analysis.
+		# edge-auth is normally internet-facing with nothing in front, so the default
+		# trusts loopback ONLY. Set EDGE_TRUSTED_PROXY_CIDR only when a CDN or load
+		# balancer really terminates in front, and record the decision in
+		# policy/trusted-proxies.md.
+		trusted_proxies static {$EDGE_TRUSTED_PROXY_CIDR:127.0.0.1/32}
+		client_ip_headers X-Forwarded-For
+	}
+
+	# Runtime/error log. Structured so alloy can parse it; carries no request payload.
+	log {
+		output stdout
+		format json
+		level INFO
+	}
+}
+
+# Snippet definitions. Imported before first use; see snippets/ for the rationale of each.
+import snippets/*.caddy
+
+# ---------------------------------------------------------------------------------------
+# Port 8080 - health probe and the HTTP->HTTPS redirect. Nothing else is served here.
+#
+# /healthz lives here because that is what the image's HEALTHCHECK probes
+# (http://127.0.0.1:8080/healthz). It is deliberately NOT on the HTTPS site and NOT behind
+# forward_auth: a probe that needs a session would make the container restart-loop the
+# moment Tinyauth hiccups. It answers a literal "ok" and discloses nothing else.
+#
+# The redirect targets the LITERAL public hostname, never {host}: {host} comes from the
+# client, and reflecting it would turn this into an open redirect to an attacker's domain.
+# No port in the target, because the client talks to 443.
+#
+# A POST arriving in clear text has already leaked its body, so 301 (start again over TLS)
+# rather than 308 (replay the body). HSTS stops it happening twice.
+#
+# This site declares no `log` directive, so it produces no access log - Caddy access
+# logging is opt-in per site. A health probe every 30s would otherwise bury real traffic.
+#
+# TODO(verify): confirm Caddy still serves /.well-known/acme-challenge/* on this port with
+# `auto_https disable_redirects` and a catch-all handler defined here. If it does not, the
+# fallback is TLS-ALPN-01, which works unchanged because the host publishes 443.
+# ---------------------------------------------------------------------------------------
+http://:8080 {
+	handle /healthz {
+		respond "ok" 200
+	}
+
+	handle {
+		redir https://{$EDGE_PUBLIC_HOSTNAME}{uri} 301
+	}
+}
+
+# ---------------------------------------------------------------------------------------
+# Port 9113 - metrics. Never published in compose, so reachable only from
+# docagent-internal. No `log` directive, so no access log.
+# ---------------------------------------------------------------------------------------
+:9113 {
+	# TODO(verify): confirm the `metrics` directive is available in the pinned Caddy
+	# version with `admin off`; alloy scrapes http://edge-auth:9113/metrics.
+	handle /metrics {
+		metrics
+	}
+
+	handle {
+		respond 404
+	}
+}
+
+# ---------------------------------------------------------------------------------------
+# Public site, on https_port (8443 -> published as 443).
+#
+# A request whose Host is not EDGE_PUBLIC_HOSTNAME matches no site and gets a bare 404,
+# and no certificate is issued for it.
+# ---------------------------------------------------------------------------------------
+{$EDGE_PUBLIC_HOSTNAME} {
+	# Swap to `import tls_operator_cert` to use EDGE_TLS_CERT_PATH/EDGE_TLS_KEY_PATH
+	# instead of ACME. Exactly one TLS import may be active.
+	import tls_acme
+
+	import access_log_privacy_safe
+	import security_headers
+	import typed_errors
+
+	# -----------------------------------------------------------------------------------
+	# Tinyauth login UI and session endpoints. Unauthenticated BY NECESSITY - this is
+	# where a user without a session lands - therefore the strictest rate limit.
+	#
+	# TODO(verify): Tinyauth must be configured to know it is served under the /auth base
+	# path (its APP_URL must include it), otherwise its own asset and form links 404. If
+	# the pinned version has no base-path support, move it to a dedicated hostname rather
+	# than rewriting its HTML here.
+	# -----------------------------------------------------------------------------------
+	handle /auth/* {
+		route {
+			import strip_client_identity
+			import seed_correlation_id
+			import rate_limit_login
+			import no_store
+
+			reverse_proxy {$TINYAUTH_UPSTREAM_URL} {
+				import proxy_request
+			}
+		}
+	}
+
+	# -----------------------------------------------------------------------------------
+	# API. Authenticated, body-capped, uncached.
+	# -----------------------------------------------------------------------------------
+	handle /api/v1/* {
+		route {
+			# ORDER IS THE SECURITY PROPERTY. Strip first, so the forward-auth sub-request
+			# below cannot see a client-forged Remote-User. Then authorize. Only then may
+			# the request reach the API.
+			import strip_client_identity
+			import seed_correlation_id
+			import rate_limit_api
+			import upload_limit
+			import no_store
+
+			import forward_auth_api
+
+			reverse_proxy {$API_UPSTREAM_URL} {
+				import proxy_request
+			}
+		}
+	}
+
+	# -----------------------------------------------------------------------------------
+	# Realtime / AG-UI event stream. Authenticated once at upgrade time.
+	# -----------------------------------------------------------------------------------
+	handle /ws/* {
+		route {
+			import strip_client_identity
+			import seed_correlation_id
+			import rate_limit_api
+			import no_store
+
+			import forward_auth_api
+
+			reverse_proxy {$REALTIME_UPSTREAM_URL} {
+				import proxy_stream
+			}
+		}
+	}
+
+	# -----------------------------------------------------------------------------------
+	# Web (Next.js + BFF). Catch-all: this is the product surface.
+	# -----------------------------------------------------------------------------------
+	handle {
+		route {
+			import strip_client_identity
+			import seed_correlation_id
+			import rate_limit_web
+			import upload_limit
+
+			import forward_auth_browser
+
+			reverse_proxy {$WEB_UPSTREAM_URL} {
+				import proxy_request
+			}
+		}
+	}
+}

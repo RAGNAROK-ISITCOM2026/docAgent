@@ -1,0 +1,101 @@
+# Tinyauth session and MFA policy - DocAgent edge-auth.
+#
+# SCOPE OF THIS FILE. It is the reviewed source of truth for the *policy values* of the
+# identity edge. Tinyauth is configured primarily through environment variables, so an
+# operator or the compose unit maps each key below to the matching variable; the variable
+# NAMES are given inline. This file is version-controlled so a change to session lifetime
+# or MFA scope is a reviewable diff rather than an edit to a .env nobody reads.
+#
+# TODO(verify): confirm against the PINNED Tinyauth version which of these keys it reads
+# from a config file and which only from the environment, and record the version plus the
+# evidence in policy/mfa-requirements.md. Until that is done, treat every key here as
+# "intended", not "enforced".
+#
+# NO SECRET VALUE APPEARS IN THIS FILE OR MAY EVER BE ADDED TO IT.
+
+app:
+  # Public origin. Must include the /auth base path, because the reverse proxy serves
+  # Tinyauth under /auth/ - without it, Tinyauth emits asset and form links at the domain
+  # root and its own login page breaks.
+  # env: EDGE_PUBLIC_HOSTNAME (+ the /auth path)
+  url: "https://${EDGE_PUBLIC_HOSTNAME}/auth"
+
+  # Tinyauth listens on the private network only. It is never published; the only way in
+  # is through edge-auth.
+  address: "0.0.0.0"
+  port: 3000
+
+  # Trusted only from the proxy network. Same risk as the proxy's own trusted_proxies:
+  # believe the wrong source and the login rate limit and lockout counters can be evaded.
+  # env: EDGE_TRUSTED_PROXY_CIDR
+  trusted_proxies: "${EDGE_TRUSTED_PROXY_CIDR}"
+
+session:
+  # Signing key. Injected from the secret store at runtime; it is NOT stored here, in any
+  # .env committed to this repository, or in an image layer. Rotating it invalidates every
+  # session, which is the intended behaviour of the revocation runbook.
+  # env: TINYAUTH_SESSION_SECRET
+  secret_env: TINYAUTH_SESSION_SECRET
+
+  # Finite lifetime, enforced server-side. A document-intelligence console holds sensitive
+  # corpora on screen; a day-long session on a shared machine is an access-control hole.
+  # env: TINYAUTH_SESSION_TTL_MINUTES
+  ttl_minutes_env: TINYAUTH_SESSION_TTL_MINUTES
+
+  # No "remember me" by default. A persistent cookie survives the browser, the user and
+  # the offboarding, and makes the revocation runbook unverifiable.
+  remember_me: false
+
+  cookie:
+    # Transport-only. Without Secure the cookie would be sent over the port-80 redirect.
+    secure: true
+    # Unreadable from JavaScript, so an XSS in the web unit cannot exfiltrate the session.
+    http_only: true
+    # Lax, not None: None would allow the cookie on cross-site requests, which combined
+    # with a state-changing endpoint is CSRF. Lax still survives top-level navigation from
+    # the login redirect.
+    same_site: "lax"
+    # Host-scoped, NOT domain-scoped. A domain cookie would be sent to every subdomain,
+    # including anything an operator later parks there.
+    host_only: true
+    path: "/"
+
+  # Session store on the encrypted volume (`tinyauth-db`). Sessions are personal data:
+  # they appear in the retention and erasure tables, and account deletion must remove the
+  # account AND all of its sessions - see policy/session-revocation.md.
+  # env: TINYAUTH_DB_PATH
+  db_path_env: TINYAUTH_DB_PATH
+
+mfa:
+  # TOTP is mandatory for the two administrative roles. FAIL CLOSED: if the pinned
+  # Tinyauth version cannot enforce a second factor for these groups, the admin surface
+  # stays closed rather than shipping single-factor admin access.
+  # env: TINYAUTH_MFA_REQUIRED_GROUPS
+  required_groups_env: TINYAUTH_MFA_REQUIRED_GROUPS
+  required_groups:
+    - platform_admin
+    - tenant_admin
+  method: totp
+  # A user in a required group who has not enrolled cannot complete login. Enrolment is a
+  # provisioning step, not an optional prompt the user can dismiss forever.
+  enforce_before_first_access: true
+
+login:
+  # Defence in depth behind the proxy's per-IP limit: this counter is per ACCOUNT, so
+  # spraying one password across many IPs still trips it.
+  max_attempts: 5
+  lockout_minutes: 15
+
+  # No self-service registration, no password reset by email, no OAuth provider. Accounts
+  # are provisioned by an administrator (see users.yml.example). Every one of those
+  # features is an unauthenticated, internet-facing code path and an email-delivery
+  # dependency this unit does not need.
+  allow_self_registration: false
+  oauth_providers: []
+
+privacy:
+  # Tinyauth is inside the trust boundary but is still subject to the project log rules:
+  # no password, no session value, no email address, no document reference in its logs.
+  # TODO(verify): confirm what the pinned version logs on a failed login - if it writes the
+  # submitted username at info level, the log level must be raised and the finding recorded.
+  log_level: warn

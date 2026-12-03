@@ -1,0 +1,63 @@
+# Alloy collector, on-VPS, always included in the operator invocation.
+#
+# STATUS: specified, NOT deployed.
+#
+# Consequence of "no Docker socket, no sensitive host mount": this collector CANNOT read
+# container stdout and CANNOT read /proc or the cgroup tree. Therefore:
+#   - services export logs, metrics and traces to Alloy over OTLP (they do not rely on stdout
+#     scraping); container stdout stays available to the operator via `docker logs` only;
+#   - host metrics (free system RAM, per-unit RSS, disk growth) are collected by a host-level
+#     systemd collector outside this stack, not by this container.
+# Both statements are enforced by the absence of a socket or host mount below.
+#
+# Telemetry export is fail-open at the application level: a collector outage must degrade
+# observability, never the API. Nothing in this file is a depends_on of api.
+
+name: docagent
+
+services:
+  alloy:
+    image: ${ALLOY_IMAGE:-grafana/alloy:v1.10.0} # TODO(pin) record digest in infra/docker/pins.lock
+    user: "473:473" # TODO(verify) against the pinned image
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    init: true
+    env_file: ["../env/observability.env"]
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      - /etc/alloy/config.alloy
+    volumes:
+      # Owned by infra/observability/. Read-only; a missing file must fail, not be created.
+      - type: bind
+        source: ../observability/alloy/config.alloy
+        target: /etc/alloy/config.alloy
+        read_only: true
+        bind: { create_host_path: false }
+    tmpfs:
+      # The WAL is deliberately ephemeral: buffering telemetry across a restart is not worth a
+      # persistent volume that would then need its own retention and erasure entry.
+      - /tmp:size=16m,mode=1777,noexec,nosuid,nodev
+      - /var/lib/alloy/data:size=64m,mode=0770,uid=473,gid=473,noexec,nosuid,nodev
+    mem_limit: 192m
+    mem_reservation: 64m
+    memswap_limit: 192m
+    cpus: 0.25
+    cpu_shares: 128 # lowest share in the stack: telemetry never competes with the API
+    pids_limit: 128
+    oom_score_adj: 800 # first to be killed; losing telemetry beats losing the API
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-T", "3", "-O", "/dev/null", "http://127.0.0.1:12345/-/ready"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    # Internal only by default: a local collector has no reason to leave the VPS.
+    # compose.obs-external.yaml adds docagent-egress, gated on the off-VPS checklist.
+    networks: [docagent-internal]
+
+# No top-level networks: block. Overlays are never used alone; docagent-internal is defined once,
+# in compose.yaml, so a merge cannot redefine or accidentally externalize it.

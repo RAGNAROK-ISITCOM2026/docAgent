@@ -1,0 +1,10 @@
+# A FABRICATED retrieval run. Hand-authored to exercise hit rate, MRR, NDCG, citation accuracy
+# and both halves of abstention. It is not the output of any retriever.
+{"query_id": "q-001", "k": 5, "retrieved_chunk_ids": ["fr-inv-001:p1:c0", "fr-inv-001:p2:c0", "bi-inv-002:p1:c0"], "citations": ["fr-inv-001:p1:c0"], "answered": true, "insufficient_evidence": false}
+{"query_id": "q-002", "k": 5, "retrieved_chunk_ids": ["fr-inv-001:p1:c0", "fr-inv-001:p2:c0"], "citations": ["fr-inv-001:p2:c0"], "answered": true, "insufficient_evidence": false}
+{"query_id": "q-003", "k": 5, "retrieved_chunk_ids": ["bi-rep-001:p1:c0", "ar-rep-002:p1:c0", "fr-rep-002:p1:c0"], "citations": ["fr-rep-002:p1:c0"], "answered": true, "insufficient_evidence": false}
+{"query_id": "q-004", "k": 5, "retrieved_chunk_ids": ["ar-con-001:p1:c0", "ar-con-001:p2:c0"], "citations": ["ar-con-001:p1:c0"], "answered": true, "insufficient_evidence": false}
+{"query_id": "q-005", "k": 5, "retrieved_chunk_ids": ["ar-con-001:p1:c0", "ar-con-001:p2:c0"], "citations": ["ar-con-001:p2:c0", "ar-rep-002:p1:c0"], "answered": true, "insufficient_evidence": false}
+{"query_id": "q-006", "k": 5, "retrieved_chunk_ids": ["bi-rep-001:p1:c0", "fr-rep-002:p1:c0"], "citations": [], "answered": false, "insufficient_evidence": true}
+{"query_id": "q-007", "k": 5, "retrieved_chunk_ids": ["bi-rep-001:p2:c0", "bi-rep-001:p1:c0"], "citations": ["bi-rep-001:p2:c0", "ar-con-001:p1:c0"], "answered": true, "insufficient_evidence": false}
+{"query_id": "q-008", "k": 5, "retrieved_chunk_ids": ["bi-rep-001:p1:c0", "fr-rep-002:p1:c0"], "citations": [], "answered": false, "insufficient_evidence": true}

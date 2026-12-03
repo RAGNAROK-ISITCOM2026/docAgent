@@ -1,0 +1,431 @@
+# Stage 1 of test -> build -> deploy.
+# Runs on GitHub-hosted runners only. A fork pull request must never reach the
+# self-hosted VPS runner, so nothing in this file uses `self-hosted`.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  # Reusable: build.yml calls this workflow as its `test` job so that stage
+  # gating is a real `needs:` edge inside one run graph (see .github/README.md).
+  workflow_call:
+    outputs:
+      python-present:
+        description: '"true" when a Python manifest exists.'
+        value: ${{ jobs.source-presence.outputs.python }}
+      node-present:
+        description: '"true" when a Node manifest exists.'
+        value: ${{ jobs.source-presence.outputs.node }}
+      contracts-present:
+        description: '"true" when packages/contracts carries an OpenAPI document.'
+        value: ${{ jobs.source-presence.outputs.contracts }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # Linters run as pinned containers rather than third-party actions: less
+  # third-party code in the job, and the digest is auditable in one place.
+  HADOLINT_IMAGE: hadolint/hadolint:v2.12.0-alpine@sha256:3c206a451cec6d486367e758645269fd7d696c5ccb6ff59d8b03b0e45268a199
+  ACTIONLINT_IMAGE: rhysd/actionlint:1.7.7@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9
+  GITLEAKS_IMAGE: zricethezav/gitleaks:v8.23.3@sha256:8e03b497df3d3080d61f5f13c1ea67c331b5e4c4c475256f67fb3dddcd9e895d
+
+jobs:
+  # ---------------------------------------------------------------- gate 1/6
+  workflow-lint:
+    name: 'gate: actionlint + shellcheck (enforced)'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2 — TODO(pin): resolve with `gh api repos/actions/checkout/commits/v4.2.2 --jq .sha`
+        with:
+          persist-credentials: false
+
+      - name: actionlint
+        run: |
+          set -Eeuo pipefail
+          docker run --rm \
+            --network none \
+            -v "${PWD}:/repo:ro" \
+            -w /repo \
+            "${ACTIONLINT_IMAGE}" \
+            -color -shellcheck= .github/workflows/*.yml
+
+      - name: shellcheck
+        run: |
+          set -Eeuo pipefail
+          command -v shellcheck >/dev/null 2>&1 || {
+            echo "::error::shellcheck is not available on this runner"
+            exit 3
+          }
+          shellcheck --version
+          mapfile -t files < <(find scripts -type f -name '*.sh' | sort)
+          if [[ ${#files[@]} -eq 0 ]]; then
+            echo "::error::no shell scripts found under scripts/ — the gate cannot be satisfied"
+            exit 2
+          fi
+          printf 'linting %d script(s)\n' "${#files[@]}"
+          shellcheck --severity=style --external-sources --shell=bash "${files[@]}"
+
+      - name: Executable bit on every script
+        run: |
+          set -Eeuo pipefail
+          bad=0
+          while IFS= read -r f; do
+            [[ -x "$f" ]] || { echo "::error file=$f::script is not executable (chmod +x)"; bad=1; }
+          done < <(find scripts -type f -name '*.sh' | sort)
+          exit "$bad"
+
+  # ---------------------------------------------------------------- gate 2/6
+  dockerfile-lint:
+    name: 'gate: hadolint (enforced)'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2 — TODO(pin): resolve with `gh api repos/actions/checkout/commits/v4.2.2 --jq .sha`
+        with:
+          persist-credentials: false
+
+      - name: hadolint every Dockerfile
+        run: |
+          set -Eeuo pipefail
+          mapfile -t files < <(find infra/docker -type f -name '*.Dockerfile' | sort)
+          if [[ ${#files[@]} -eq 0 ]]; then
+            echo "::error::no Dockerfile found under infra/docker — prerequisite missing, gate cannot pass"
+            exit 2
+          fi
+          rc=0
+          for f in "${files[@]}"; do
+            echo "--- hadolint ${f}"
+            docker run --rm -i \
+              --network none \
+              -v "${PWD}/.github/hadolint.yaml:/cfg.yaml:ro" \
+              "${HADOLINT_IMAGE}" hadolint --config /cfg.yaml - < "$f" || rc=1
+          done
+          exit "$rc"
+
+  # ---------------------------------------------------------------- gate 3/6
+  compose-validate:
+    name: 'gate: docker compose config (enforced)'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2 — TODO(pin): resolve with `gh api repos/actions/checkout/commits/v4.2.2 --jq .sha`
+        with:
+          persist-credentials: false
+
+      - name: Render every overlay combination
+        run: |
+          set -Eeuo pipefail
+          docker compose version
+          scripts/ci-verify-hardening.sh --render-only --synth-env --require-rendered --json
+
+  # ---------------------------------------------------------------- gate 4/6
+  hardening-assertions:
+    name: 'gate: container + workflow hardening (enforced)'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2 — TODO(pin): resolve with `gh api repos/actions/checkout/commits/v4.2.2 --jq .sha`
+        with:
+          persist-credentials: false
+
+      - name: Hardening assertions
+        run: scripts/ci-verify-hardening.sh --synth-env --require-rendered --json
+
+      - name: Env examples carry names only
+        run: scripts/ci-verify-env-examples.sh --json
+
+  # ---------------------------------------------------------------- gate 5/6
+  secret-scan:
+    name: 'gate: gitleaks (enforced)'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2 — TODO(pin): resolve with `gh api repos/actions/checkout/commits/v4.2.2 --jq .sha`
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      # --redact keeps any finding out of the log: the gate reports a location,
+      # never a value.
+      - name: gitleaks (full history)
+        run: |
+          set -Eeuo pipefail
+          docker run --rm \
+            --network none \
+            -v "${PWD}:/repo:ro" \
+            "${GITLEAKS_IMAGE}" detect \
+              --source=/repo \
+              --redact \
+              --no-banner \
+              --log-level=info \
+              --exit-code=1
+
+  # ---------------------------------------------------------------- presence
+  # The repository is pre-code. This job publishes what actually exists so the
+  # source-dependent gates below are SKIPPED (grey) rather than green.
+  source-presence:
+    name: 'detect: application source presence'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      python: ${{ steps.detect.outputs.python }}
+      node: ${{ steps.detect.outputs.node }}
+      contracts: ${{ steps.detect.outputs.contracts }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2 — TODO(pin): resolve with `gh api repos/actions/checkout/commits/v4.2.2 --jq .sha`
+        with:
+          persist-credentials: false
+
+      - id: detect
+        run: |
+          set -Eeuo pipefail
+          python=false; node=false; contracts=false
+          if [[ -f pyproject.toml || -f services/api/pyproject.toml ]]; then python=true; fi
+          if [[ -f package.json ]]; then node=true; fi
+          if compgen -G 'packages/contracts/openapi*' >/dev/null; then contracts=true; fi
+          { echo "python=$python"; echo "node=$node"; echo "contracts=$contracts"; } >> "$GITHUB_OUTPUT"
+          {
+            echo "### Source presence"
+            echo
+            echo '| Area | Manifest | Present |'
+            echo '| --- | --- | --- |'
+            echo "| Python (api, workers) | pyproject.toml | $python |"
+            echo "| Node (web, packages) | package.json | $node |"
+            echo "| Contracts | packages/contracts/openapi* | $contracts |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # ---------------------------------------------------------------- gate 6/6a
+  python-tests:
+    name: 'gate: python lint + typecheck + pytest'
+    needs: source-presence
+    if: needs.source-presence.outputs.python == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2 — TODO(pin): resolve with `gh api repos/actions/checkout/commits/v4.2.2 --jq .sha`
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-toolchain
+        with:
+          node: 'false'
+
+      - name: Install locked dependencies
+        run: |
+          set -Eeuo pipefail
+          [[ -f uv.lock ]] || { echo "::error::pyproject.toml exists but uv.lock does not — refusing an unlocked install"; exit 2; }
+          uv sync --frozen --all-extras
+
+      - name: Lint and typecheck
+        run: |
+          set -Eeuo pipefail
+          uv run ruff check .
+          uv run ruff format --check .
+          uv run mypy .
+
+      # Per package, never once at the repo root: services/shared and
+      # services/worker-agent are separate distributions that each ship their own
+      # tests/conftest.py. A single root invocation puts both conftest directories
+      # on sys.path, the first shadows the second, and `from conftest import ...`
+      # in the losing package fails to collect. Verified locally: 5 collection
+      # errors together, 268 + 161 passing when run separately.
+      #
+      # A suite that collects zero tests is a failed gate, not a passed one.
+      - name: pytest
+        run: |
+          set -Eeuo pipefail
+          mapfile -t pkgs < <(find services apps packages -maxdepth 2 -name pyproject.toml -printf '%h\n' 2>/dev/null | sort)
+          if [[ ${#pkgs[@]} -eq 0 ]]; then
+            echo "::error::no Python package found, yet the python gate was selected"
+            exit 2
+          fi
+          failed=0
+          for pkg in "${pkgs[@]}"; do
+            out="pytest-${pkg//\//-}.out"
+            echo "::group::pytest ${pkg}"
+            if uv run pytest "$pkg" --strict-markers --strict-config -q \
+                 -o cache_dir="/tmp/pytest-${pkg//\//-}" | tee "$out"; then
+              if grep -Eq 'no tests ran|collected 0 items' "$out"; then
+                echo "::error::${pkg} collected 0 tests — a green check over zero tests is forbidden"
+                failed=1
+              fi
+            else
+              echo "::error::${pkg} test suite failed"
+              failed=1
+            fi
+            echo "::endgroup::"
+          done
+          exit "$failed"
+
+  # ---------------------------------------------------------------- gate 6/6b
+  web-tests:
+    name: 'gate: web lint + typecheck + unit tests'
+    needs: source-presence
+    if: needs.source-presence.outputs.node == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2 — TODO(pin): resolve with `gh api repos/actions/checkout/commits/v4.2.2 --jq .sha`
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-toolchain
+        with:
+          python: 'false'
+
+      - name: Install locked dependencies
+        run: |
+          set -Eeuo pipefail
+          [[ -f pnpm-lock.yaml ]] || { echo "::error::package.json exists but pnpm-lock.yaml does not — refusing an unlocked install"; exit 2; }
+          pnpm install --frozen-lockfile
+
+      - name: Lint, typecheck, test
+        run: |
+          set -Eeuo pipefail
+          pnpm run lint
+          pnpm run typecheck
+          pnpm run test
+
+  # ---------------------------------------------------------------- gate 6/6c
+  contract-drift:
+    name: 'gate: contract drift (generated types match packages/contracts)'
+    needs: source-presence
+    if: needs.source-presence.outputs.contracts == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2 — TODO(pin): resolve with `gh api repos/actions/checkout/commits/v4.2.2 --jq .sha`
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-toolchain
+
+      - name: Regenerate and diff
+        run: |
+          set -Eeuo pipefail
+          [[ -x scripts/contracts-generate.sh ]] || {
+            echo "::error::packages/contracts exists but scripts/contracts-generate.sh does not — drift cannot be proven"
+            exit 2
+          }
+          # --check stages into a temp dir and exits 1 on drift WITHOUT writing. The
+          # writing form plus `git diff` also detects drift, but it mutates the
+          # checkout to do so, which is a side effect a read-only gate should not have.
+          scripts/contracts-generate.sh --check
+
+  # ---------------------------------------------------------------- summary
+  # Always runs. Turns every pending gate into a visible warning so that a
+  # pre-code repository can never be mistaken for a tested one.
+  gate-summary:
+    name: 'ci: gate summary'
+    if: always()
+    needs:
+      - workflow-lint
+      - dockerfile-lint
+      - compose-validate
+      - hardening-assertions
+      - secret-scan
+      - source-presence
+      - python-tests
+      - web-tests
+      - contract-drift
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Report and enforce
+        env:
+          R_WORKFLOW_LINT: ${{ needs.workflow-lint.result }}
+          R_DOCKERFILE_LINT: ${{ needs.dockerfile-lint.result }}
+          R_COMPOSE: ${{ needs.compose-validate.result }}
+          R_HARDENING: ${{ needs.hardening-assertions.result }}
+          R_SECRETS: ${{ needs.secret-scan.result }}
+          R_PRESENCE: ${{ needs.source-presence.result }}
+          R_PYTHON: ${{ needs.python-tests.result }}
+          R_WEB: ${{ needs.web-tests.result }}
+          R_CONTRACTS: ${{ needs.contract-drift.result }}
+        run: |
+          set -Eeuo pipefail
+          enforced=(R_WORKFLOW_LINT R_DOCKERFILE_LINT R_COMPOSE R_HARDENING R_SECRETS R_PRESENCE)
+          pending=(R_PYTHON R_WEB R_CONTRACTS)
+          failures=0
+          pending_count=0
+
+          {
+            echo "### CI gate status"
+            echo
+            echo '| Gate | Result | Class |'
+            echo '| --- | --- | --- |'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          for key in "${enforced[@]}"; do
+            value="${!key}"
+            echo "| ${key#R_} | ${value} | enforced |" >> "$GITHUB_STEP_SUMMARY"
+            if [[ "$value" != "success" ]]; then
+              echo "::error::enforced gate ${key#R_} = ${value}"
+              failures=$((failures + 1))
+            fi
+          done
+
+          for key in "${pending[@]}"; do
+            value="${!key}"
+            echo "| ${key#R_} | ${value} | source-dependent |" >> "$GITHUB_STEP_SUMMARY"
+            case "$value" in
+              success) : ;;
+              skipped)
+                pending_count=$((pending_count + 1))
+                echo "::warning::GATE PENDING — ${key#R_} did not run: the source it tests is not present yet. This is NOT a pass."
+                ;;
+              *)
+                echo "::error::source-dependent gate ${key#R_} = ${value}"
+                failures=$((failures + 1))
+                ;;
+            esac
+          done
+
+          {
+            echo
+            if [[ "$pending_count" -gt 0 ]]; then
+              echo "**${pending_count} gate(s) PENDING — no application source yet.**"
+              echo "A pending gate is not a passing gate. Do not treat this run as test coverage."
+              echo "Branch protection must require the enforced gates only, and must be"
+              echo "extended the moment the corresponding source lands."
+            else
+              echo "All gates ran."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [[ "$failures" -gt 0 ]]; then
+            echo "ci: ${failures} gate(s) failed"
+            exit 1
+          fi
+          echo "ci: enforced gates passed; ${pending_count} source-dependent gate(s) pending"

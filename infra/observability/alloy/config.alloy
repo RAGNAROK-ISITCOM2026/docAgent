@@ -1,0 +1,136 @@
+// Alloy collector for DocAgent. Mounted read-only at /etc/alloy/config.alloy.
+//
+// The allowlist stages below are a GDPR P0 gate, not a preference: a field that is
+// not named here never leaves this collector. Dropping unknown fields (rather than
+// redacting known-bad ones) is deliberate - a new field added upstream is withheld
+// by default instead of leaking until someone notices.
+
+logging {
+  level  = coalesce(sys.env("ALLOY_LOG_LEVEL"), "info")
+  format = "json"
+}
+
+// ---------------------------------------------------------------- receivers
+
+otelcol.receiver.otlp "default" {
+  grpc { endpoint = coalesce(sys.env("ALLOY_OTLP_GRPC_LISTEN"), "0.0.0.0:4317") }
+  http { endpoint = coalesce(sys.env("ALLOY_OTLP_HTTP_LISTEN"), "0.0.0.0:4318") }
+
+  output {
+    metrics = [otelcol.processor.transform.strip.input]
+    logs    = [otelcol.processor.transform.strip.input]
+    traces  = [otelcol.processor.transform.strip.input]
+  }
+}
+
+// ------------------------------------------------------- allowlist / redaction
+
+// Attribute keys that may cross this boundary. Identifiers and measurements only:
+// no document content, excerpt, prompt, response, question, filename or email.
+// `user_ref` is already pseudonymized at the emission point, never here.
+otelcol.processor.attributes "allowlist" {
+  action {
+    key    = "service.name"
+    action = "upsert"
+    value  = "docagent"
+  }
+  output { metrics = [otelcol.exporter.prometheus.local.input]
+           logs    = [otelcol.exporter.loki.local.input]
+           traces  = [otelcol.processor.batch.default.input] }
+}
+
+// Delete every attribute that is not on the allowlist, before any exporter sees it.
+// Keep this list and services/shared's log schema in lockstep; they are one contract.
+otelcol.processor.transform "strip" {
+  error_mode = "ignore"
+
+  trace_statements {
+    context    = "span"
+    statements = [
+      `keep_keys(attributes, ["tenant_id","user_ref","job_id","run_id","correlation_id","service","severity","model","tokens_in","tokens_out","duration_ms","cost_micros","error_code","http.route","http.status_code","queue","node","status","count"])`,
+      // A span name can carry a route template but never an identifier or a filename.
+      `set(name, "redacted") where IsMatch(name, "[@/\\\\.](pdf|docx|jpe?g|png|tiff?)$")`,
+    ]
+  }
+
+  log_statements {
+    context    = "log"
+    statements = [
+      `keep_keys(attributes, ["tenant_id","user_ref","job_id","run_id","correlation_id","service","severity","event","http.route","http.status_code","queue","node","status","count","duration_ms","error_code"])`,
+      // Body is dropped outright: structured fields carry everything we are allowed
+      // to keep, and a free-text body is where content leaks in practice.
+      `set(body, "")`,
+    ]
+  }
+
+  metric_statements {
+    context    = "datapoint"
+    statements = [
+      `keep_keys(attributes, ["tenant_id","service","queue","node","status","error_code","http.route","http.status_code","model"])`,
+    ]
+  }
+
+  output { metrics = [otelcol.processor.attributes.allowlist.input]
+           logs    = [otelcol.processor.attributes.allowlist.input]
+           traces  = [otelcol.processor.attributes.allowlist.input] }
+}
+
+otelcol.processor.batch "default" {
+  // Small batches: the collector has a 192 MB cap and must never be the component
+  // that breaches the >= 1 GB free-RAM floor.
+  send_batch_size     = 256
+  send_batch_max_size = 512
+  timeout             = "5s"
+
+  output { traces = [otelcol.exporter.otlp.external.input] }
+}
+
+// ---------------------------------------------------------------- exporters
+
+otelcol.exporter.prometheus "local" {
+  forward_to = [prometheus.remote_write.external.receiver]
+}
+
+otelcol.exporter.loki "local" {
+  forward_to = [loki.write.external.receiver]
+}
+
+// Shipping off-VPS is gated on the off-VPS checklist being satisfied. Without a
+// signed DPA, verified encryption and proven erasure, telemetry stays local -
+// fail closed, as the project rules require for any new transfer.
+prometheus.remote_write "external" {
+  endpoint {
+    url = coalesce(sys.env("OBS_EXTERNAL_PROM_REMOTE_WRITE_URL"), "http://127.0.0.1:9090/api/v1/write")
+
+    bearer_token = sys.env("OBS_EXTERNAL_BEARER_TOKEN")
+    headers      = { "X-Scope-OrgID" = sys.env("OBS_EXTERNAL_TENANT_ID") }
+
+    tls_config {
+      // Never set insecure_skip_verify. An untrusted endpoint is a refused export.
+      insecure_skip_verify = false
+    }
+    queue_config {
+      capacity          = 500
+      max_shards        = 1
+      max_samples_per_send = 500
+    }
+  }
+}
+
+loki.write "external" {
+  endpoint {
+    url       = coalesce(sys.env("OBS_EXTERNAL_LOKI_ENDPOINT"), "http://127.0.0.1:3100/loki/api/v1/push")
+    tenant_id = sys.env("OBS_EXTERNAL_TENANT_ID")
+
+    bearer_token = sys.env("OBS_EXTERNAL_BEARER_TOKEN")
+    tls_config { insecure_skip_verify = false }
+  }
+  external_labels = { collector = "docagent-alloy" }
+}
+
+otelcol.exporter.otlp "external" {
+  client {
+    endpoint = coalesce(sys.env("OTEL_EXPORTER_OTLP_ENDPOINT"), "127.0.0.1:4317")
+    tls { insecure_skip_verify = false }
+  }
+}

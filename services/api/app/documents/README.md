@@ -85,6 +85,11 @@ Provenance reference, for illustration only:
 
 ## 4. Implementation plan
 
+> **Status (this change)** — implemented: `schemas.py`, `validation.py` (caps + MIME sniffing),
+> `quarantine.py` (fail-closed gate and state machine), `antivirus.py` (timeout => unavailable),
+> `versions.py` (hash, version chain, provenance, object keys), `service.py` (404-not-403 read),
+> `router.py`. Not yet: `models.py`, resumable upload sessions, OCR status projection.
+
 ### P0
 - [ ] Upload session table with hard expiry (`DOCUMENTS_UPLOAD_SESSION_TTL`) and cleanup job.
 - [ ] Validate declared extension against sniffed MIME; reject on mismatch. Enforce

@@ -46,6 +46,7 @@ docagent/
 ├── docagent.html              # original design source (French) — read-only reference
 ├── assets/                    # logo and documentation images
 ├── .claude/                   # project rules, the agent team, and the skills
+├── .github/                   # CI/CD: test → build → deploy, self-hosted runner
 ├── docs/                      # architecture, ADRs, contracts, compliance, runbooks
 ├── apps/
 │   ├── web/                   # Next.js — UX + BFF                      [unit: web]
@@ -73,7 +74,7 @@ docagent/
 ├── infra/                     # compose, images, observability, backups
 ├── db/                        # PostgreSQL schema and migrations
 ├── evaluation/                # datasets and the measurement harness
-└── scripts/                   # bootstrap, benchmarks, leak and erasure tests
+└── scripts/                   # bootstrap, benchmarks, leak and erasure tests, runner setup
 ```
 
 Every folder carries a `README.md` with the same seven sections: responsibility · planned
@@ -120,6 +121,36 @@ or release cadence. An individual agent never becomes a network microservice.
    foundations, not after them.
 
 Full text: [`.claude/CLAUDE.md`](.claude/CLAUDE.md).
+
+---
+
+## Deployment and CI/CD
+
+The deployment layer is **written, not yet run**: no image has been built, no stack brought up,
+no runner registered. Every file below is the contract the first deploy must satisfy.
+
+| Concern | Where |
+|---|---|
+| Images — 5 units + 2 pinned bases, non-root, read-only rootfs | [`infra/docker/`](infra/docker/) |
+| Stack — base compose + dev/prod overrides + `qdrant`, `github-docs`, `obs-external` profiles | [`infra/compose/`](infra/compose/) |
+| Edge — **Caddy** (default, automatic ACME) or **Nginx** (bring your own certificates) | [`apps/edge-auth/`](apps/edge-auth/) |
+| Pipeline — `ci.yml` → `build.yml` → `deploy.yml`, each gating the next | [`.github/workflows/`](.github/workflows/) |
+| Operator scripts — deploy, rollback, smoke, hardening gates, runner install | [`scripts/`](scripts/) |
+| Capacity — per-unit RAM/CPU/PID budget and back-pressure thresholds | [`infra/capacity/`](infra/capacity/) |
+
+**Start here:** [`docs/runbooks/15-ci-cd-and-self-hosted-runner.md`](docs/runbooks/15-ci-cd-and-self-hosted-runner.md)
+takes the repository from files on disk to a deployed stack in seven verified steps, then
+[`docs/runbooks/01-deploy-and-rollback.md`](docs/runbooks/01-deploy-and-rollback.md) covers every
+deploy after that.
+
+Three properties are deliberate and must survive any change:
+
+- **Only `edge-auth` publishes a port** (443, plus 80 to redirect). Every other unit is on a
+  private network with no `ports:` entry — not even for debugging.
+- **Every pin ships as a zero placeholder**, so an unpinned build fails loudly instead of
+  silently pulling a moving tag. Resolving them is step 1 of the setup runbook.
+- **A missing test suite never reads as a passing one.** The repository has no application code
+  yet, so the jobs needing source report *"not present yet — gate pending"* rather than green.
 
 ---
 

@@ -1,0 +1,43 @@
+# Response security headers. The edge sets the FLOOR; the application may tighten,
+# never loosen. No third-party origin is permitted anywhere in this policy.
+
+# (security_headers)
+(security_headers) {
+	header {
+		# One year, subdomains included. `preload` is deliberately omitted: submission to
+		# the browser preload list is effectively irreversible and is an operator decision,
+		# not a default (docs/runbooks/).
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+
+		# frame-ancestors 'none' is the enforcing twin of X-Frame-Options (which older
+		# browsers need). default-src 'self' keeps every subresource on this origin:
+		# no CDN, no external font, no analytics - a P0 privacy requirement.
+		# style-src allows 'unsafe-inline' because Next.js emits inline style attributes;
+		# script-src does NOT - the app must use nonces if it ever needs inline script.
+		Content-Security-Policy "default-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; worker-src 'self' blob:; manifest-src 'self'; media-src 'self'; upgrade-insecure-requests"
+
+		Permissions-Policy "accelerometer=(), camera=(), display-capture=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()"
+
+		Cross-Origin-Opener-Policy "same-origin"
+		Cross-Origin-Resource-Policy "same-origin"
+
+		# Version disclosure helps an attacker match a CVE to this host.
+		-Server
+		-X-Powered-By
+	}
+}
+
+# (no_store)
+#
+# Authenticated document surfaces must not be cached by a shared cache or left on disk
+# by the browser. Applied to /api/v1 and /ws; the web unit sets its own policy per route.
+(no_store) {
+	header {
+		Cache-Control "no-store"
+		+Vary "Cookie"
+	}
+}

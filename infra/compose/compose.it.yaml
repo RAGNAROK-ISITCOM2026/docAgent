@@ -1,0 +1,333 @@
+# Integration-test override. Ephemeral and port-isolated: one run can be created and destroyed
+# while a dev or prod stack keeps running on the same host.
+#
+#   scripts/test-integration.sh --yes --target local
+#   # equivalently, by hand:
+#   docker compose -p docagent-it-$$-$(date -u +%s) \
+#     -f compose.yaml -f compose.it.yaml up -d --wait
+#
+# STATUS: specified, NOT deployed. No application image exists yet.
+#
+# NEVER combined with compose.prod.yaml. If it is combined with compose.dev.yaml, the hardening
+# block below is restated per service precisely so the dev relaxations (read_only: false) are
+# undone rather than inherited.
+#
+# What this overlay isolates (the whole point — teardown runs `down --volumes`):
+#   PROJECT  `name:` floors the project at `docagent-it`, so a forgotten `-p` can never resolve
+#            to `docagent` and destroy the shared stack's data. The runner still passes a unique
+#            `-p docagent-it-<pid>-<epoch>`.
+#   VOLUMES  every named volume is re-prefixed, so `--volumes` can only ever reach IT volumes.
+#   NETWORKS the base networks carry fixed `name:` and fixed subnets, which an IT run would
+#            otherwise SHARE with the dev stack. Renamed, and the subnets handed to Docker to
+#            allocate, so two concurrent runs cannot collide.
+#   PORTS    nothing is published. edge-auth, tinyauth and web move to the `edge` profile and are
+#            not started, so the base stack's only `ports:` entry (host 80/443) never binds.
+#            Compose CONCATENATES `ports:` across files, so profiling the unit out is the only
+#            way an overlay can withdraw a published port.
+#
+# What this overlay does NOT relax: read_only rootfs, cap_drop ALL, no-new-privileges, non-root
+# user, explicit memory/CPU/PID limits, the no-Docker-socket rule, the no-host-mount rule, the
+# PostgreSQL privacy logging flags, and OCR_CONCURRENCY=1. A test stack that is softer than
+# production tests the wrong thing.
+#
+# Egress is CLOSED here: docagent-egress becomes `internal: true` and PROVIDER_EGRESS_ALLOWLIST
+# is emptied, so an integration run cannot reach a real LLM provider, antivirus or OTLP endpoint.
+# Fail-closed behaviour (unavailable antivirus -> quarantine) is the expected result, not a bug.
+#
+# FIXTURES ARE SYNTHETIC ONLY. Driving a real tenant document through this stack is a
+# personal-data transfer with no legal basis: forbidden.
+#
+# Capacity assumption: ~2.9 GB steady state (prod is ~6.4 GB). Sized to coexist with the host
+# and a mostly idle dev stack on 8 GB while keeping >= 1 GB free. Running it beside a FULL dev
+# stack is not budgeted — stop dev's web/api/worker units first. See infra/capacity/budget.md.
+
+name: docagent-it
+
+# Restated rather than inherited, so this overlay is correct even on top of compose.dev.yaml.
+x-it-hardening: &it-hardening
+  read_only: true
+  cap_drop: ["ALL"]
+  security_opt: ["no-new-privileges:true"]
+  init: true
+  # A crash must fail the gate, not be papered over by a restart loop.
+  restart: "no"
+  # A looping test must not fill the host disk.
+  logging:
+    driver: json-file
+    options: { max-size: "4m", max-file: "2" }
+
+# Short grace: nothing in flight is worth preserving, and teardown is on the critical path.
+x-it-stop: &it-stop
+  stop_grace_period: 5s
+
+services:
+
+  # The public edge and the UI are not under test here: the suites drive `api` over the compose
+  # network. Keeping them out of the default profile is what makes the run port-isolated.
+  edge-auth:
+    profiles: ["edge"]
+  tinyauth:
+    profiles: ["edge"]
+  web:
+    profiles: ["edge"]
+
+  api:
+    <<: [*it-hardening, *it-stop]
+    environment:
+      APP_ENV: test
+      LOG_LEVEL: info # never debug: debug logging is where document content leaks
+      # Empty allowlist = no provider reachable. Fail closed on anything that tries.
+      PROVIDER_EGRESS_ALLOWLIST: ""
+      GITHUB_DOCS_ENABLED: "false"
+      # Small quotas so a wedged test hits a limit in seconds instead of minutes.
+      TENANT_MAX_UPLOAD_BYTES: "4194304"
+      TENANT_MAX_PAGES_PER_DOCUMENT: "5"
+      TENANT_MAX_JOB_DURATION_SECONDS: "120"
+      QUEUE_BACKPRESSURE_THRESHOLD: "16"
+      DATABASE_POOL_MAX: "8"
+    mem_limit: 512m # 128m of that is the /tmp tmpfs inherited from the base stack
+    mem_reservation: 256m
+    memswap_limit: 512m
+    cpus: 1.0
+    # cpu_shares stays at the base 2048: the API plane keeps priority even in a test stack.
+    pids_limit: 256
+    healthcheck:
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 15s
+
+  migrations:
+    <<: *it-hardening
+    environment:
+      APP_ENV: test
+      LOG_LEVEL: info
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: 1.0
+    pids_limit: 128
+
+  worker-ocr:
+    <<: [*it-hardening, *it-stop]
+    environment:
+      APP_ENV: test
+      LOG_LEVEL: info
+      OCR_CONCURRENCY: "1" # restated: a contract, not a tuning knob
+      RABBITMQ_PREFETCH: "1"
+      WORKER_HEARTBEAT_PATH: /scratch/healthz
+      WORKER_HEARTBEAT_MAX_AGE_SECONDS: "30" # a wedged worker must fail the gate quickly
+      OCR_MAX_PAGES_PER_FILE: "5"
+      OCR_MAX_DURATION_SECONDS: "60"
+    # Compose concatenates the `tmpfs:` key across files, so the base /scratch=448m and /tmp=64m
+    # cannot be shrunk from an overlay without creating a duplicate mount. 512m of this limit is
+    # therefore tmpfs; ~192m is process heap, enough for the one-page-at-a-time test corpus.
+    mem_limit: 704m
+    mem_reservation: 256m
+    memswap_limit: 704m
+    cpus: 0.5
+    pids_limit: 128
+    healthcheck:
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  worker-agent:
+    <<: [*it-hardening, *it-stop]
+    environment:
+      APP_ENV: test
+      LOG_LEVEL: info
+      WORKER_HEARTBEAT_PATH: /scratch/healthz
+      WORKER_HEARTBEAT_MAX_AGE_SECONDS: "30"
+      PROVIDER_EGRESS_ALLOWLIST: ""
+      AGENT_MAX_CONCURRENT_RUNS: "1"
+      AGENT_RUN_TIMEOUT_SECONDS: "60"
+    mem_limit: 320m
+    mem_reservation: 128m
+    memswap_limit: 320m
+    cpus: 0.3
+    pids_limit: 128
+    healthcheck:
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  postgres:
+    <<: *it-hardening
+    stop_grace_period: 5s # no checkpoint worth waiting for: the data dir is tmpfs
+    # The data directory is RAM. initdb reruns on every start, which is the point: each run gets
+    # a provably empty database, and the erasure assertions have no stale rows to trip over.
+    # Replaces the base `pg-data` volume mount (compose merges `volumes:` by target).
+    volumes:
+      - type: tmpfs
+        target: /var/lib/postgresql/data
+        tmpfs:
+          size: 256m
+          mode: 1777 # sticky; the entrypoint still creates PGDATA itself as 0700 uid 70
+    # Re-declared because `command:` is replaced, not merged. The log_* flags are NOT optional:
+    # a logged statement or bind parameter is document content in a log file. Keep them identical
+    # to compose.yaml; change both in the same commit or not at all.
+    # fsync/full_page_writes/synchronous_commit are off ONLY because this data dir is destroyed
+    # at teardown. Never copy that trio into compose.prod.yaml.
+    command:
+      - postgres
+      - -c
+      - max_connections=20
+      - -c
+      - shared_buffers=32MB
+      - -c
+      - effective_cache_size=128MB
+      - -c
+      - work_mem=2MB
+      - -c
+      - maintenance_work_mem=16MB
+      - -c
+      - max_worker_processes=2
+      - -c
+      - max_parallel_workers=2
+      - -c
+      - max_parallel_workers_per_gather=0
+      - -c
+      - fsync=off
+      - -c
+      - full_page_writes=off
+      - -c
+      - synchronous_commit=off
+      - -c
+      - wal_compression=on
+      - -c
+      - log_statement=none
+      - -c
+      - log_min_duration_statement=1000
+      - -c
+      - log_parameter_max_length=0
+      - -c
+      - log_parameter_max_length_on_error=0
+      - -c
+      - log_min_error_statement=panic
+      - -c
+      - log_error_verbosity=terse
+    mem_limit: 640m # 336m of that is tmpfs (256m PGDATA + the base /tmp and /var/run/postgresql)
+    mem_reservation: 192m
+    memswap_limit: 640m
+    cpus: 0.5
+    pids_limit: 128
+    healthcheck:
+      interval: 3s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+  redis:
+    <<: [*it-hardening, *it-stop]
+    # Cache only, persistence already off in the base command; the volume existed solely so an
+    # operator enabling RDB would not write into the container layer. tmpfs here, so an IT run
+    # owns no disk at all.
+    volumes:
+      - type: tmpfs
+        target: /data
+        tmpfs:
+          size: 32m
+          mode: 1777
+    environment:
+      REDIS_MAXMEMORY: 48mb
+      REDIS_MAXMEMORY_POLICY: allkeys-lru
+    mem_limit: 128m
+    mem_reservation: 64m
+    memswap_limit: 128m
+    cpus: 0.15
+    pids_limit: 64
+    healthcheck:
+      interval: 3s
+      timeout: 2s
+      retries: 5
+      start_period: 3s
+
+  rabbitmq:
+    <<: [*it-hardening, *it-stop]
+    volumes:
+      - type: tmpfs
+        target: /var/lib/rabbitmq
+        tmpfs:
+          size: 64m
+          mode: 1777
+    environment:
+      RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: "-rabbit vm_memory_high_watermark 0.5"
+      RABBITMQ_MAX_QUEUE_LENGTH: "256"
+      RABBITMQ_MESSAGE_TTL_MS: "60000"
+    mem_limit: 320m
+    mem_reservation: 128m
+    memswap_limit: 320m
+    cpus: 0.25
+    pids_limit: 192
+    healthcheck:
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  versitygw:
+    <<: [*it-hardening, *it-stop]
+    volumes:
+      - type: tmpfs
+        target: /data
+        tmpfs:
+          size: 96m
+          mode: 1777
+    mem_limit: 256m
+    mem_reservation: 96m
+    memswap_limit: 256m
+    cpus: 0.2
+    pids_limit: 64
+    healthcheck:
+      interval: 5s
+      timeout: 3s
+      retries: 6
+      start_period: 5s
+
+networks:
+  # The base declares fixed `name:` AND fixed subnets, so an IT run would otherwise attach to the
+  # dev stack's networks and teardown would try to remove them. Both are replaced: `ipam.config`
+  # is a plain sequence, so the override wins outright rather than appending a second subnet.
+  # /27 blocks (30 usable addresses) well clear of the base 172.27-172.29 ranges. Docker refuses
+  # two networks whose pools overlap, so a second concurrent run must set the prefix variables.
+  docagent-internal:
+    name: ${DOCAGENT_IT_NET_PREFIX:-docagent-it}-internal
+    internal: true # restated: the data plane is egress-denied by construction
+    ipam:
+      config:
+        - subnet: ${DOCAGENT_IT_SUBNET_INTERNAL:-172.30.240.0/27}
+
+  docagent-edge:
+    name: ${DOCAGENT_IT_NET_PREFIX:-docagent-it}-edge
+    ipam:
+      config:
+        - subnet: ${DOCAGENT_IT_SUBNET_EDGE:-172.30.240.32/27}
+
+  # No outbound in a test run: no real provider, no real antivirus, no real OTLP collector.
+  docagent-egress:
+    name: ${DOCAGENT_IT_NET_PREFIX:-docagent-it}-egress
+    internal: true
+    ipam:
+      config:
+        - subnet: ${DOCAGENT_IT_SUBNET_EGRESS:-172.30.240.64/27}
+
+volumes:
+  # Every name re-prefixed. `docker compose down --volumes` on an IT project must not be able to
+  # name, let alone delete, a `docagent-*` volume. Override DOCAGENT_IT_VOLUME_PREFIX to run two
+  # integration stacks concurrently.
+  pg-data:
+    name: ${DOCAGENT_IT_VOLUME_PREFIX:-docagent-it}-pg-data
+  versity-data:
+    name: ${DOCAGENT_IT_VOLUME_PREFIX:-docagent-it}-versity-data
+  rabbit-data:
+    name: ${DOCAGENT_IT_VOLUME_PREFIX:-docagent-it}-rabbit-data
+  tinyauth-db:
+    name: ${DOCAGENT_IT_VOLUME_PREFIX:-docagent-it}-tinyauth-db
+  redis-data:
+    name: ${DOCAGENT_IT_VOLUME_PREFIX:-docagent-it}-redis-data
+  caddy-data:
+    name: ${DOCAGENT_IT_VOLUME_PREFIX:-docagent-it}-caddy-data
+  caddy-config:
+    name: ${DOCAGENT_IT_VOLUME_PREFIX:-docagent-it}-caddy-config

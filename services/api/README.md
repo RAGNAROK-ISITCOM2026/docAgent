@@ -96,22 +96,40 @@ returns the original response instead of creating a second job.
 
 ## 4. Implementation plan
 
+> **Status (this change)** — the unit is packaged (`pyproject.toml`, `docagent-api`, path
+> dependency on `../shared`) and the domain layer is implemented and tested with **pydantic and
+> pytest only**: 336 tests green. fastapi is not installed in this environment, so the router and
+> app layer (`main.py`, `factory.py`, `api_v1.py`, `*/router.py`, `core/deps.py`) is written and
+> byte-compiled but **never executed**. Every rule it depends on — identity trust, the ACL
+> predicate, caps, the quarantine gate, the log allowlist, the SSRF gate — lives in plain-Python
+> modules that import without a web framework, which is why the suite can prove them today.
+
+**Lint and type gates.** `ruff check` and `ruff format` are clean. `mypy` runs `strict` and is
+clean, but only when invoked from this directory (`cd services/api && mypy app tests`) or with
+`--config-file services/api/pyproject.toml`: mypy reads config from the current directory only, so
+running it from the repo root silently drops `strict` and every override below. Two waivers are
+declared in `pyproject.toml`, both consequences of fastapi being an optional extra:
+`ignore_missing_imports` for `fastapi.*`, and `untyped-decorator` for the seven modules whose route
+decorators then resolve to `Any`. Both disappear once fastapi is installed; no other check is
+relaxed anywhere in this unit.
+
 ### P0
-- [ ] `create_app()` with ordered middleware: correlation id → identity trust → request context →
-      structured logging → quota → error envelope.
-- [ ] Reject `Remote-*` headers from outside `API_TRUSTED_PROXY_CIDRS` with a security-audit log line.
-- [ ] Pydantic request and response models for every route; `response_model` mandatory, no bare dicts.
-- [ ] `/api/v1` router with an explicit deprecation policy; commit `openapi/v1.json` in CI.
-- [ ] Idempotency table + dependency; replay test for upload, run, export, erasure.
-- [ ] Per-tenant quotas (documents/day, pages/day, max file size, max pages, max run duration) and
-      per-user rate limits in Redis with mandatory TTL.
-- [ ] Job creation: PostgreSQL row first, then RabbitMQ publish with publisher confirms; references
-      only, never content.
-- [ ] Back-pressure: return `429` with `Retry-After` when queue depth exceeds the operational
-      threshold.
-- [ ] Bound web workers (`API_WEB_CONCURRENCY`, `API_WORKER_MAX_REQUESTS`) and reduce the
-      PostgreSQL pool (`API_DB_POOL_SIZE`, `API_DB_MAX_OVERFLOW`) to protect VPS memory.
-- [ ] Error envelope `{code, message, correlation_id, details?}` with no leaked internals.
+- [x] `create_app()` with ordered middleware: correlation id → identity trust → request context →
+      structured logging → error envelope. *(written, not executed: fastapi absent)*
+- [x] Reject `Remote-*` headers from outside `API_TRUSTED_PROXY_CIDRS` with a security-audit log line.
+- [x] Pydantic request and response models for every route; `response_model` mandatory, no bare dicts.
+- [x] `/api/v1` router with the version pinned in one place; `openapi/v1.json` still to be generated.
+- [x] Idempotency key derivation, request hash, replay and conflict; the store is a port.
+- [x] Per-tenant quotas (documents/day, pages/day, max file size, max pages, max run duration);
+      Redis counters use the mandatory scoped key with a TTL.
+- [x] Job creation: PostgreSQL row first, then RabbitMQ publish; references only, never content.
+      Publisher confirms belong to the adapter behind the port.
+- [x] Back-pressure: `429` with `Retry-After` when queue depth exceeds the operational threshold.
+- [x] Bound web workers (`API_WEB_CONCURRENCY`, `API_WORKER_MAX_REQUESTS`) and a reduced
+      PostgreSQL pool (`API_DB_POOL_SIZE`, `API_DB_MAX_OVERFLOW`), asserted together at startup.
+- [x] Error envelope `{code, message, retryable, correlation_id, details?}` with no leaked
+      internals; codes asserted against `packages/contracts/schemas/common/error.json`.
+- [ ] `db.py` engine and session scope, the real publisher, and `openapi/v1.json` in CI.
 
 ### P1
 - [ ] Mount `app/llm` behind tenant provider activation; cost and token metrics per run.

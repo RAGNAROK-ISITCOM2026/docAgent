@@ -1,0 +1,51 @@
+# EXAMPLE ONLY - account SOURCE SHAPE. Copy to an operator-managed location OUTSIDE this
+# repository. `users.yml` is git-ignored and must never be committed.
+#
+# THIS FILE CONTAINS NO CREDENTIAL AND NO HASH, NOT EVEN A FAKE ONE. A placeholder that
+# looks like a real bcrypt string gets copy-pasted into production by someone in a hurry,
+# and it gets flagged forever by every secret scanner. Each secret field below names the
+# secret-store path or environment variable that supplies it; the literal
+# CHANGE_ME_SEE_SECRET_STORE is what a rendered template must still contain if it was
+# never filled in - so a config review can grep for it.
+#
+# Provisioning rules:
+#   - Accounts are created by an administrator. There is no self-service registration.
+#   - A password is generated in the secret store and delivered out of band; it is never
+#     typed into a ticket, a chat message, a log line or a prompt.
+#   - An account in an MFA-required group cannot be used before TOTP enrolment completes.
+#   - Deprovisioning follows policy/session-revocation.md: disable, then kill sessions,
+#     then verify the next request is redirected to login.
+#
+# On the email field: the edge publishes `Remote-Email-Hash` downstream and never the raw
+# address (policy/header-allowlist.md). The address below exists for operator contact and
+# for the hash input. It is personal data: it appears in the retention and erasure tables,
+# and deleting an account must delete it.
+
+users:
+  - username: a-stable-opaque-identifier
+    # Opaque and stable. This is the value that becomes `Remote-User` downstream and the
+    # `user_id` in audit records, so it must NOT be an email address, a full name, or
+    # anything that changes when someone marries or changes team.
+    display_name: CHANGE_ME_SEE_SECRET_STORE
+    email: CHANGE_ME_SEE_SECRET_STORE
+
+    # Supplied at runtime from the secret store. Never a literal here.
+    password_hash_env: TINYAUTH_USER_PASSWORD_HASH__A_STABLE_OPAQUE_IDENTIFIER
+
+    # Must be one or more names from groups.yml, and the fewest that do the job.
+    groups:
+      - reader
+
+    # true only once TOTP enrolment is complete and verified. An account in
+    # platform_admin or tenant_admin with this false must not be able to log in.
+    totp_enrolled: false
+    totp_secret_env: TINYAUTH_USER_TOTP_SECRET__A_STABLE_OPAQUE_IDENTIFIER
+
+    # Tenants this account may act in. Empty means none: an account with no tenant has a
+    # session and no content, which is the correct default for a new or suspended user.
+    tenants: []
+
+    # Set to false to deprovision. The session kill in the revocation runbook is a
+    # separate, mandatory second step - disabling an account does NOT by itself invalidate
+    # a session that is already issued.
+    enabled: true

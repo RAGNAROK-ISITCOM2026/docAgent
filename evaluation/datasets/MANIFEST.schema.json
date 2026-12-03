@@ -1,0 +1,148 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docagent.local/evaluation/datasets/MANIFEST.schema.json",
+  "title": "Evaluation dataset MANIFEST",
+  "description": "Provenance record required of every evaluation dataset. A dataset directory without a valid MANIFEST.json is refused by the harness rather than scored. Enforced by validate_manifest.py (pydantic) in CI and, minimally, by evaluation/harness/common/dataset.py at run time.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "manifest_schema_version",
+    "dataset_id",
+    "version",
+    "purpose",
+    "languages",
+    "document_types",
+    "sample_counts",
+    "immutable",
+    "provenance",
+    "licence",
+    "consent",
+    "privacy_review",
+    "retention",
+    "storage"
+  ],
+  "properties": {
+    "manifest_schema_version": { "const": "1" },
+    "dataset_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*-v[0-9]+$",
+      "description": "Immutable id ending in a version suffix; a correction is a new -vN, never an in-place edit."
+    },
+    "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "title": { "type": "string", "maxLength": 64 },
+    "purpose": {
+      "type": "string",
+      "description": "Why this corpus exists. Required because a corpus without a stated purpose has no legal basis to rest on.",
+      "maxLength": 64
+    },
+    "description_ref": { "type": "string", "description": "Relative path to prose; prose never lives in the manifest." },
+    "languages": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "enum": ["fr", "ar", "fr-ar", "en"] }
+    },
+    "document_types": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^[a-z0-9-]+$" } },
+    "sample_counts": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "type": "integer", "minimum": 0 },
+      "description": "Declared counts per modality. The harness reports the counts it actually paired, so a drift is visible."
+    },
+    "immutable": { "const": true },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["origin", "produced_by_role", "produced_on", "method"],
+      "properties": {
+        "origin": {
+          "enum": ["synthetic", "licensed", "anonymised", "client"],
+          "description": "'client' is accepted by the schema only so that naming it is an explicit refusal: the harness refuses to score it."
+        },
+        "produced_by_role": { "enum": ["platform_admin", "tenant_admin", "editor", "reviewer", "reader", "auditor"] },
+        "produced_on": { "type": "string", "format": "date" },
+        "method": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+        "source_documents": { "type": "string" },
+        "anonymisation": {
+          "type": "string",
+          "description": "Removal, not reversible masking, and not a pseudonym held alongside the file."
+        }
+      }
+    },
+    "licence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "redistribution"],
+      "properties": {
+        "name": { "type": "string", "maxLength": 64, "description": "SPDX id where one exists." },
+        "reference": { "type": "string" },
+        "redistribution": { "enum": ["permitted", "internal-only", "forbidden"] },
+        "holder_role": { "type": "string" }
+      }
+    },
+    "consent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["real_material"],
+      "properties": {
+        "real_material": { "type": "boolean" },
+        "tenant_written_instruction_ref": { "type": ["string", "null"] },
+        "instruction_date": { "type": ["string", "null"], "format": "date" },
+        "legal_basis": { "type": ["string", "null"] },
+        "approver_role": { "type": ["string", "null"] }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "real_material": { "const": true } }, "required": ["real_material"] },
+          "then": {
+            "required": ["tenant_written_instruction_ref", "instruction_date", "legal_basis", "approver_role"],
+            "properties": {
+              "tenant_written_instruction_ref": { "type": "string", "minLength": 1 },
+              "instruction_date": { "type": "string", "minLength": 1 },
+              "legal_basis": { "type": "string", "minLength": 1 },
+              "approver_role": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      ]
+    },
+    "privacy_review": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reviewed_on", "reviewer_role", "personal_data_present"],
+      "properties": {
+        "reviewed_on": { "type": "string", "format": "date" },
+        "reviewer_role": { "type": "string" },
+        "personal_data_present": {
+          "const": false,
+          "description": "There is no acceptable 'true' here. A corpus holding personal data does not enter this folder."
+        },
+        "notes_ref": { "type": "string" }
+      }
+    },
+    "retention": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["clock", "review_each_phase"],
+      "properties": {
+        "clock": { "type": "string", "description": "'none-fully-synthetic', or the shortest applicable retention inherited from the source." },
+        "review_each_phase": { "type": "boolean" },
+        "retention_table_entry": { "type": "string", "description": "Reference into docs/compliance retention and erasure tables, or why none is required." }
+      }
+    },
+    "storage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["location", "tenant_store", "indexed_into_tenant_corpus"],
+      "properties": {
+        "location": { "enum": ["repository", "access-controlled-store"] },
+        "tenant_store": { "const": false },
+        "indexed_into_tenant_corpus": { "const": false }
+      }
+    },
+    "layout": {
+      "type": "object",
+      "additionalProperties": { "type": "string" },
+      "description": "Relative path -> what it holds. Replaces a per-directory README for leaf data directories."
+    }
+  }
+}

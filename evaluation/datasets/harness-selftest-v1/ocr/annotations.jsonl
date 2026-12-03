@@ -1,0 +1,10 @@
+# Synthetic OCR ground truth. Invented numbers, invented parties, no real document.
+{"document_id": "fr-inv-001", "page": 1, "language": "fr", "document_type": "invoice", "reference_text": "Facture N° A-2031 du 14 mars 2026. Total 1240,50 EUR. Societe Exemple SARL.", "needs_review_expected": false}
+{"document_id": "fr-inv-001", "page": 2, "language": "fr", "document_type": "invoice", "reference_text": "Conditions de reglement: 30 jours fin de mois. Penalites de retard 3 pour cent.", "needs_review_expected": false}
+{"document_id": "fr-rep-002", "page": 1, "language": "fr", "document_type": "report", "reference_text": "Rapport trimestriel. Chiffre d'affaires 48 200,00 EUR. Marge brute 12,4 pour cent.", "needs_review_expected": true}
+{"document_id": "ar-con-001", "page": 1, "language": "ar", "document_type": "contract", "reference_text": "عقد إيجار بين الطرفين بتاريخ 14 مارس 2026. قيمة الإيجار 1240 درهم شهريا.", "needs_review_expected": false}
+{"document_id": "ar-con-001", "page": 2, "language": "ar", "document_type": "contract", "reference_text": "مدة العقد سنة واحدة قابلة للتجديد. يلتزم المستأجر بدفع الإيجار في بداية كل شهر.", "needs_review_expected": false}
+{"document_id": "ar-rep-002", "page": 1, "language": "ar", "document_type": "report", "reference_text": "التقرير الفصلي. إجمالي الإيرادات 48200 درهم. نسبة الهامش 12 في المئة.", "needs_review_expected": true}
+{"document_id": "bi-rep-001", "page": 1, "language": "fr-ar", "document_type": "report", "reference_text": "Rapport trimestriel / التقرير الفصلي. Chiffre d'affaires 48 200,00 EUR.", "needs_review_expected": false}
+{"document_id": "bi-rep-001", "page": 2, "language": "fr-ar", "document_type": "report", "reference_text": "Annexe / الملحق. Tableau des charges: loyer 1240 EUR, energie 310 EUR.", "needs_review_expected": true}
+{"document_id": "bi-inv-002", "page": 1, "language": "fr-ar", "document_type": "invoice", "reference_text": "Facture / فاتورة N° B-7745. Total 980,00 EUR. Echeance 30 avril 2026.", "needs_review_expected": false}

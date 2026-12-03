@@ -1,0 +1,61 @@
+# Qdrant — profile `qdrant`, OFF BY DEFAULT. P2 only, and only after a measured RAG benchmark.
+#
+# STATUS: specified, NOT deployed. No benchmark has been run.
+#
+# CAPACITY WARNING — read before enabling.
+# The base stack commits 6592 MB of 8192 MB, leaving ~1.56 GB free. Adding Qdrant's 768 MB
+# leaves ~0.81 GB, which BREAKS the >= 1 GB free-system-RAM floor in infra/README.md.
+# Enabling this profile therefore requires an explicit re-budget first (see
+# infra/capacity/budget.md, "Qdrant re-budget"), not just a profile flag. This file does not
+# silently shrink another unit to make room: a capacity change is a reviewed decision.
+#
+# Qdrant is NEVER the source of truth for ACL or versions. Vectors are personal data: same ACL,
+# same retention, same erasure as their document. Index only corpora whose RAG the tenant enabled.
+
+name: docagent
+
+services:
+  qdrant:
+    profiles: ["qdrant"]
+    # Required, not defaulted: this overlay is merged after compose.prod.yaml, so a
+    # default here would override the production pin instead of being overridden.
+    image: ${QDRANT_IMAGE:?set QDRANT_IMAGE from infra/docker/pins.lock}
+    user: "${QDRANT_UID:-10007}:${QDRANT_GID:-10007}" # TODO(verify) against the pinned image
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    init: true
+    environment:
+      QDRANT__TELEMETRY_DISABLED: "true" # no product telemetry leaves this VPS
+      QDRANT__SERVICE__ENABLE_CORS: "false"
+      QDRANT__LOG_LEVEL: ${QDRANT_LOG_LEVEL:-WARN}
+    volumes:
+      - type: volume
+        source: qdrant-data
+        target: /qdrant/storage
+    tmpfs:
+      - /tmp:size=32m,mode=1777,noexec,nosuid,nodev
+      - /qdrant/snapshots:size=32m,mode=0770,noexec,nosuid,nodev
+    mem_limit: 768m
+    mem_reservation: 256m
+    memswap_limit: 768m
+    cpus: 0.5
+    cpu_shares: 256
+    pids_limit: 256
+    oom_score_adj: 500
+    stop_grace_period: 30s
+    healthcheck:
+      # TODO(probe) confirm the readiness path on the pinned image; /readyz exists from v1.9.
+      test: ["CMD-SHELL", "wget -q -T 3 -O /dev/null http://127.0.0.1:6333/readyz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    # Internal only. Qdrant has no egress and publishes no port; api and worker-agent reach it
+    # over docagent-internal via QDRANT_URL.
+    networks: [docagent-internal]
+
+volumes:
+  qdrant-data:
+    name: docagent-qdrant-data

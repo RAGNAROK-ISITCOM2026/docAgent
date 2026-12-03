@@ -1,0 +1,31 @@
+{
+  "name": "docagent",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@9.15.0",
+  "engines": {
+    "node": "22.12.0"
+  },
+  "scripts": {
+    "build": "bun x --cwd apps/web next build",
+    "dev": "bun x next dev --cwd apps/web -p 3100",
+    "lint": "pnpm -r lint",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "test:e2e": "bun x playwright test -c apps/web/playwright.config.ts",
+    "stack:up": "bash scripts/dev-stack.sh up",
+    "stack:down": "bash scripts/dev-stack.sh down"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "@swc/helpers": "^0.5.24",
+    "json-schema-to-typescript": "^15.0.0",
+    "openapi-typescript": "^7.4.0",
+    "pnpm": "9.15.0",
+    "typescript": "^7.0.2"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ]
+}

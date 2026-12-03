@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docagent.local/schemas/agents/_agent-envelope.json",
+  "title": "Agent invocation envelope",
+  "description": "The parts every agent input and output share, defined once so ten agent schemas cannot drift. Each agent is mission-scoped: it receives what its mission needs and nothing more, which is why there is no generic 'context' or 'extra' field anywhere below. Limits arrive from the orchestrator; an agent reports usage and can never raise a limit, so `limits` lives only in the input and `usage` only in the output.",
+  "type": "object",
+  "$defs": {
+    "limits": {
+      "title": "Imposed limits",
+      "description": "Set by the orchestrator from the queue message. Read-only to the agent: there is no output field that echoes a limit back, so a model cannot negotiate its own budget upward.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_input_tokens":  { "type": "integer", "minimum": 1 },
+        "max_output_tokens": { "type": "integer", "minimum": 1 },
+        "max_tool_calls":    { "type": "integer", "minimum": 0 },
+        "timeout_seconds":   { "type": "integer", "minimum": 1 },
+        "max_cost_micros":   { "type": "integer", "minimum": 0 }
+      },
+      "required": ["max_output_tokens", "timeout_seconds"]
+    },
+    "invocation": {
+      "title": "Invocation header",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "identity":         { "$ref": "../common/identity.json" },
+        "plan_id":          { "type": "string", "minLength": 1, "maxLength": 64 },
+        "step_id":          { "type": "string", "pattern": "^[a-z0-9_-]+$", "maxLength": 64 },
+        "workflow_id":      { "type": "string", "pattern": "^[a-z0-9._-]+$", "maxLength": 64 },
+        "workflow_version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+        "attempt":          { "type": "integer", "minimum": 1 },
+        "locale":           { "type": "string", "pattern": "^[a-z]{2}(-[A-Z]{2})?$" },
+        "limits":           { "$ref": "#/$defs/limits" }
+      },
+      "required": ["identity", "plan_id", "step_id", "attempt", "limits"]
+    },
+    "usage": {
+      "title": "Model usage",
+      "description": "The whole of what an LLM trace may carry: identifiers, model, token counts, duration, cost, error code. No prompt, no completion, no excerpt — this object is what reaches the logs.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "model_id":     { "type": "string", "maxLength": 128 },
+        "provider":     { "type": "string", "maxLength": 64, "description": "Provider actually used. Never falls back to a provider the tenant has not activated." },
+        "tokens_in":    { "type": "integer", "minimum": 0 },
+        "tokens_out":   { "type": "integer", "minimum": 0 },
+        "duration_ms":  { "type": "integer", "minimum": 0 },
+        "tool_calls":   { "type": "integer", "minimum": 0 },
+        "cost_micros":  { "type": "integer", "minimum": 0 },
+        "retries":      { "type": "integer", "minimum": 0 }
+      },
+      "required": ["duration_ms"]
+    },
+    "outcome": {
+      "title": "Step outcome",
+      "description": "Every agent ends with one of these. `refused` is a first-class result: an agent that cannot proceed safely says so rather than guessing.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "status":     { "type": "string", "enum": ["ok", "partial", "refused", "failed"] },
+        "error_code": { "type": "string", "pattern": "^[a-z_]+$", "maxLength": 64, "description": "From common/error.json. The code only." },
+        "reason_key": { "type": "string", "pattern": "^[a-z0-9._]+$", "maxLength": 128 },
+        "usage":      { "$ref": "#/$defs/usage" },
+        "needs_review": { "type": "boolean", "description": "An agent may raise this; no agent output can lower a review policy imposes." }
+      },
+      "required": ["status", "usage"],
+      "allOf": [
+        {
+          "if": { "properties": { "status": { "enum": ["refused", "failed", "partial"] } }, "required": ["status"] },
+          "then": { "required": ["reason_key"] }
+        }
+      ]
+    },
+    "documentRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Which exact version is in scope. No filename: the submitted name is personal data and carries no authority.",
+      "properties": {
+        "document_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "version_id":  { "type": "string", "minLength": 1, "maxLength": 64 },
+        "source_hash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
+      },
+      "required": ["document_id", "version_id", "source_hash"]
+    },
+    "subject": {
+      "title": "Subject",
+      "description": "The user's own question plus its classification. `text` is personal data: it comes from the user, is never composed from retrieved document text, and never reaches a log line.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "text":       { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "language":   { "type": "string", "pattern": "^[a-z]{2}(-[a-z]{2})?$" },
+        "intent":     { "type": "string", "enum": ["summarize", "compare", "audit", "extract", "timeline", "risk", "procedure", "decision", "unknown"] },
+        "domain":     { "type": "string", "enum": ["legal", "finance", "hr", "technical", "medical", "administrative", "general"] },
+        "entities":   { "type": "array", "uniqueItems": true, "maxItems": 32, "items": { "type": "string", "maxLength": 128 }, "description": "Derived from the question, so equally personal." },
+        "confidence": { "type": "number", "minimum": 0, "maximum": 1, "description": "Below the documented threshold the selector must fall back to the baseline template." }
+      },
+      "required": ["text", "language", "intent", "domain", "confidence"]
+    },
+    "sectionSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "section_id":   { "type": "string", "minLength": 1, "maxLength": 64 },
+        "kind":         { "type": "string", "enum": ["executive_summary", "context", "findings", "comparison", "timeline", "risks", "obligations", "figures", "procedure", "recommendations", "open_questions", "sources", "appendix"] },
+        "title_key":    { "type": "string", "pattern": "^[a-z0-9._]+$", "maxLength": 128, "description": "i18n key, never a literal title." },
+        "required":     { "type": "boolean" },
+        "min_evidence": { "type": "integer", "minimum": 0 },
+        "max_tokens":   { "type": "integer", "minimum": 1 }
+      },
+      "required": ["section_id", "kind", "title_key", "required", "min_evidence", "max_tokens"]
+    }
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docagent.local/queues/ocr.jobs.json",
+  "title": "docagent.ocr job message",
+  "allOf": [{ "$ref": "./_queue-envelope.json#/$defs/noContentFields" }],
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "identity":    { "$ref": "../schemas/common/identity.json" },
+    "document_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "version_id":  { "type": "string", "minLength": 1, "maxLength": 64 },
+    "object_ref":  { "type": "string", "minLength": 1, "maxLength": 512, "description": "Storage key. Never a presigned URL: a URL on the bus is a credential on the bus." },
+    "ocr_profile": { "type": "string", "enum": ["native-first", "force-ocr", "native-only"] },
+    "languages":   { "type": "array", "items": { "type": "string", "pattern": "^[a-z]{2}$" }, "maxItems": 4 },
+    "max_pages":            { "type": "integer", "minimum": 1 },
+    "max_duration_seconds": { "type": "integer", "minimum": 1 },
+    "attempt":              { "type": "integer", "minimum": 1 }
+  },
+  "required": ["identity", "document_id", "version_id", "object_ref", "ocr_profile", "attempt"]
+}

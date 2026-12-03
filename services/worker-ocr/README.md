@@ -29,49 +29,40 @@ caps.
 - Any LLM call, plan or agent decision — `services/worker-agent/`.
 - Signed download links and export rendering — `services/worker-agent/export/`.
 
-## 2. Planned structure
+## 2. Structure
+
+Built: `docagent-worker-ocr`, Python 3.12, path dependency on `../shared`. Flat modules rather
+than a package per stage — the unit is small enough that nesting would hide the order instead of
+explaining it. Pydantic and `docagent-shared` are the only dependencies: no OCR runtime, no PDF
+library, no broker client, no HTTP client. The package therefore imports, and its whole suite
+runs, with **no model on disk and no network**.
 
 ```
 worker-ocr/
-  consumer.py              # RabbitMQ consumer, ack/nack, bounded retry, DLQ routing
-  pipeline.py              # stage sequencer: validate -> extract -> IR -> quality
-  validation/
-    mime.py                # magic-byte sniffing vs declared extension
-    limits.py              # size, page-count, per-file timeout caps
-    checksum.py            # sha256 of original, stored with the version
-    antivirus.py           # scanner client; unavailable => stay in quarantine
-    decision.py            # fail-closed verdict object (accept | quarantine | reject)
-  extraction/
-    pdf_native.py          # text-layer extraction, tried first
-    liteparse_client.py    # LiteParse driver, page-by-page, bounded
-    ocria_runner.py        # OCRia-nano-1 CPU inference, single slot
-    reading_order.py       # column/RTL-aware block ordering
-    tables.py              # table detection and cell reconstruction
-    language.py            # per-page language detection (fr, ar, bilingual)
-  ir/
-    schema.py              # Document IR model, versioned
-    builder.py             # pages/blocks/headings/paragraphs/tables assembly
-    provenance.py          # document/version/hash + page + block_id binding
-    confidence.py          # per-block/page score -> needs_review threshold
-  artifacts/
-    renderer.py            # page images/thumbnails written to VersityGW
-    writer.py              # IR + report upload, object refs returned to the API
-  resume/
-    progress.py            # per-page checkpoint so a restart does not redo pages
-  observability/
-    metrics.py             # pages/min, RSS peak, per-stage duration, failure codes
-    logging.py             # structured logs, ids only, allowlisted fields
-  profiles/
-    document_profiles.yaml # per-profile DPI, page cap, timeout, OCR aggressiveness
-  benchmark/
-    runner.py              # on-VPS measurement harness for fr / ar / bilingual corpora
-  tests/
-    test_validation.py     # MIME spoofing, oversize, page bomb, bad checksum
-    test_failclosed.py     # scanner down => quarantine, never accepted
-    test_ir_contract.py    # IR schema + provenance completeness
-    test_needs_review.py   # low confidence never reported as certain text
-    test_resume.py         # restart mid-document resumes, no duplicate pages
+  pyproject.toml           # docagent-worker-ocr; console script `docagent-worker-ocr`
+  conftest.py              # fakes for every port: scanner, storage, queue, renderer, engine
+  worker_ocr/
+    jobs.py                # ocr.jobs message; content fields refused before pydantic sees them
+    validation.py          # magic bytes, size/page caps, sha256, encrypted PDF, antivirus gate
+    native.py              # PDF text layer first; per-page route to OCR only where it is needed
+    ocr.py                 # OCRia-nano-1 / LiteParse adapter behind OcrEnginePort; lazy, local
+    ir.py                  # Document IR: pages, blocks, bbox, provenance, status, review reasons
+    review.py              # needs_review rules and their thresholds
+    pipeline.py            # sequencer: validate -> quarantine -> native/OCR -> IR -> quality
+    worker.py              # consumer loop (concurrency 1), per-file caps, heartbeat, DLQ routing
+    textnorm.py            # script detection; Arabic folding for MATCHING ONLY, never for the IR
+    ports.py               # ObjectStorePort, ConsumerPort, OcrCallbackPort, ObjectHead
+    logs.py                # allowlisted structured logging
+    errors.py              # typed errors with stable codes
+  tests/                   # 306 tests: caps, fail-closed, native-before-OCR, provenance,
+                           # needs_review, Arabic normalisation, heartbeat, log hygiene
 ```
+
+Still to build in this folder: the page renderer and artefact writer (`PageRendererPort` and
+`ObjectStorePort` implementations), LiteParse table reconstruction, per-page resume checkpoints,
+`document_profiles.yaml`, the metrics exporter, and the on-VPS benchmark harness. `main()`
+returns `EX_CONFIG` (78) until those adapters exist, rather than starting a worker that would
+consume nothing — or, worse, one with no scanner attached.
 
 ## 3. Interfaces & contracts
 
@@ -94,35 +85,75 @@ worker-ocr/
   Realtime Gateway over WebSocket/AG-UI.
 - Failures after bounded retry go to `ocr.jobs.dlq` with a 7-day expiry.
 
-Document IR sketch (shape only, versioned in `packages/contracts`):
+Document IR as built (`worker_ocr.ir`, `ir_version = "1.0"`; the JSON Schema in
+`packages/contracts` remains the source of truth and CI fails on drift):
 
 ```
-{ ir_version, document_id, version_id, source_hash, language,
-  pages: [ { page_number, language, confidence, needs_review,
-             blocks: [ { block_id, type, text, bbox?, heading_path?, table? } ] } ],
-  source_ref: { object_ref, checksum } }
+{ ir_version, tenant_id, document_id, version_id, source_hash, sensitivity, status,
+  created_at, language, languages,
+  pages: [ { page_number, status, source, language, confidence, needs_review,
+             review_reasons, width?, height?, engine_id?, error_code?, duration_ms,
+             blocks: [ { block_id, kind, text, provenance, confidence, reading_index,
+                         source, bbox?, language?, script?, needs_review } ] } ],
+  source_ref: { object_ref, checksum, size_bytes, media_type } }
 ```
 
-`bbox` is present only when the extractor actually produced coordinates; it is never invented.
+- `provenance` is **required on every block** — `{document_id, version_id, content_hash, page,
+  block_id}` from `docagent_shared.evidence.Provenance`. Constructing a block without it raises
+  `ProvenanceMissingError`, and a block whose provenance points at another page, version or hash
+  raises `ProvenanceMismatchError`. The field names follow the shared Python type;
+  `schemas/common/provenance.json` spells the same two fields `source_hash` and `page_number`,
+  and the mapping belongs in the generated models rather than in a second hand-written copy.
+- `block_id` is `p<page:04d>-b<index:03d>`: stable within a version, and equal to
+  `provenance.block_id` by construction.
+- `bbox` is present only when the extractor produced coordinates; it is never invented, and an
+  out-of-page box is kept and flagged as `suspicious_layout` rather than silently clamped.
+- `text` is stored exactly as extracted — no normalisation, no reordering, no bidi rewriting.
+  `reading_index` is the extractor's own order, which for right-to-left text is already logical.
+  Arabic folding (tatweel, diacritics, alef/ya/ta-marbuta, Arabic-Indic digits) lives in
+  `textnorm.py` and exists for **matching keys only**.
+- `status` is `ready` only when every page is clean; one doubtful page makes the document
+  `needs_review`, and `failed` means no page yielded anything.
+
+The per-file caps are enforced twice: `validation.py` rejects a page count that the cheap
+pre-flight can see (`page_cap_exceeded`), and `native.plan_extraction` fails the job when the
+real count exceeds the cap (`page_budget_exceeded`). A job message may lower the operator's
+caps; it can never raise them.
 
 ## 4. Implementation plan
 
 ### P0
 - [ ] Define and version the Document IR schema in `packages/contracts`; publish a JSON Schema.
-- [ ] Implement the consumer with manual ack, bounded retry count and DLQ routing.
-- [ ] Implement MIME sniffing, extension agreement, size cap, page-count cap, sha256 checksum.
-- [ ] Integrate the antivirus scanner; make scanner unavailability keep the object in quarantine.
-- [ ] Refuse to start extraction when the sensitivity level is absent — treated as Sensitive.
-- [ ] Implement native PDF text-layer extraction and the decision rule that chooses OCR.
+      (The Python model exists in `ir.py`; the schema and the generated models are owned by
+      `packages/contracts` and are not yet aligned.)
+- [x] Implement the consumer with manual ack, bounded retry count and DLQ routing.
+      `worker.py`; a contract violation is never requeued, a scanner outage is acked.
+- [x] Implement MIME sniffing, extension agreement, size cap, page-count cap, sha256 checksum.
+- [x] Integrate the antivirus scanner; make scanner unavailability keep the object in quarantine.
+      `AntivirusPort` returning `None`, an `unavailable`/`error` state, or raising — all three
+      quarantine. The scanner client itself is injected by the runtime image.
+- [x] Refuse to start extraction when the sensitivity level is absent — treated as Sensitive.
+- [x] Implement native PDF text-layer extraction and the decision rule that chooses OCR.
+      Per page, with a garbled-encoding check; the PDF reader behind `NativeTextPort`.
 - [ ] Integrate LiteParse + OCRia-nano-1 with one inference slot and a per-file timeout.
+      The port, the adapter, the local-only model resolution and the duration cap are built;
+      the runtime itself is baked into the image and is not installed here.
 - [ ] Implement reading order (including right-to-left) and table reconstruction.
-- [ ] Build the IR with stable `block_id`s and the full provenance binding.
-- [ ] Implement the confidence threshold and the `needs_review` page state.
+      Reading order is preserved verbatim from the extractor; table reconstruction is not built.
+- [x] Build the IR with stable `block_id`s and the full provenance binding.
+- [x] Implement the confidence threshold and the `needs_review` page state.
+      `review.py`: low page confidence, a block under the floor, failed page, empty extraction,
+      missing text layer, garbled text, mixed-script paragraph, suspicious layout.
 - [ ] Write per-page progress checkpoints; verify resume after a worker restart.
 - [ ] Run the worker non-root, read-only root filesystem, tmpfs scratch, CPU/RAM/PID limits,
       no outbound network beyond VersityGW, RabbitMQ and the internal API.
+      (Container-side; `infra/compose/compose.yaml` sets it. Concurrency 1 is enforced here:
+      `OCR_CONCURRENCY`/`RABBITMQ_PREFETCH` above 1 is a startup error, not a warning.)
 - [ ] Export metrics: pages/min, peak RSS, per-stage duration, quarantine and failure counters.
-- [ ] Add the log-leak test: inject a fake personal datum, fail if it appears in logs or traces.
+      Per-stage durations and page counters are measured and returned; nothing exports them yet.
+- [x] Add the log-leak test: inject a fake personal datum, fail if it appears in logs or traces.
+      `tests/test_log_hygiene.py` runs a document whose blocks are the canary, proves the canary
+      reaches the stored IR, and proves it reaches no log field at any depth.
 - [ ] Add the end-to-end erasure test: no IR, page render or temp file survives an erasure job.
 
 ### P1

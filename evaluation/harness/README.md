@@ -29,10 +29,18 @@ prompt version, a configuration hash and, where applicable, a seed, is not a res
 
 ## 2. Planned structure
 
+What exists today is listed first; the YAML suite definitions below remain a plan.
+
 ```
 evaluation/harness/
   README.md                       # this file
-  suites/
+  common/                         # BUILT - loading, `unmeasured`, privacy guard, MANIFEST gate
+  ocr_quality/                    # BUILT - CER/WER per language, confidence, needs_review
+  rag_quality/                    # BUILT - hit rate, MRR/NDCG, citations, abstention
+  agent_quality/                  # BUILT - outcomes, retries, broker rejections, override
+  structure_selection/            # BUILT (earlier, self-contained, untouched)
+  tests/                          # BUILT - 175 tests over the four suites above
+  suites/                         # NOT BUILT
     ocr-extraction.yaml           # dataset refs, validators, metrics, budget, baseline ref
     critical-fields.yaml          # exact-match fields per document type
     analyzer.yaml                 # claims, citations, extracted vs inferred vs missing
@@ -46,11 +54,22 @@ evaluation/harness/
       cross-tenant-leak.yaml      # required
       log-leak.yaml               # required, uses ../datasets/synthetic-pii-probes
       erasure-end-to-end.yaml     # required
-  validators/                     # deterministic checks: schema, arithmetic, dates, exact match, diff
-  runner/                         # suite loading, execution, retry policy, budget enforcement
-  gates/                          # baseline comparison and the CI pass/fail decision
-  results/                        # local result records, one per run, gitignored
-  reproducibility.md              # what must be pinned and recorded for a run to count
+  validators/                     # NOT BUILT - deterministic checks: schema, arithmetic, dates, exact match, diff
+  runner/                         # NOT BUILT - suite loading, execution, retry policy, budget enforcement
+  gates/                          # NOT BUILT - baseline comparison and the CI pass/fail decision
+  results/                        # NOT BUILT - local result records, one per run, gitignored
+  reproducibility.md              # NOT BUILT - what must be pinned and recorded for a run to count
+```
+
+The four built suites are **self-contained directories, not YAML definitions**: each exposes
+`run()` and a `--json` CLI, reads its inputs as files, and needs no runner to execute. When
+`runner/` and `gates/` land they should call `run()` rather than re-implement it. There is no
+`pyproject.toml` under `evaluation/` on purpose — `scripts/test-unit.sh` discovers packages by
+their `pyproject.toml` and applies a coverage floor per package, so adding one would silently
+change what that gate covers. Run the harness tests directly:
+
+```
+.venv/bin/python -m pytest evaluation/harness/tests -q      # 175 passed in 0.20s (2026-12-03)
 ```
 
 ## 3. Interfaces & contracts
@@ -90,6 +109,26 @@ verdict: pass                               # against baselines/ocr-extraction
 ```
 
 ## 4. Implementation plan
+
+### Built in this change (2026-12-03)
+
+- [x] `common/` — JSONL loading with required and forbidden keys, the `unmeasured` rule, rates and
+      means with a minimum-population threshold, quantiles, histograms, NFKC normalisation, a
+      capped Levenshtein distance, the output privacy guard, and the `MANIFEST.json` gate.
+- [x] `ocr_quality/` — CER and WER (micro and macro) per language and per document type, the
+      per-page confidence distribution, and `needs_review` split into flag / miss / over-flag.
+- [x] `rag_quality/` — hit rate, MRR, NDCG over graded relevance, recall@k, citation
+      precision/recall/exact-set, `ungrounded_citation_rate`, and the insufficient-evidence rate
+      split into correct / wrongful / answered-when-unanswerable.
+- [x] `agent_quality/` — success, failure, timeout, retry and duration figures, Tool Broker
+      rejection rate by reason, and the human-override rate over runs that reached a reviewer.
+- [x] A dataset contract: `../datasets/MANIFEST.schema.json`, `../datasets/validate_manifest.py`,
+      and `../datasets/harness-selftest-v1/` as the one valid worked example.
+- [x] `../baselines/` — one file per metric, every system value `unmeasured`.
+- [x] `tests/` — 175 tests, including a canary suite that plants document text in every input
+      field and asserts it never reaches a result record.
+- [ ] **No suite has scored a real run.** Every baseline is `unmeasured`; the figures in each
+      suite's README §4 describe fabricated fixture files and are evidence of arithmetic only.
 
 ### P0
 - [ ] Build `runner/` with suite loading, per-suite time and memory budget enforcement, and a
@@ -145,6 +184,16 @@ verdict: pass                               # against baselines/ocr-extraction
 - The harness runs against a dedicated evaluation tenant. It never reads a real tenant's documents,
   prompts or feedback.
 - A failing non-functional suite is never worked around by weakening the check.
+- **`unmeasured`, never a default.** Every built suite reports the literal `"unmeasured"` when an
+  input is absent, a population is empty, or a slice falls below its publication threshold, and
+  exits 2 rather than 0. A gate reading an `unmeasured` value fails rather than passing.
+- **Metrics carry identifiers, counts and scores only.** No suite output may hold document
+  content, an excerpt, a prompt, a user question, a filename or an email. This is enforced in code
+  by `common/privacy.py` and asserted by test, not left to review.
+- **Standard library only, and offline.** The built suites import nothing outside CPython 3.12;
+  a test parses every source file and fails the build on an import of a network-capable module, a
+  provider SDK, a database driver, PyYAML, numpy or pydantic. The dataset validator is the one
+  exception and uses pydantic, which is already a project dependency.
 
 ## 6. Definition of Done
 
@@ -160,6 +209,12 @@ verdict: pass                               # against baselines/ocr-extraction
 
 ## 7. Related
 
+- [common/README.md](./common/README.md) — loading, the `unmeasured` rule, the privacy guard
+- [ocr_quality/README.md](./ocr_quality/README.md) — CER/WER, confidence, `needs_review`
+- [rag_quality/README.md](./rag_quality/README.md) — hit rate, MRR/NDCG, citations, abstention
+- [agent_quality/README.md](./agent_quality/README.md) — outcomes, retries, broker, override
+- [tests/README.md](./tests/README.md) — what is pinned, and the test counts
+- [../baselines/README.md](../baselines/README.md) — one file per metric, all `unmeasured`
 - [../](../) — metric families, roles table, reporting rule (spec 13)
 - [../datasets/](../datasets/) — corpora and the synthetic personal-data probes
 - [../../docs/compliance/](../../docs/compliance/) — erasure obligations the erasure suite proves

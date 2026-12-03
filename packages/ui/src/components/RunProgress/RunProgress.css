@@ -1,0 +1,97 @@
+.dga-run {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dga-space-3);
+}
+
+.dga-run__heading {
+  margin: 0;
+  font-size: var(--dga-font-size-lg);
+  font-weight: var(--dga-font-weight-semibold);
+}
+
+.dga-run__state {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dga-space-2);
+  align-items: baseline;
+  margin: 0;
+  font-size: var(--dga-font-size-sm);
+  font-weight: var(--dga-font-weight-semibold);
+}
+
+.dga-run__percent {
+  font-variant-numeric: tabular-nums;
+  color: var(--dga-color-ink-muted);
+  font-weight: var(--dga-font-weight-regular);
+}
+
+.dga-run__state--queued { color: var(--dga-color-status-queued); }
+.dga-run__state--accepted,
+.dga-run__state--planning,
+.dga-run__state--running { color: var(--dga-color-status-running); }
+.dga-run__state--awaiting_review { color: var(--dga-color-status-awaiting-review); }
+.dga-run__state--completed { color: var(--dga-color-status-completed); }
+.dga-run__state--failed { color: var(--dga-color-status-failed); }
+.dga-run__state--cancelled { color: var(--dga-color-status-cancelled); }
+
+.dga-progress-track {
+  position: relative;
+  block-size: 0.5rem;
+  border-radius: var(--dga-radius-pill);
+  background-color: var(--dga-color-surface-sunken);
+  /* >=3:1 boundary, so the track is a perceivable UI component. */
+  border: var(--dga-border-width-thin) solid var(--dga-color-border);
+  overflow: hidden;
+}
+
+.dga-progress-fill {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  inline-size: 0;
+  background-color: var(--dga-color-accent);
+  transition: inline-size var(--dga-duration-base) var(--dga-easing-standard);
+}
+
+/* Indeterminate is a static striped fill, not an animation: there is no honest
+   percentage to show and nothing here may move under reduced motion. */
+.dga-progress-fill[data-indeterminate="true"] {
+  inline-size: 100%;
+  background-image: repeating-linear-gradient(
+    135deg,
+    var(--dga-color-accent) 0 6px,
+    var(--dga-color-accent-soft) 6px 12px
+  );
+}
+
+.dga-run__steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--dga-space-1);
+}
+
+.dga-run-step {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dga-space-2);
+  padding-block: var(--dga-space-1);
+  font-size: var(--dga-font-size-sm);
+}
+
+.dga-run-step__label { color: var(--dga-color-ink); }
+
+.dga-run-step__state {
+  font-size: var(--dga-font-size-xs);
+  font-weight: var(--dga-font-weight-semibold);
+}
+
+.dga-run-step--pending { color: var(--dga-color-ink-muted); }
+.dga-run-step--active { color: var(--dga-color-status-running); }
+.dga-run-step--done { color: var(--dga-color-status-completed); }
+.dga-run-step--failed { color: var(--dga-color-status-failed); }
+.dga-run-step--failed .dga-run-step__state { font-weight: var(--dga-font-weight-bold); }

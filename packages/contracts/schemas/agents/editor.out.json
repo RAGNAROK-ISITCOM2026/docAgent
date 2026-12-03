@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docagent.local/schemas/agents/editor.out.json",
+  "title": "Editor output",
+  "description": "One rendered section. A section claimed `supported` or `partial` must carry a body AND at least one citation — enforced below, not left to the renderer: prose without provenance is exactly the output DocAgent must never ship. `unsupported` is the honest result when the claims did not carry the section, and it comes with no body.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "section_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "status":     { "type": "string", "enum": ["supported", "partial", "unsupported"] },
+    "body":       { "type": "string", "maxLength": 50000, "description": "Generated prose over document content: personal data. Stored and rendered, never logged." },
+    "citations":  { "type": "array", "maxItems": 200, "items": { "$ref": "../common/provenance.json" } },
+    "claim_ids":  { "type": "array", "uniqueItems": true, "maxItems": 200, "items": { "type": "string", "maxLength": 64 } },
+    "inferred_claim_ids": { "type": "array", "uniqueItems": true, "maxItems": 200, "items": { "type": "string", "maxLength": 64 }, "description": "Claims used that were inferred, so the UI can mark them as such. An inference is never presented as an extraction." },
+    "token_count": { "type": "integer", "minimum": 0 },
+    "outcome":    { "$ref": "./_agent-envelope.json#/$defs/outcome" }
+  },
+  "required": ["section_id", "status", "citations", "claim_ids", "outcome"],
+  "allOf": [
+    {
+      "if": { "properties": { "status": { "enum": ["supported", "partial"] } }, "required": ["status"] },
+      "then": {
+        "required": ["body"],
+        "properties": {
+          "body":      { "minLength": 1 },
+          "citations": { "minItems": 1 }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "status": { "const": "unsupported" } }, "required": ["status"] },
+      "then": { "not": { "required": ["body"] } }
+    }
+  ]
+}

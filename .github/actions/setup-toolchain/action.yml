@@ -1,0 +1,95 @@
+name: setup-toolchain
+description: >-
+  Install the pinned DocAgent toolchain (Python + uv, Node + pnpm) on a
+  GitHub-hosted runner. Every step is a no-op when the matching manifest is
+  absent, because this repository is still pre-code.
+
+inputs:
+  python:
+    description: 'Install Python and uv ("true"/"false").'
+    required: false
+    default: 'true'
+  python-version:
+    description: 'Python version. Must match infra/docker conventions (3.12).'
+    required: false
+    default: '3.12'
+  node:
+    description: 'Install Node and pnpm ("true"/"false").'
+    required: false
+    default: 'true'
+  node-version:
+    description: 'Node version. Must match infra/docker conventions (22).'
+    required: false
+    default: '22'
+  pnpm-version:
+    description: 'pnpm version, used when package.json carries no packageManager field.'
+    required: false
+    default: '9.15.4'
+
+outputs:
+  python-present:
+    description: '"true" when a Python manifest exists in the repository.'
+    value: ${{ steps.detect.outputs.python-present }}
+  node-present:
+    description: '"true" when a Node manifest exists in the repository.'
+    value: ${{ steps.detect.outputs.node-present }}
+
+runs:
+  using: composite
+  steps:
+    # Detection drives every conditional below: a toolchain is only installed
+    # when there is something for it to build. A missing manifest is reported,
+    # never silently treated as success.
+    - id: detect
+      shell: bash
+      run: |
+        set -Eeuo pipefail
+        python_present=false
+        node_present=false
+        [[ -f pyproject.toml || -f services/api/pyproject.toml ]] && python_present=true
+        [[ -f package.json ]] && node_present=true
+        {
+          echo "python-present=${python_present}"
+          echo "node-present=${node_present}"
+        } >> "$GITHUB_OUTPUT"
+        echo "toolchain detection: python=${python_present} node=${node_present}"
+
+    - name: Set up Python
+      if: inputs.python == 'true'
+      uses: actions/setup-python@42375524e23c412d93fb67b49958b491fce71c38 # v5.4.0 — TODO(pin): resolve with `gh api repos/actions/setup-python/commits/v5.4.0 --jq .sha`
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Set up uv
+      if: inputs.python == 'true'
+      uses: astral-sh/setup-uv@4db96194c378173c656ce18a155ffc14a9fc4355 # v5.2.2 — TODO(pin): resolve with `gh api repos/astral-sh/setup-uv/commits/v5.2.2 --jq .sha`
+      with:
+        enable-cache: ${{ hashFiles('**/uv.lock') != '' }}
+
+    - name: Set up Node
+      if: inputs.node == 'true'
+      uses: actions/setup-node@1d0ff469b7ec7b3cb9d8673fde0c81c44821de2a # v4.2.0 — TODO(pin): resolve with `gh api repos/actions/setup-node/commits/v4.2.0 --jq .sha`
+      with:
+        node-version: ${{ inputs.node-version }}
+
+    # pnpm/action-setup reads packageManager from package.json; without a
+    # package.json it fails, so it only runs once the web app lands.
+    - name: Set up pnpm
+      if: inputs.node == 'true' && steps.detect.outputs.node-present == 'true'
+      uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0 — TODO(pin): resolve with `gh api repos/pnpm/action-setup/commits/v4.1.0 --jq .sha`
+      with:
+        version: ${{ inputs.pnpm-version }}
+        run_install: false
+
+    - name: Report toolchain versions
+      shell: bash
+      run: |
+        set -Eeuo pipefail
+        if [[ "${{ inputs.python }}" == "true" ]]; then
+          python3 --version
+          uv --version
+        fi
+        if [[ "${{ inputs.node }}" == "true" ]]; then
+          node --version
+          if command -v pnpm >/dev/null 2>&1; then pnpm --version; else echo "pnpm: not installed (no package.json yet)"; fi
+        fi

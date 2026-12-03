@@ -1,0 +1,234 @@
+/* Layout only. Colour, type, spacing, radius and elevation are tokens from @docagent/ui; no
+   raw hex and no new scale is introduced here. Every box uses logical properties, so the same
+   rules lay out `dir="ltr"` and `dir="rtl"` without a mirrored stylesheet. */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  /* Arabic needs the extra leading at the same type size. */
+  line-height: 1.6;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--dga-color-bg);
+  color: var(--dga-color-ink);
+  font-family: var(--dga-font-sans);
+}
+
+:where(html[dir="rtl"]) body {
+  font-family: var(--dga-font-arabic, var(--dga-font-sans));
+}
+
+:focus-visible {
+  outline: var(--dga-focus-ring-width, 2px) solid var(--dga-color-accent);
+  outline-offset: 2px;
+}
+
+/* --- app shell ----------------------------------------------------------- */
+
+.app-shell {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  min-height: 100vh;
+}
+
+.app-header,
+.app-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dga-space-4);
+  align-items: center;
+  justify-content: space-between;
+  padding-block: var(--dga-space-3);
+  padding-inline: var(--dga-space-5);
+  background: var(--dga-color-surface);
+  border-block-end: 1px solid var(--dga-color-border);
+}
+
+.app-footer {
+  border-block-end: 0;
+  border-block-start: 1px solid var(--dga-color-border);
+}
+
+.app-nav ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dga-space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.app-main {
+  padding-block: var(--dga-space-6);
+  padding-inline: var(--dga-space-5);
+  /* A document surface is read for hours: a measure, not a full-width line. */
+  max-inline-size: 90rem;
+  margin-inline: auto;
+  inline-size: 100%;
+}
+
+.skip-link {
+  position: absolute;
+  inset-block-start: var(--dga-space-2);
+  inset-inline-start: var(--dga-space-2);
+  z-index: 10;
+  padding: var(--dga-space-2) var(--dga-space-3);
+  background: var(--dga-color-surface);
+  color: var(--dga-color-ink);
+  transform: translateY(-200%);
+}
+
+.skip-link:focus-visible {
+  transform: none;
+}
+
+/* --- generic blocks ------------------------------------------------------ */
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dga-space-4);
+}
+
+.stack-tight {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dga-space-2);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dga-space-3);
+  align-items: center;
+}
+
+.panel {
+  background: var(--dga-color-surface);
+  border: 1px solid var(--dga-color-border);
+  border-radius: var(--dga-radius-md);
+  padding: var(--dga-space-5);
+}
+
+.panel > h2,
+.panel > h3 {
+  margin-block-start: 0;
+}
+
+.muted {
+  color: var(--dga-color-ink-muted);
+}
+
+.notice {
+  border-inline-start: 4px solid var(--dga-color-accent);
+  padding-inline-start: var(--dga-space-3);
+}
+
+/* A gap is a finding. It is outlined, labelled and never collapsed, so a reader cannot mistake
+   an absent section for an empty one. */
+.gap {
+  border: 2px dashed var(--dga-color-severity-high);
+  border-radius: var(--dga-radius-md);
+  padding: var(--dga-space-4);
+  background: var(--dga-color-surface);
+}
+
+.blocked {
+  border-inline-start: 4px solid var(--dga-color-severity-critical);
+  padding-inline-start: var(--dga-space-3);
+}
+
+/* Direction belongs to the block, not to the page: a bilingual document keeps each block's own
+   direction while the surrounding interface stays in the interface locale. Wrapping and bidi
+   isolation come from the design system's .dga-untrusted-text, not from here. */
+.doc-block {
+  margin-block: var(--dga-space-2);
+  text-align: start;
+}
+
+.progress-track {
+  inline-size: 100%;
+  block-size: var(--dga-space-2);
+  background: var(--dga-color-accent-soft);
+  border-radius: var(--dga-radius-sm);
+  overflow: hidden;
+}
+
+.progress-fill {
+  block-size: 100%;
+  background: var(--dga-color-accent);
+  transition: inline-size var(--dga-duration-fast, 200ms) var(--dga-easing-standard, ease-out);
+}
+
+/* --- state, never by colour alone ---------------------------------------- */
+
+/* Each state also carries a text label in the markup; this only reinforces it. */
+.state-dot {
+  display: inline-block;
+  inline-size: 0.6rem;
+  block-size: 0.6rem;
+  border-radius: 50%;
+  margin-inline-end: var(--dga-space-2);
+}
+
+.state-pending .state-dot {
+  background: var(--dga-color-status-queued);
+}
+.state-running .state-dot {
+  background: var(--dga-color-status-running);
+}
+.state-finished .state-dot {
+  background: var(--dga-color-status-completed);
+}
+.state-failed .state-dot {
+  background: var(--dga-color-status-failed);
+}
+
+/* --- reduced motion ------------------------------------------------------ */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* --- print --------------------------------------------------------------- */
+
+@media print {
+  .app-header,
+  .app-footer,
+  .app-nav,
+  .skip-link,
+  .no-print {
+    display: none !important;
+  }
+
+  .app-main {
+    padding: 0;
+    max-inline-size: none;
+  }
+
+  .panel,
+  .gap {
+    border: 1px solid currentColor;
+    break-inside: avoid;
+  }
+
+  /* A printed citation must still say which page and which block it came from. */
+  .citation-print::after {
+    content: " (" attr(data-page) "/" attr(data-block) ")";
+  }
+}

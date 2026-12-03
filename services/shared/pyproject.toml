@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "docagent-shared"
+version = "0.1.0"
+description = "DocAgent shared domain types and ports (library; no process, no network)"
+requires-python = ">=3.12"
+license = { text = "Proprietary" }
+# Pydantic only: api imports this library too, and the VPS budget requires >= 1 GB free RAM.
+dependencies = ["pydantic>=2.7"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[tool.setuptools]
+packages = ["docagent_shared"]
+
+[tool.setuptools.package-data]
+docagent_shared = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+# build/ is a stale setuptools artifact holding a second copy of docagent_shared; mypy
+# refuses to run at all on the duplicate module. Anchored both ways so the exclusion holds
+# whether mypy runs from here or from the repo root. ruff already excludes build/ itself.
+exclude = ["(^|/)build/"]
+
+[tool.ruff.lint]
+# LoggerPort defines warn(), not stdlib logging.warning(). Ruff's autofix for this
+# rule renames calls to a method the protocol does not have.
+ignore = ["G010"]

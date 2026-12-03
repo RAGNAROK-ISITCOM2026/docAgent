@@ -1,0 +1,42 @@
+{
+  "root": true,
+  "extends": [
+    "next/core-web-vitals"
+  ],
+  "rules": {
+    "no-console": "error",
+    "no-restricted-syntax": [
+      "error",
+      {
+        "selector": "MemberExpression[object.object.name='process'][object.property.name='env']",
+        "message": "Read configuration through lib/env.ts only, so one module owns the boundary."
+      }
+    ],
+    "no-restricted-properties": [
+      "error",
+      {
+        "object": "localStorage",
+        "message": "No document-derived value in browser storage: it outlives the session and the ACL."
+      }
+    ]
+  },
+  "overrides": [
+    {
+      "files": [
+        "lib/env.ts"
+      ],
+      "rules": {
+        "no-restricted-syntax": "off"
+      }
+    },
+    {
+      "files": [
+        "tests/**/*.ts",
+        "tests/**/*.tsx"
+      ],
+      "rules": {
+        "no-restricted-syntax": "off"
+      }
+    }
+  ]
+}

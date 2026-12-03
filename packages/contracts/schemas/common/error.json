@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docagent.local/schemas/common/error.json",
+  "title": "Error envelope",
+  "description": "The single error shape for every API response. `message` is client-safe: it never contains document content, an excerpt, a filename, an email, a prompt, a provider response or a connection string.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "code": {
+      "type": "string",
+      "description": "Stable machine code. Mirrors docagent_shared.errors so one failure has one name everywhere.",
+      "enum": [
+        "authorization_denied", "tenant_isolation_violation", "corpus_blocked",
+        "retrieval_budget_exceeded", "no_evidence", "structure_selection_failed",
+        "render_failed", "field_invariant_violated",
+        "chunking_failed", "embedding_failed", "embedding_budget_exceeded",
+        "quota_exceeded", "back_pressure_active", "document_quarantined",
+        "antivirus_unavailable", "unsupported_media_type", "payload_too_large",
+        "page_limit_exceeded", "duration_limit_exceeded",
+        "provider_not_activated", "provider_unavailable", "provider_budget_exceeded",
+        "endpoint_refused", "validation_failed", "not_found", "conflict",
+        "review_required", "erasure_incomplete", "internal_error"
+      ]
+    },
+    "message":       { "type": "string", "maxLength": 512, "description": "Client-safe summary. Never echoes submitted content." },
+    "retryable":     { "type": "boolean", "description": "False for every authorization, isolation and policy refusal: retrying cannot help." },
+    "retry_after_seconds": { "type": "integer", "minimum": 0 },
+    "correlation_id": { "type": "string", "minLength": 8, "maxLength": 64 },
+    "details": {
+      "type": "object",
+      "description": "Identifiers, counts and field NAMES only. A detail that quotes the offending value would leak it.",
+      "additionalProperties": { "type": ["string", "number", "boolean", "null"] }
+    }
+  },
+  "required": ["code", "message", "retryable", "correlation_id"]
+}

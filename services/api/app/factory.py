@@ -1,0 +1,112 @@
+"""`create_app()`: middleware order, exception handlers, router mount.
+
+Middleware order, outermost first:
+  1. `RequestContextMiddleware` — correlation id, identity trust, context binding, request log.
+Everything else is a dependency rather than a middleware, so the order that matters is the one
+above: no handler can run before identity has been established or refused.
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from docagent_shared import DocAgentError
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+
+from . import API_PREFIX
+from .api_v1 import router as api_v1_router
+from .core.health import liveness, readiness
+from .core.logging import StructuredLogger, configure_logging
+from .core.middleware import RequestContextMiddleware
+from .core.settings import Settings, load_settings
+from .errors import ValidationFailed, error_envelope, http_status_for
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    resolved = settings or load_settings()
+    configure_logging(resolved.log_level)
+    log = StructuredLogger(sampling_rate=resolved.log_sampling_rate)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        log.info("api.started", kind=resolved.env)
+        yield
+        log.info("api.stopped", kind=resolved.env)
+
+    app = FastAPI(
+        title="DocAgent API",
+        version="1.0.0",
+        # The contract in packages/contracts is the source of truth; this document is generated
+        # from the code and diffed against it in CI.
+        openapi_url=f"{API_PREFIX}/openapi.json",
+        docs_url=None,
+        redoc_url=None,
+        lifespan=lifespan,
+    )
+    app.state.settings = resolved
+
+    @app.exception_handler(DocAgentError)
+    async def _domain_error(request: Request, exc: DocAgentError) -> JSONResponse:
+        correlation_id = request.scope.get("correlation_id", "unbound")
+        retry_after = exc.details.get("retry_after_seconds")
+        envelope = error_envelope(
+            exc,
+            correlation_id=correlation_id,
+            retry_after_seconds=int(retry_after) if isinstance(retry_after, int) else None,
+        )
+        headers = {"X-Correlation-Id": correlation_id}
+        if envelope.get("retry_after_seconds") is not None:
+            headers["Retry-After"] = str(envelope["retry_after_seconds"])
+        return JSONResponse(envelope, status_code=http_status_for(exc), headers=headers)
+
+    @app.exception_handler(RequestValidationError)
+    async def _validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+        # Field NAMES only: pydantic's own message echoes the rejected input, which may be content.
+        fields = ",".join(str(error.get("loc", ("body",))[-1]) for error in exc.errors())[:128]
+        error = ValidationFailed("request failed validation", field=fields)
+        return JSONResponse(
+            error_envelope(error, correlation_id=request.scope.get("correlation_id", "unbound")),
+            status_code=422,
+        )
+
+    @app.exception_handler(Exception)
+    async def _unexpected(request: Request, exc: Exception) -> JSONResponse:
+        correlation_id = request.scope.get("correlation_id", "unbound")
+        log.error("request.unhandled", route=request.url.path, code="internal_error")
+        return JSONResponse(error_envelope(exc, correlation_id=correlation_id), status_code=500)
+
+    @app.get("/healthz", tags=["health"], summary="Liveness; touches no dependency")
+    async def healthz() -> dict[str, str]:
+        return liveness()
+
+    @app.get("/readyz", tags=["health"], summary="Readiness; DB, cache and broker")
+    async def readyz() -> JSONResponse:
+        probes = getattr(app.state, "readiness_probes", {})
+        result = await readiness(probes, timeout_ms=resolved.readiness_timeout_ms)
+        body = {
+            "ready": result.ready,
+            "probes": [
+                {
+                    "name": probe.name,
+                    "ok": probe.ok,
+                    "duration_ms": probe.duration_ms,
+                    "error_code": probe.error_code,
+                }
+                for probe in result.probes
+            ],
+        }
+        return JSONResponse(body, status_code=200 if result.ready else 503)
+
+    app.include_router(api_v1_router)
+    app.add_middleware(
+        RequestContextMiddleware,
+        trusted_proxy_cidrs=resolved.trusted_proxy_cidrs,
+        logger=log,
+    )
+    return app
+
+
+__all__ = ["create_app"]

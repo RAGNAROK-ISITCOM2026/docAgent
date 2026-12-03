@@ -1,0 +1,71 @@
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { translator } from "@/lib/i18n/client";
+import type { Locale } from "@/lib/i18n/config";
+
+/**
+ * Creates a job and navigates to its run. The click returns as soon as the API has queued the
+ * work: the BFF holds nothing open, and progress arrives on the AG-UI stream.
+ */
+export function StartRun({
+  documentId,
+  locale,
+  labelKey,
+  kind,
+}: {
+  documentId: string;
+  locale: Locale;
+  labelKey: string;
+  kind: "ocr" | "agent";
+}) {
+  const t = translator(locale);
+  const router = useRouter();
+  const [pending, setPending] = useState(false);
+  const [messageKey, setMessageKey] = useState<string | null>(null);
+
+  async function start() {
+    setPending(true);
+    setMessageKey(null);
+
+    const response = await fetch("/api/jobs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        kind,
+        document_id: documentId,
+        // A retry must not queue the work twice.
+        idempotency_key: crypto.randomUUID(),
+      }),
+    });
+
+    const body: unknown = await response.json().catch(() => null);
+    setPending(false);
+
+    if (!response.ok) {
+      setMessageKey(
+        typeof body === "object" && body !== null && "message_key" in body
+          ? String((body as { message_key: unknown }).message_key)
+          : "error.unexpected",
+      );
+      return;
+    }
+
+    const runId =
+      typeof body === "object" && body !== null && "run_id" in body
+        ? (body as { run_id: unknown }).run_id
+        : null;
+    if (typeof runId === "string") router.push(`/runs/${runId}`);
+    else router.refresh();
+  }
+
+  return (
+    <div className="stack-tight">
+      <button type="button" onClick={start} disabled={pending}>
+        {pending ? t("workspace.run.starting") : t(labelKey)}
+      </button>
+      <p role="alert">{messageKey ? t(messageKey) : null}</p>
+    </div>
+  );
+}

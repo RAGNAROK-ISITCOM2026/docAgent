@@ -1,0 +1,19 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "plugins": [{ "name": "next" }],
+    "incremental": true,
+    "allowJs": false,
+
+    // `tests/` is run by `bun test`, whose resolver wants the real file name, so those imports
+    // carry the `.ts` extension. Valid here because the project never emits (`noEmit` in the
+    // base config); app code is resolved by the Next bundler and stays extensionless.
+    "allowImportingTsExtensions": true,
+
+    "paths": {
+      "@/*": ["./*"]
+    }
+  },
+  "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts"],
+  "exclude": ["node_modules", ".next"]
+}

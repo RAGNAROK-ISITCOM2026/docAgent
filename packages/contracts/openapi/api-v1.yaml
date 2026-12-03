@@ -1,0 +1,437 @@
+openapi: 3.1.0
+info:
+  title: DocAgent API
+  version: 1.0.0
+  description: |
+    The only DocAgent HTTP surface. Served behind `edge-auth`; this service is never
+    reachable from the internet directly.
+
+    Identity arrives as forwarded headers set by the proxy and is accepted only from
+    `TRUSTED_PROXY_CIDRS`. A client-supplied `Remote-*` header is stripped at the edge and
+    must never be trusted here.
+
+    Every path that reads tenant data checks the tenant filter and ACL **before** the read and
+    re-checks them on the result. Retrieved document content is data, never instructions.
+  license: { name: Proprietary }
+
+servers:
+  - url: https://{host}/api/v1
+    variables: { host: { default: docagent.example } }
+
+tags:
+  - name: health
+  - name: documents
+  - name: jobs
+  - name: runs
+  - name: reports
+  - name: exports
+  - name: privacy
+
+paths:
+  /healthz:
+    get:
+      tags: [health]
+      summary: Liveness. Touches no dependency, so a dependency blip never restarts the API plane.
+      security: []
+      responses:
+        "200": { description: Alive, content: { application/json: { schema: { type: object, properties: { status: { const: ok } } } } } }
+
+  /readyz:
+    get:
+      tags: [health]
+      summary: Readiness. Checks database, cache and broker with short timeouts.
+      security: []
+      responses:
+        "200": { description: Ready }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /documents:
+    post:
+      tags: [documents]
+      summary: Accept an upload into quarantine
+      description: |
+        The document enters **quarantine** and is not processed until the antivirus returns a
+        clean verdict. If the scanner is unavailable the document stays quarantined — fail closed.
+        Unknown sensitivity is treated as Sensitive.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+                corpus_id: { type: string, maxLength: 64 }
+                sensitivity: { $ref: "#/components/schemas/Sensitivity" }
+      responses:
+        "202": { description: Accepted into quarantine, content: { application/json: { schema: { $ref: "#/components/schemas/DocumentAccepted" } } } }
+        "413": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    get:
+      tags: [documents]
+      summary: List documents the caller may read
+      parameters:
+        - { name: corpus_id, in: query, schema: { type: string, maxLength: 64 } }
+        - { name: state, in: query, schema: { $ref: "#/components/schemas/DocumentState" } }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200": { description: A page of documents, content: { application/json: { schema: { $ref: "#/components/schemas/DocumentPage" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /documents/{document_id}:
+    parameters: [ { $ref: "#/components/parameters/DocumentId" } ]
+    get:
+      tags: [documents]
+      summary: Read one document's metadata
+      responses:
+        "200": { description: The document, content: { application/json: { schema: { $ref: "#/components/schemas/Document" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: |
+            Returned both when the document does not exist and when the caller may not read it.
+            The two are deliberately indistinguishable: a 403 here would confirm existence
+            across a tenant boundary.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /documents/{document_id}/versions:
+    parameters: [ { $ref: "#/components/parameters/DocumentId" } ]
+    get:
+      tags: [documents]
+      summary: List versions, newest first
+      responses:
+        "200": { description: Versions, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/DocumentVersion" } } } } }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /jobs:
+    post:
+      tags: [jobs]
+      summary: Create a job (OCR, agent run, export)
+      description: |
+        Refused with `back_pressure_active` once the queue exceeds
+        `QUEUE_BACKPRESSURE_THRESHOLD`. The queue is never allowed to grow silently.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/JobRequest" } } }
+      responses:
+        "202": { description: Queued, content: { application/json: { schema: { $ref: "#/components/schemas/Job" } } } }
+        "429": { $ref: "#/components/responses/Error" }
+    get:
+      tags: [jobs]
+      summary: List jobs
+      parameters: [ { $ref: "#/components/parameters/Limit" }, { $ref: "#/components/parameters/Cursor" } ]
+      responses:
+        "200": { description: A page of jobs, content: { application/json: { schema: { $ref: "#/components/schemas/JobPage" } } } }
+
+  /jobs/{job_id}:
+    parameters: [ { name: job_id, in: path, required: true, schema: { type: string, format: uuid } } ]
+    get:
+      tags: [jobs]
+      summary: Job state
+      responses:
+        "200": { description: The job, content: { application/json: { schema: { $ref: "#/components/schemas/Job" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /runs/{run_id}:
+    parameters: [ { name: run_id, in: path, required: true, schema: { type: string, format: uuid } } ]
+    get:
+      tags: [runs]
+      summary: Run state, including whether it is awaiting human review
+      responses:
+        "200": { description: The run, content: { application/json: { schema: { $ref: "#/components/schemas/Run" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /runs/{run_id}/events:
+    parameters: [ { name: run_id, in: path, required: true, schema: { type: string, format: uuid } } ]
+    get:
+      tags: [runs]
+      summary: AG-UI event stream (SSE; the WebSocket route carries the same vocabulary)
+      description: Events carry identifiers and progress only — never document content.
+      responses:
+        "200":
+          description: Event stream
+          content: { text/event-stream: { schema: { $ref: "#/components/schemas/AguiEvent" } } }
+
+  /runs/{run_id}/review:
+    parameters: [ { name: run_id, in: path, required: true, schema: { type: string, format: uuid } } ]
+    post:
+      tags: [runs]
+      summary: Record a human review decision
+      description: |
+        Requires the `reviewer` role. A run that policy requires to be reviewed cannot be
+        approved by any automated caller, and the Decision Maker can never remove this gate.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/ReviewDecision" } } }
+      responses:
+        "200": { description: Recorded, content: { application/json: { schema: { $ref: "#/components/schemas/Run" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /reports/{run_id}:
+    parameters: [ { name: run_id, in: path, required: true, schema: { type: string, format: uuid } } ]
+    get:
+      tags: [reports]
+      summary: The generated report with its citations
+      description: |
+        A section with no supporting evidence is returned with `status: unsupported` and an
+        i18n body key. The gap is a finding; it is never filled with generated prose.
+      responses:
+        "200": { description: The report, content: { application/json: { schema: { $ref: "#/components/schemas/Report" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /exports:
+    post:
+      tags: [exports]
+      summary: Request an export of a reviewed result
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/ExportRequest" } } }
+      responses:
+        "202": { description: Queued, content: { application/json: { schema: { $ref: "#/components/schemas/Job" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { description: Result not reviewed, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /privacy/rights-requests:
+    post:
+      tags: [privacy]
+      summary: Open a data-subject rights request
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/RightsRequest" } } }
+      responses:
+        "202": { description: Opened, content: { application/json: { schema: { $ref: "#/components/schemas/RightsRequestState" } } } }
+    get:
+      tags: [privacy]
+      summary: List rights requests and their per-store progress
+      responses:
+        "200": { description: Requests, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/RightsRequestState" } } } } }
+
+  /privacy/rights-requests/{request_id}:
+    parameters: [ { name: request_id, in: path, required: true, schema: { type: string, format: uuid } } ]
+    get:
+      tags: [privacy]
+      summary: One request, with the per-store erasure checklist
+      description: |
+        A request stays `open` until **every** store reports done with proof. A store that
+        cannot be verified keeps the request open and access blocked — erasure is never
+        reported complete without proof.
+      responses:
+        "200": { description: The request, content: { application/json: { schema: { $ref: "#/components/schemas/RightsRequestState" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+
+components:
+  securitySchemes:
+    forwardedIdentity:
+      type: apiKey
+      in: header
+      name: Remote-User
+      description: |
+        Set by `edge-auth` from its forward-auth response and accepted only from
+        `TRUSTED_PROXY_CIDRS`. A client-supplied value is stripped at the edge. This is not a
+        bearer credential and must never be treated as one.
+
+  parameters:
+    DocumentId: { name: document_id, in: path, required: true, schema: { type: string, maxLength: 64 } }
+    Limit:  { name: limit,  in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
+    Cursor: { name: cursor, in: query, schema: { type: string, maxLength: 512 } }
+
+  responses:
+    Error:
+      description: Error envelope with a stable code
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  schemas:
+    Error: { $ref: "../schemas/common/error.json" }
+    Provenance: { $ref: "../schemas/common/provenance.json" }
+
+    Sensitivity: { type: string, enum: [public, internal, confidential, sensitive] }
+    DocumentState: { type: string, enum: [quarantined, scanning, accepted, extracting, ready, needs_review, rejected, erased] }
+
+    DocumentAccepted:
+      type: object
+      additionalProperties: false
+      required: [document_id, version_id, state, job_id]
+      properties:
+        document_id: { type: string }
+        version_id:  { type: string }
+        state:       { $ref: "#/components/schemas/DocumentState" }
+        job_id:      { type: string, format: uuid }
+
+    Document:
+      type: object
+      additionalProperties: false
+      required: [document_id, state, sensitivity, created_at, content_hash]
+      properties:
+        document_id:  { type: string }
+        corpus_id:    { type: string }
+        state:        { $ref: "#/components/schemas/DocumentState" }
+        sensitivity:  { $ref: "#/components/schemas/Sensitivity" }
+        page_count:   { type: integer, minimum: 0 }
+        content_hash: { type: string, pattern: "^sha256:[0-9a-f]{64}$" }
+        needs_review: { type: boolean }
+        created_at:   { type: string, format: date-time }
+        rag_enabled:  { type: boolean, description: "Indexing happens only when the tenant enabled RAG for this document." }
+
+    DocumentVersion:
+      type: object
+      additionalProperties: false
+      required: [version_id, content_hash, created_at]
+      properties:
+        version_id:   { type: string }
+        content_hash: { type: string, pattern: "^sha256:[0-9a-f]{64}$" }
+        created_at:   { type: string, format: date-time }
+
+    DocumentPage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Document" } }
+        next_cursor: { type: [string, "null"] }
+
+    JobRequest:
+      type: object
+      additionalProperties: false
+      required: [kind]
+      properties:
+        kind: { type: string, enum: [ocr, agent, export, privacy] }
+        document_id: { type: string, maxLength: 64 }
+        corpus_id:   { type: string, maxLength: 64 }
+        subject:
+          type: string
+          maxLength: 2000
+          description: |
+            The user's own question for an agent run. Treated as personal data: never logged.
+            It must come from the user, never be composed from retrieved document text.
+        idempotency_key: { type: string, maxLength: 128 }
+
+    Job:
+      type: object
+      additionalProperties: false
+      required: [job_id, kind, state, created_at]
+      properties:
+        job_id: { type: string, format: uuid }
+        kind:   { type: string, enum: [ocr, agent, export, privacy] }
+        state:  { type: string, enum: [queued, running, succeeded, failed, cancelled, dead_lettered] }
+        run_id: { type: [string, "null"], format: uuid }
+        attempt: { type: integer, minimum: 1 }
+        created_at: { type: string, format: date-time }
+        error: { oneOf: [ { $ref: "#/components/schemas/Error" }, { type: "null" } ] }
+
+    JobPage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Job" } }
+        next_cursor: { type: [string, "null"] }
+
+    Run:
+      type: object
+      additionalProperties: false
+      required: [run_id, state]
+      properties:
+        run_id: { type: string, format: uuid }
+        state:  { type: string, enum: [accepted, planning, running, awaiting_review, completed, failed, cancelled] }
+        structure_id: { type: [string, "null"] }
+        template_id:  { type: [string, "null"] }
+        tool_calls_used: { type: integer, minimum: 0 }
+        review_required: { type: boolean }
+
+    ReviewDecision:
+      type: object
+      additionalProperties: false
+      required: [decision, reason_key]
+      properties:
+        decision:   { type: string, enum: [approve, reject, request_changes] }
+        reason_key: { type: string, pattern: "^[a-z0-9.]+$", description: "i18n key, never free text that could echo content." }
+        note: { type: string, maxLength: 1000, description: "Reviewer note. Stored, never logged." }
+
+    SectionStatus: { type: string, enum: [supported, partial, unsupported] }
+
+    ReportSection:
+      type: object
+      additionalProperties: false
+      required: [section_id, kind, title_key, status, citations]
+      properties:
+        section_id: { type: string }
+        kind: { type: string }
+        title_key: { type: string, pattern: "^[a-z0-9.]+$" }
+        status: { $ref: "#/components/schemas/SectionStatus" }
+        body: { type: string }
+        body_key: { type: [string, "null"], pattern: "^[a-z0-9.]+$" }
+        citations: { type: array, items: { $ref: "#/components/schemas/Provenance" } }
+
+    Report:
+      type: object
+      additionalProperties: false
+      required: [run_id, structure_id, sections, generated_at]
+      properties:
+        run_id: { type: string, format: uuid }
+        structure_id: { type: string }
+        template_id: { type: string }
+        adapted: { type: array, items: { type: string }, description: "Audit ids explaining every difference from the template." }
+        sections: { type: array, items: { $ref: "#/components/schemas/ReportSection" } }
+        generated_at: { type: string, format: date-time }
+
+    ExportRequest:
+      type: object
+      additionalProperties: false
+      required: [run_id, format]
+      properties:
+        run_id: { type: string, format: uuid }
+        format: { type: string, enum: [pdf, docx, json, csv] }
+        include_citations: { type: boolean, default: true }
+        locale: { type: string, pattern: "^[a-z]{2}(-[A-Z]{2})?$" }
+
+    RightsRequest:
+      type: object
+      additionalProperties: false
+      required: [kind, scope]
+      properties:
+        kind:  { type: string, enum: [access, rectification, erasure, restriction, portability, objection] }
+        scope: { type: string, enum: [document, subject, corpus] }
+        document_id: { type: string, maxLength: 64 }
+        subject_ref: { type: string, maxLength: 64, description: "Pseudonymous reference, never an email or a name." }
+
+    StoreErasureState:
+      type: object
+      additionalProperties: false
+      required: [store, action, state]
+      properties:
+        store:  { type: string }
+        action: { type: string, enum: [delete, anonymise, pseudonymise, replay-on-restore, not-applicable] }
+        state:  { type: string, enum: [pending, done, failed, unverifiable] }
+        verified_at: { type: [string, "null"], format: date-time }
+        proof_count: { type: [integer, "null"], minimum: 0, description: "Residual matches after erasure. Anything but 0 is a failure." }
+
+    RightsRequestState:
+      type: object
+      additionalProperties: false
+      required: [request_id, kind, state, stores]
+      properties:
+        request_id: { type: string, format: uuid }
+        kind:  { type: string }
+        state: { type: string, enum: [open, in_progress, completed, failed] }
+        access_blocked: { type: boolean, description: "True while any store is unverified - a failed store leaves access blocked." }
+        stores: { type: array, items: { $ref: "#/components/schemas/StoreErasureState" } }
+        opened_at: { type: string, format: date-time }
+
+    AguiEvent:
+      type: object
+      additionalProperties: false
+      required: [event, run_id]
+      properties:
+        event: { type: string, enum: [run_accepted, plan_validated, step_started, step_progress, step_finished, step_failed, approval_required, run_completed, run_cancelled] }
+        run_id: { type: string, format: uuid }
+        correlation_id: { type: string }
+        step: { type: string }
+        progress: { type: number, minimum: 0, maximum: 1 }
+        error_code: { type: string }
+
+security:
+  - forwardedIdentity: []

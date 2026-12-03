@@ -1,0 +1,65 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "docagent-worker-agent"
+version = "0.1.0"
+description = "DocAgent agent worker: supervisor graph, Decision Maker, retrieval, report export"
+requires-python = ">=3.12"
+license = { text = "Proprietary" }
+# Pydantic and the shared types only. No LLM client, no vector client, no HTTP client: every
+# external dependency reaches this unit through an injected port.
+dependencies = [
+  "docagent-shared",
+  "pydantic>=2.7",
+]
+
+[project.optional-dependencies]
+# LangGraph is an extra, never a hard requirement: the supervisor ships a deterministic
+# sequential runner behind the same interface so the unit works without it.
+langgraph = ["langgraph>=0.2"]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+# Entry point the worker-agent/worker-ocr Dockerfiles invoke as CMD.
+docagent-worker-agent = "orchestrator.entrypoint:main"
+
+# uv strips this group with `uv sync --no-dev`, which is what the runtime image does.
+[dependency-groups]
+dev = ["pytest>=8.0"]
+
+[tool.uv.sources]
+docagent-shared = { path = "../shared" }
+
+[tool.setuptools.packages.find]
+where = ["."]
+# Namespace-friendly: `agents` is a namespace directory owned by several modules.
+include = ["orchestrator*", "agents*", "rag*", "export*"]
+exclude = ["tests*", "*.tests", "*.tests.*", "github_docs*"]
+
+[tool.pytest.ini_options]
+# `../shared` is a development convenience until docagent-shared is installed in the venv; the
+# image installs it as a path dependency instead.
+pythonpath = [".", "../shared"]
+testpaths = ["orchestrator/tests", "rag/tests", "agents/structurer/tests", "export/tests", "tests"]
+# importlib mode: test modules with the same basename live in sibling packages here.
+addopts = "-q --import-mode=importlib"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+# `agents` is a namespace directory with no __init__.py, so mypy derives "structurer.adapt"
+# from the path while every import says "agents.structurer.adapt" -> same file, two module
+# names. Anchoring the package base at the unit root makes the import name authoritative.
+explicit_package_bases = true
+mypy_path = "."
+
+[tool.ruff.lint]
+# LoggerPort defines warn(), not stdlib logging.warning(). Ruff's autofix for this
+# rule renames calls to a method the protocol does not have.
+ignore = ["G010"]

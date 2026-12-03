@@ -76,6 +76,11 @@ A decision object, for illustration only:
 
 ## 4. Implementation plan
 
+> **Status (this change)** — implemented: `permissions.py` (role -> action matrix as data),
+> `acl.py` (the canonical predicate plus `postfilter`), `tenant.py` (structural scoping),
+> `decisions.py`, `quotas.py`, `backpressure.py`, `breakglass.py`, `audit.py`, `service.py`.
+> Not yet: `router.py` for the admin surface, and DB-backed ACL resolution.
+
 ### P0
 - [ ] Define roles `platform_admin`, `tenant_admin`, `editor`, `reviewer`, `reader`, `auditor`
       with no implicit inheritance; every grant is explicit.

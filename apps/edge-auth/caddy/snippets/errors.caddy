@@ -1,0 +1,17 @@
+# Typed errors. Every edge-generated rejection returns RFC 9457 application/problem+json,
+# never a silent connection drop and never Caddy's HTML page: the web unit and the BFF
+# need a parseable body to show a correct message (413 upload too large, 429 slow down).
+#
+# The body reflects NO client-supplied data. An unvalidated X-Request-Id echoed into JSON
+# would be a response-injection primitive, so correlation goes back as a header that this
+# proxy generated.
+
+# (typed_errors)
+(typed_errors) {
+	handle_errors {
+		header Content-Type "application/problem+json"
+		header X-Request-Id {http.request.uuid}
+		header -Server
+		respond `{"type":"about:blank","title":"Request rejected at the edge","status":{err.status_code}}` {err.status_code}
+	}
+}

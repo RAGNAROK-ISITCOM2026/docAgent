@@ -1,0 +1,13 @@
+# A security report must never become a public issue.
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability (private)
+    # TODO(owner): replace OWNER/REPO with the real repository path.
+    url: https://github.com/OWNER/REPO/security/advisories/new
+    about: >-
+      Private vulnerability reporting. Never open a public issue for a security
+      problem, and never paste a real token, cookie, document or personal data.
+  - name: Security policy
+    # TODO(owner): replace OWNER/REPO with the real repository path.
+    url: https://github.com/OWNER/REPO/blob/main/.github/SECURITY.md
+    about: What is in scope, what to include, and how we respond.

@@ -1,0 +1,43 @@
+# Home for the generated Pydantic models. The package is `docagent_contracts`, mapped onto
+# generated/python/, so a service imports a generated model by a stable name and never by a
+# path into this package's internals.
+#
+# generated/python/ does not exist until scripts/generate has run once; it is produced by the
+# generator and committed, never written by hand. Building this project before then fails,
+# which is the correct outcome: there is nothing to install yet.
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "docagent-contracts"
+version = "1.0.0"
+description = "DocAgent contracts: generated Pydantic v2 models for the API, the schemas and the queue messages"
+requires-python = ">=3.12"
+license = { text = "Proprietary" }
+# Pydantic only. The generator is a dev dependency: a service installs the models, not the
+# toolchain that produced them, and the VPS budget requires >= 1 GB free RAM.
+dependencies = ["pydantic>=2.7"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "datamodel-code-generator>=0.25"]
+
+[tool.setuptools]
+# generated/python/ is the package body; the schemas themselves ship as package data so a
+# service can validate a payload against the same file the models were generated from.
+package-dir = { docagent_contracts = "generated/python" }
+packages = ["docagent_contracts"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+# Generated code is checked by the generator's own output contract, not re-litigated here.
+exclude = ["^generated/"]

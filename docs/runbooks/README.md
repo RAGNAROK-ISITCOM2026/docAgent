@@ -29,7 +29,7 @@ Every runbook is tested at least once before it is trusted, and the test date is
 docs/runbooks/
   README.md                          # this file, plus the standard skeleton
   00-escalation-and-oncall.md        # who is called, in what order, with what authority
-  01-deploy-and-rollback.md          # deploy a unit, verify health, roll back to the previous image
+  01-deploy-and-rollback.md          # deploy a unit, verify health, roll back   [written, untested]
   02-restore-from-backup.md          # restore PostgreSQL, VersityGW volume, Tinyauth SQLite; verify
   03-ocr-queue-saturation.md         # queue depth above threshold: back-pressure, drain, re-prioritise
   04-api-memory-pressure.md          # API RSS growth, <1 GB system RAM free: shed load, restart safely
@@ -43,6 +43,8 @@ docs/runbooks/
   12-provider-activation.md          # activate/deactivate an LLM or embedding provider for a tenant
   13-key-rotation.md                 # rotate provider keys, disk-encryption and backup keys
   14-move-qdrant-or-observability.md # move Qdrant or Grafana/Loki off the VPS, with the pre-checks
+  15-ci-cd-and-self-hosted-runner.md # zero-to-deployed: pins, env, runner, gates  [written, untested]
+  16-local-dev-stack.md             # workstation stack + browser testing          [verified 2026-12-03]
 ```
 
 ### Standard runbook skeleton

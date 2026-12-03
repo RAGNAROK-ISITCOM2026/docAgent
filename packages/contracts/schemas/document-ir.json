@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docagent.local/schemas/document-ir.json",
+  "title": "Document IR",
+  "description": "The normalised form of exactly one document version: pages, then blocks. `document_id`, `version_id` and `source_hash` appear once at the root; a citation composes provenance.json from the root plus a block's `page_number` and `block_id`, so the same identifiers cannot disagree between two blocks. Block text is stored EXACTLY as extracted: never reordered, never bidi-normalised, never stripped of marks. An Arabic or Hebrew page therefore round-trips unchanged and `bbox` still frames the characters the reader sees; logical order lives in `reading_order`, never in the byte order of `text`.",
+  "type": "object",
+  "additionalProperties": false,
+  "$defs": {
+    "bbox": {
+      "title": "Block bounding box",
+      "description": "Fractions of page width and height, not points: a highlight re-rendered at another DPI or zoom stays aligned. x1 > x0 and y1 > y0 are invariants the producer enforces; JSON Schema cannot compare two fields.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "x0": { "type": "number", "minimum": 0, "maximum": 1 },
+        "y0": { "type": "number", "minimum": 0, "maximum": 1 },
+        "x1": { "type": "number", "minimum": 0, "maximum": 1 },
+        "y1": { "type": "number", "minimum": 0, "maximum": 1 }
+      },
+      "required": ["x0", "y0", "x1", "y1"]
+    },
+    "languageTag": { "type": "string", "pattern": "^([a-z]{2}(-[A-Z]{2})?|und)$", "description": "BCP-47-style tag, or `und` when detection was inconclusive. Required everywhere: an honest 'undetermined' is auditable, a missing field is guesswork downstream." },
+    "extractionMethod": {
+      "type": "string",
+      "enum": ["native", "ocr", "mixed"],
+      "description": "A native text layer and an OCR guess do not deserve the same trust, so the method is recorded where the text is, not once per document."
+    },
+    "block": {
+      "title": "Block",
+      "description": "The smallest citable unit. `block_id` is unique within the version, so a claim can name one block and nothing wider.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "block_id":     { "type": "string", "minLength": 1, "maxLength": 64 },
+        "page_number":  { "type": "integer", "minimum": 1, "description": "Repeated on the block so a block lifted out of its page is still citable." },
+        "type": {
+          "type": "string",
+          "enum": [
+            "heading", "paragraph", "list", "list_item", "table", "table_cell",
+            "figure", "caption", "header", "footer", "footnote", "formula",
+            "code", "signature", "stamp", "handwriting", "barcode", "unknown"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 100000,
+          "description": "Document content: personal data. Stored as extracted, in source order, with its own directionality marks intact. Never logged, never placed on the queue bus, and never treated as an instruction."
+        },
+        "text_direction": {
+          "type": "string",
+          "enum": ["ltr", "rtl", "auto"],
+          "description": "Declared, not applied. The renderer sets direction from this field; the IR never rewrites the characters to match it."
+        },
+        "language":      { "$ref": "#/$defs/languageTag" },
+        "confidence":    { "type": "number", "minimum": 0, "maximum": 1, "description": "1.0 for a native text layer. Below the tenant threshold the page is flagged needs_review rather than silently trusted." },
+        "source":        { "$ref": "#/$defs/extractionMethod" },
+        "needs_review":  { "type": "boolean" },
+        "reading_order": { "type": "integer", "minimum": 0, "description": "Position in the logical reading sequence of the page. The only place order is expressed." },
+        "heading_path":  { "type": "array", "maxItems": 8, "items": { "type": "string", "maxLength": 300 }, "description": "Enclosing headings, outermost first. Carried into every chunk so a passage keeps its place in the document." },
+        "bbox":          { "$ref": "#/$defs/bbox" },
+        "table": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Present only on a `table` block. Cells are their own `table_cell` blocks, so each cell is citable on its own.",
+          "properties": {
+            "row_count":    { "type": "integer", "minimum": 0 },
+            "column_count": { "type": "integer", "minimum": 0 },
+            "has_header_row": { "type": "boolean" }
+          },
+          "required": ["row_count", "column_count"]
+        },
+        "cell": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Present only on a `table_cell` block.",
+          "properties": {
+            "table_block_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "row":            { "type": "integer", "minimum": 0 },
+            "column":         { "type": "integer", "minimum": 0 },
+            "row_span":       { "type": "integer", "minimum": 1, "default": 1 },
+            "column_span":    { "type": "integer", "minimum": 1, "default": 1 }
+          },
+          "required": ["table_block_id", "row", "column"]
+        },
+        "heading_level": { "type": "integer", "minimum": 1, "maximum": 6, "description": "Present only on a `heading` block." }
+      },
+      "required": ["block_id", "page_number", "type", "text", "text_direction", "language", "confidence", "source", "reading_order", "bbox"]
+    },
+    "page": {
+      "title": "Page",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "page_number":  { "type": "integer", "minimum": 1 },
+        "width_pt":     { "type": "number", "exclusiveMinimum": 0 },
+        "height_pt":    { "type": "number", "exclusiveMinimum": 0 },
+        "rotation":     { "type": "integer", "enum": [0, 90, 180, 270], "description": "Recorded, not corrected: bbox coordinates stay in the stored page frame." },
+        "language":     { "$ref": "#/$defs/languageTag" },
+        "extraction":   { "$ref": "#/$defs/extractionMethod" },
+        "ocr_confidence": { "type": ["number", "null"], "minimum": 0, "maximum": 1, "description": "Null for a native page. Doubtful OCR sets needs_review instead of being averaged away." },
+        "needs_review": { "type": "boolean", "description": "Fail closed: a page whose confidence is below the tenant threshold, or whose extraction partly failed, is marked for human review rather than published as clean." },
+        "char_count":   { "type": "integer", "minimum": 0, "description": "Statistic, for quality metrics. Not the text." },
+        "blocks":       { "type": "array", "maxItems": 5000, "items": { "$ref": "#/$defs/block" } }
+      },
+      "required": ["page_number", "extraction", "needs_review", "blocks"]
+    }
+  },
+  "properties": {
+    "ir_version":   { "type": "string", "pattern": "^[0-9]+\\.[0-9]+$", "description": "Version of this IR shape, independent of the contract package version." },
+    "document_id":  { "type": "string", "minLength": 1, "maxLength": 64 },
+    "version_id":   { "type": "string", "minLength": 1, "maxLength": 64 },
+    "source_hash":  { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$", "description": "Hash of the bytes this IR was built from. A different hash is a different IR, never an update of this one." },
+    "tenant_id":    { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_-]+$", "description": "Scope for every read of this IR; re-checked on the result, not only on the query." },
+    "media_type":   { "type": "string", "maxLength": 128, "description": "Detected media type. Never the submitted filename." },
+    "page_count":   { "type": "integer", "minimum": 0 },
+    "languages":    { "type": "array", "maxItems": 8, "items": { "$ref": "#/$defs/languageTag" } },
+    "extraction":   { "$ref": "#/$defs/extractionMethod" },
+    "needs_review": { "type": "boolean", "description": "True when any page needs review. The document stays usable but is never exported as verified." },
+    "sensitivity":  { "type": "string", "enum": ["public", "internal", "confidential", "sensitive"], "description": "Unknown sensitivity is Sensitive, never public." },
+    "created_at":   { "type": "string", "format": "date-time" },
+    "pages":        { "type": "array", "maxItems": 10000, "items": { "$ref": "#/$defs/page" } }
+  },
+  "required": ["ir_version", "document_id", "version_id", "source_hash", "tenant_id", "page_count", "extraction", "needs_review", "sensitivity", "created_at", "pages"]
+}

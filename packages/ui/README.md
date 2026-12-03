@@ -2,7 +2,7 @@
 
 > Deployment unit: n-a
 > Spec sections: 02A, 03, 04, 08A, 12
-> Phase: P0 (tokens + primitives) → P1 (evidence, diff, run timeline) → P2 (RAG and evaluation views)
+> Phase: P0 tokens + evidence/review set **built** · P0 primitives pending · P2 (RAG and evaluation views)
 
 ## 1. Responsibility
 
@@ -32,59 +32,66 @@ something.
 - Business rules behind a badge or a warning (what counts as critical, what must be
   reviewed) — `../../services/api/` and `../../services/worker-agent/`.
 
-## 2. Planned structure
+## 2. Structure
+
+Built (`src/`), light **and** dark themes, every pair contrast-verified:
 
 ```
 packages/ui/
-├── tokens/
-│   ├── color.ts                 # off-white bg, white surface, midnight-blue text
-│   ├── color.brand.ts           # vivid blue, pale blue, violet/blue logo accent
-│   ├── color.semantic.ts        # severity, run status, sensitivity, evidence roles
-│   ├── typography.ts            # Latin + Arabic stacks, scale, line-height
-│   ├── space.ts                 # 4px base scale
-│   ├── radius.ts                # soft radii for white cards
-│   ├── elevation.ts             # low-contrast shadows, surfaces only
-│   ├── motion.ts                # durations, easing, reduced-motion fallbacks
-│   └── index.css                # :root custom properties, light theme
-├── primitives/
-│   ├── Button/ Input/ Textarea/ Select/ Checkbox/ Radio/ Switch/
-│   ├── Dialog/ Popover/ Tooltip/ Tabs/ Table/ Toast/ Pagination/
-│   └── SkipLink/ VisuallyHidden/ FocusRing/
-├── components/
-│   ├── EvidenceCard/            # passage, score, page/block ref, source hash
-│   ├── FindingBadge/            # severity: info low medium high critical
-│   ├── DiffViewer/              # block-level original vs proposal, accept/reject
-│   ├── RunTimeline/             # agent steps, state, retries, duration, cancel slot
-│   ├── CitationChip/            # clickable ref to document/version/page/block
-│   ├── ProviderActivationPanel/ # provider, endpoint, region, retention, training use
-│   ├── SensitivitySelector/     # Standard | Personnel | Sensible, with consequences
-│   ├── RetentionTable/          # durations and end-of-life per data category
-│   ├── EmptyState/ ErrorState/ InsufficientEvidenceState/
-│   └── SkeletonBlock/           # layout-stable loading, no spinner storm
-├── icons/                       # self-hosted SVG set, direction-safe
-├── styles/
-│   ├── rtl.css                  # logical properties, direction-aware exceptions
-│   └── print.css                # findings, evidence and diffs printable
-├── a11y/
-│   ├── contrast.test.ts         # asserts every token pair used for text
-│   └── axe.setup.ts             # shared axe config for component tests
-├── stories/                     # one story per state, incl. RTL and reduced motion
-├── package.json                 # @docagent/ui, version, exports map
-└── tsconfig.json
+├─ package.json                  # @docagent/ui, exports map, react as a peer
+├─ tsconfig.json
+└─ src/
+   ├─ index.ts                    # public surface
+   ├─ contracts.ts                # the ONLY import point for contract types
+   ├─ tokens/
+   │  ├─ tokens.css               # :root light + [data-theme="dark"]; the only hex in the package
+   │  ├─ palette.ts               # typed mirror of those hexes, for the contrast gate
+   │  ├─ color.ts                 # semantic var() references
+   │  └─ scale.ts                 # type, space, radius, elevation, motion, layers
+   ├─ components/
+   │  ├─ EvidenceCard/            # cited passage: document ref, version, page, block, hash
+   │  ├─ CitationLink/            # <button>, emits a locator; never an <a href>
+   │  ├─ DiffView/                # per-block before/after, accept/reject, arrow-key nav
+   │  ├─ SectionStatusBadge/      # supported | partial | unsupported; unknown -> unsupported
+   │  ├─ RunProgress/             # run state, progress, steps, polite live region
+   │  ├─ QuarantineBanner/        # fail-closed hold, reason as an enum
+   │  ├─ SensitivityTag/          # unknown level renders as `sensitive`
+   │  └─ ReviewActions/           # approve | reject | request_changes + reason_key + note
+   ├─ i18n/                       # I18nProvider, useI18n, direction, key catalogue
+   ├─ safety/                     # secret/email masking, document-reference formatting
+   ├─ a11y/                       # VisuallyHidden, contrast maths, contrast + drift gate
+   ├─ icons/                      # inline SVG, all direction-neutral
+   ├─ styles/                     # base.css, rtl.css, print.css, index.css barrel
+   └─ __tests__/                  # static convention gates
 ```
 
-Token naming sketch (semantic names only; surfaces never reference a raw hue):
+Still to build: the interaction primitives (Button, Input, Select, Dialog, Popover, Tabs, Table,
+Toast, Pagination), `FindingBadge`, `ProviderActivationPanel`, `SensitivitySelector`,
+`RetentionTable`, `EmptyState`/`ErrorState`/`InsufficientEvidenceState`, `SkeletonBlock`, and the
+stories. The components above inline the few primitive styles they need (`.dga-button`,
+`.dga-control`) in `styles/base.css`; those classes are the seam the primitives will adopt.
+
+Naming note: this package ships `CitationLink`, `DiffView` and `RunProgress` where earlier drafts
+of this README said `CitationChip`, `DiffViewer` and `RunTimeline`. Same roles, current names.
+
+Token naming (semantic only; a surface never references a raw hue), all prefixed `--dga-`:
 
 ```
---color-bg            # off-white app background
---color-surface       # white card/panel
---color-text          # midnight blue
---color-text-muted    # midnight blue, reduced emphasis
---color-accent        # vivid blue (primary action, focus)
---color-accent-soft   # pale blue (selection, evidence highlight)
---color-brand-accent  # violet/blue logo accent, sparing use
---color-severity-*    # info | low | medium | high | critical
---color-status-*      # queued | running | needs_review | passed | failed
+--dga-color-bg                 # off-white app background
+--dga-color-surface            # white card/panel
+--dga-color-ink                # midnight blue
+--dga-color-ink-muted          # midnight blue, reduced emphasis
+--dga-color-accent             # vivid blue (primary action)
+--dga-color-accent-soft        # pale blue (selection, evidence highlight)
+--dga-color-brand-accent       # violet/blue logo accent, sparing use
+--dga-color-focus              # focus indicator, >=3:1 on bg and surface
+--dga-color-border-subtle      # decorative divider only
+--dga-color-border             # meaningful component boundary, >=3:1
+--dga-color-severity-*         # info | low | medium | high | critical
+--dga-color-status-*           # queued | running | awaiting-review | completed | failed | cancelled
+--dga-color-support-*          # supported | partial | unsupported (ink, bg, and fill)
+--dga-color-sensitivity-*      # public | internal | confidential | sensitive
+--dga-color-diff-*             # added | removed
 ```
 
 ## 3. Interfaces & contracts
@@ -94,24 +101,36 @@ Token naming sketch (semantic names only; surfaces never reference a raw hue):
   already-shaped data from the consuming surface.
 
 **Outbound**
-- `@docagent/ui/tokens.css` — the custom-property stylesheet imported once by the web root
-  layout.
+- `@docagent/ui/styles.css` — tokens, base, component, RTL and print styles in one import, for
+  the web root layout. `@docagent/ui/tokens.css` is the tokens alone.
+- The package is published as source and typed through its `exports` map, so the consumer adds
+  `transpilePackages: ["@docagent/ui"]` to `next.config`. There is no build step to drift.
+- Contract types are re-exported from `src/contracts.ts` only. No component redefines a payload
+  shape, and `@docagent/contracts` is a real dependency, not a type-only convenience.
+- `openapi-typescript` emits a single `components` interface, not one named export per schema, so
+  `src/contracts.ts` unwraps `components["schemas"][...]` once and re-exports each type under its
+  contract name. That envelope is the only place that knows the generator's output shape.
 - Component exports plus their prop types via the package exports map.
 - Callback props for user intent (`onAcceptBlock`, `onRejectBlock`, `onActivate`,
   `onCitationSelect`) — the component never performs the action itself.
 
 **Events**
 - None emitted outward. A component raises a callback; the surface turns it into a BFF call.
-- `CitationChip` emits a target `{ document_id, version_id, page_number, block_id }`; the
-  surface decides how to navigate. Enum values for severity, status and sensitivity come
-  from `../contracts/` and are not redefined here.
+- `CitationLink` emits a target `{ document_id, version_id, page_number, block_id }`; the
+  surface decides how to navigate. Enum values for section status, sensitivity, run state and the
+  review decision come from `../contracts/` and are not redefined here.
+- `ReviewActions` emits a `ReviewDecision` whose `reason_key` is chosen from an allowlist the
+  surface passes in — an i18n key, never free text that could echo document content.
 
 ## 4. Implementation plan
 
 ### P0
-- [ ] Token files and `index.css` with the full light palette as the primary theme.
-- [ ] Contrast test asserting at least 4.5:1 for body text and 3:1 for large text, UI
-      boundaries and focus indicators, for every token pair that ships.
+- [x] Token files and `styles/index.css` with the full light palette as the primary theme,
+      plus the dark variant derived from the same semantic names.
+- [x] Contrast test asserting 4.5:1 for body text and 3:1 for UI boundaries and the focus
+      indicator, for every token pair that ships, in **both** themes. It also checks `palette.ts`
+      against `tokens.css` in both directions, so the gate can never measure a colour the browser
+      does not render.
 - [ ] Primitives with keyboard support, visible focus, correct roles and labelled controls.
 - [ ] `SensitivitySelector` with the three levels and an explicit note that an unknown level
       is treated as Sensible.
@@ -119,17 +138,21 @@ Token naming sketch (semantic names only; surfaces never reference a raw hue):
       and terms link; any unknown field renders the literal "non vérifiée"; the pre-activation
       warning and the explicit confirmation control are part of the component, not optional.
 - [ ] `RetentionTable`, `EmptyState`, `ErrorState`, `SkeletonBlock`.
-- [ ] `styles/rtl.css` plus a rule forbidding physical `left`/`right` properties in CI.
-- [ ] `styles/print.css` so findings and evidence print legibly in black and white.
-- [ ] Reduced-motion: every animation has a no-motion path under
-      `prefers-reduced-motion: reduce`; no parallax, no auto-playing motion.
+- [x] `styles/rtl.css` plus a gate test forbidding physical `left`/`right` in CSS and inline styles.
+- [x] `styles/print.css` so findings and evidence print legibly in black and white.
+- [x] Reduced-motion: handled at the token layer, so durations collapse to `0ms` under
+      `prefers-reduced-motion: reduce` and no component has to remember. The indeterminate
+      progress fill is a static stripe, not an animation.
 
 ### P1
-- [ ] `DiffViewer` with per-block accept/reject, keyboard navigation between changes, and a
-      non-colour indication of added/removed content.
+- [x] `DiffView` with per-block accept/reject, arrow-key navigation between changed rows, and
+      three non-colour carriers of direction (glyph, `+`/`−`/`±` marker, and the word).
 - [ ] `FindingBadge` with severity conveyed by label and shape, not colour alone.
-- [ ] `EvidenceCard` and `CitationChip` with mandatory page/block reference rendering.
-- [ ] `RunTimeline` with live step states, announced to assistive technology politely.
+- [x] `EvidenceCard` and `CitationLink` with mandatory page/block reference rendering: incomplete
+      provenance renders a refusal, never a citation.
+- [x] `RunProgress` with live step states, announced politely, and legible as text with all
+      motion disabled.
+- [x] `SectionStatusBadge`, `SensitivityTag`, `QuarantineBanner`, `ReviewActions`.
 
 ### P2
 - [ ] `InsufficientEvidenceState` for the RAG Workspace "preuve insuffisante" case.
@@ -143,8 +166,9 @@ Token naming sketch (semantic names only; surfaces never reference a raw hue):
 
 ## 5. Rules & constraints
 
-- Light theme is primary and is the one that must pass review. A dark theme, if it ever
-  lands, reuses the same semantic token names; no component hardcodes a hue.
+- Light theme is primary. The dark theme reuses the same semantic token names and passes the
+  same contrast gate; no component hardcodes a hue, and the only hex literals in the package are
+  in `tokens/tokens.css` (plus pure black/white in `print.css`), enforced by a gate test.
 - Contrast is a hard gate: 4.5:1 for body text, 3:1 for large text, UI component boundaries
   and focus indicators. A token pair that fails the contrast test does not merge.
 - Colour is never the only carrier of meaning. Severity, run status and diff direction each
@@ -157,6 +181,12 @@ Token naming sketch (semantic names only; surfaces never reference a raw hue):
   that needs data takes props.
 - Evidence components refuse to render a citation without `page_number` and `block_id`;
   provenance is part of the contract, not a nice-to-have.
+- A citation is a `<button>`, never an `<a href>`: document-derived data must not be able to
+  choose a navigation target. The component emits a locator and the surface decides.
+- Untrusted text is wrapped in `<bdi>` with `unicode-bidi: isolate`, so a mixed-script passage
+  cannot visually reorder the UI around it.
+- Key-shaped and email-shaped runs in a passage are masked before display. The server should
+  never send them; the UI refuses to be the component that discloses them.
 - Document-derived text is rendered as text. Components never interpret document content as
   markup, link target or executable instruction.
 - No logging from this package; the consuming surface logs, under the never-log rule for
@@ -169,14 +199,49 @@ Token naming sketch (semantic names only; surfaces never reference a raw hue):
 
 ## 6. Definition of Done
 
-- [ ] Public component and token surface documented and versioned, with a changelog entry.
-- [ ] Tests: unit behaviour, axe accessibility, contrast assertions, RTL rendering, print
-      snapshot, reduced-motion path, and visual regression baselines.
-- [ ] No logging and no network call in the package — verified by a dependency lint rule.
+- [x] Public component and token surface documented (this file) and versioned at `0.1.0`.
+      Changelog entry still owed.
+- [x] Contrast assertions (39 pairs × 2 themes = 78), token drift, and 14 static convention
+      gates (RTL, raw colour, i18n keys, no fetch/log/storage, no markup injection, focus never
+      removed, reduced motion, print) — written and verified.
+- [ ] Still owed: render tests with Testing Library, axe runs, RTL and print snapshots, and
+      visual regression baselines. These need the toolchain installed (see section 7).
+- [x] No logging, no network call, no storage access, no `dangerouslySetInnerHTML` — gate-tested
+      over every source file.
 - [ ] Bundle-size budget per component recorded, with the effect on the `web` bundle.
 - [ ] Accessibility acceptance evidence stored (axe reports, keyboard walkthrough notes).
 - [ ] Operator-irrelevant by design; rollback is pinning the previous package version.
-- [ ] Retention/erasure tables unaffected — confirmed, the package persists nothing.
+- [x] Retention/erasure tables unaffected — the package persists nothing and has no store.
+
+
+### Verification status
+
+
+Run with `pnpm --filter @docagent/ui test` and `... typecheck` once the workspace is installed.
+
+Verified in place, without installing anything:
+- 78/78 contrast assertions pass; tightest margin is 4.11:1 for `color-border` on `color-bg`
+  against a 3:1 floor.
+- `palette.ts` and `tokens.css` agree in both directions, 42 tokens per theme.
+- All 14 convention gates pass over 14 stylesheets and 35 source files.
+- All 38 `.ts`/`.tsx` files parse (Bun transpiler, syntax only).
+
+Verified with the toolchain installed (2026-12-03):
+- `tsc -p packages/ui/tsconfig.json --noEmit` reports 0 errors, from 11 before.
+- `bun test ./src` in `packages/ui`: 121 pass, 0 fail, 317 assertions across 3 files.
+
+All 11 earlier errors shared one root cause: `src/contracts.ts` imported named members that
+`openapi-typescript` does not emit. Because that made `SectionStatus` and `Sensitivity` error
+types, `Record<SectionStatus, ...>` degraded to an index signature and `noUncheckedIndexedAccess`
+then reported the `PRESENTATION` and `LABEL_KEYS` lookups as possibly `undefined`. Reading the
+generated envelope correctly restored the finite unions and cleared all three sites.
+
+Those `Record<Union, ...>` tables are the compile-time drift guard: adding a value to
+`SectionStatus` or `Sensitivity` in the OpenAPI document fails this package's type-check until the
+label and icon for it exist.
+
+**Not** verified: `vitest`-specific render tests with Testing Library, axe runs, and RTL/print
+snapshots. The current suite runs under Bun; the component render layer is still owed.
 
 ## 7. Related
 

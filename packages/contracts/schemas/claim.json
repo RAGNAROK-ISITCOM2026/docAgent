@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docagent.local/schemas/claim.json",
+  "title": "Claim",
+  "description": "One atomic, checkable statement about a document. `citations` is required with at least one entry in EVERY case, including `missing`, where the citations name the pages and blocks that were searched: a claim without provenance is unverifiable, so the schema refuses it instead of leaving the check to a reviewer. `support` is load-bearing, not cosmetic — an inferred claim may never be rendered as extracted, and a missing one may carry neither a value nor a statement.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "claim_id":  { "type": "string", "minLength": 1, "maxLength": 64 },
+    "field_key": { "type": "string", "pattern": "^[a-z0-9_.]+$", "maxLength": 128, "description": "Stable key naming WHAT is claimed (contract.end_date, invoice.total). An i18n/label key, never a free-text question." },
+    "statement": { "type": "string", "minLength": 1, "maxLength": 2000, "description": "Document-derived prose: personal data. Rendered and stored, never logged." },
+    "value":     { "type": ["string", "number", "boolean", "null"], "description": "Normalised value when the claim is a field extraction. Absent when the claim is prose." },
+    "unit":      { "type": "string", "maxLength": 32 },
+    "language":  { "type": "string", "pattern": "^[a-z]{2}(-[A-Z]{2})?$" },
+    "support": {
+      "type": "string",
+      "enum": ["extracted", "inferred", "missing"],
+      "description": "extracted = present verbatim in the cited blocks. inferred = derived from them, and labelled as such everywhere it is shown. missing = looked for in the cited blocks and not found."
+    },
+    "citations": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "description": "At least one, always. For `missing` these are the locations searched, which is what makes a negative claim falsifiable.",
+      "items": { "$ref": "./common/provenance.json" }
+    },
+    "inference_basis": { "type": "string", "pattern": "^[a-z0-9._-]+$", "maxLength": 64, "description": "Key of the rule or reasoning that produced an inferred claim. A key, not prose, so it can be audited and translated." },
+    "premise_claim_ids": { "type": "array", "uniqueItems": true, "maxItems": 32, "items": { "type": "string", "maxLength": 64 }, "description": "Claims this inference rests on. Lets a reviewer walk back to extracted ground." },
+    "missing_reason": { "type": "string", "enum": ["not_present", "illegible", "page_needs_review", "out_of_scope", "retrieval_empty", "access_denied"] },
+    "confidence": { "type": "number", "minimum": 0, "maximum": 1, "description": "Model confidence. Never promotes support: a high-confidence inference is still an inference." },
+    "produced_by": { "type": "string", "enum": ["analyzer", "auditor", "editor", "verifier", "structurer", "human"] },
+    "verification": { "type": "string", "enum": ["unverified", "supported", "partial", "unsupported", "contradicted"], "description": "Verifier verdict. It may demote a claim; it may never rewrite `support`." },
+    "sensitivity": { "type": "string", "enum": ["public", "internal", "confidential", "sensitive"] },
+    "created_at": { "type": "string", "format": "date-time" }
+  },
+  "required": ["claim_id", "field_key", "support", "citations", "confidence", "produced_by"],
+  "allOf": [
+    {
+      "if": { "properties": { "support": { "const": "extracted" } }, "required": ["support"] },
+      "then": {
+        "required": ["statement"],
+        "not": { "anyOf": [
+          { "required": ["inference_basis"] },
+          { "required": ["premise_claim_ids"] },
+          { "required": ["missing_reason"] }
+        ] }
+      }
+    },
+    {
+      "if": { "properties": { "support": { "const": "inferred" } }, "required": ["support"] },
+      "then": {
+        "required": ["statement", "inference_basis"],
+        "not": { "required": ["missing_reason"] }
+      }
+    },
+    {
+      "if": { "properties": { "support": { "const": "missing" } }, "required": ["support"] },
+      "then": {
+        "required": ["missing_reason"],
+        "not": { "anyOf": [
+          { "required": ["value"] },
+          { "required": ["statement"] },
+          { "required": ["inference_basis"] }
+        ] }
+      }
+    }
+  ]
+}

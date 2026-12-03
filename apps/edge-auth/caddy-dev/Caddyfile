@@ -1,0 +1,134 @@
+# DocAgent edge-auth — LOCAL DEV ONLY. The VPS edge is apps/edge-auth/caddy/Caddyfile and is
+# not modified by this file.
+#
+# What this keeps from the production contract:
+#   - every client-sent identity header is stripped on ingress, before forward_auth;
+#   - identity enters ONLY from the forward-auth response, via copy_headers;
+#   - a non-2xx from Tinyauth never falls through to the upstream.
+#
+# What it relaxes, and why it is dev-only:
+#   - plain HTTP on a loopback port: a dev box has no public DNS name for ACME;
+#   - no rate_limit (the plugin is not in the stock caddy image);
+#   - Remote-Groups is injected from DEV_REMOTE_GROUPS, because Tinyauth v3 has no group
+#     support. The API still performs every tenant and ACL check.
+
+{
+	admin off
+	auto_https off
+	log {
+		output stdout
+		format console
+		level INFO
+	}
+}
+
+
+# Mirrors caddy/snippets/identity.caddy. Must run inside a `route` and before forward_auth,
+# or Caddy's directive order puts these deletions after it and they erase the identity
+# forward_auth just established.
+(strip_client_identity_dev) {
+	request_header -Remote-User
+	request_header -Remote-Groups
+	request_header -Remote-Name
+	request_header -Remote-Email
+	request_header -Remote-Email-Hash
+	request_header -X-Forwarded-User
+	request_header -X-Forwarded-Groups
+	request_header -X-Real-IP
+	request_header -X-Correlation-Id
+}
+
+:8080 {
+	handle /healthz {
+		respond "ok" 200
+	}
+
+	# Tinyauth's own UI and endpoints. Never behind forward_auth: the login page must be
+	# reachable by an unauthenticated visitor.
+	# Tinyauth's login UI is a single-page app with NO base-path support: its router reads
+	# window.location.pathname directly, so serving it under /auth/ renders its not-found
+	# page no matter how the prefix is proxied or stripped. It therefore lives at the root
+	# paths below. None of them collides with a DocAgent route.
+	#
+	# This contradicts apps/edge-auth/tinyauth/config.yml, which assumes a /auth base path.
+	# The VPS edge needs the same correction before first deploy.
+	@tinyauth_ui path /login /logout /continue /totp /forgot-password /unauthorized /error
+	handle @tinyauth_ui {
+		reverse_proxy {$TINYAUTH_UPSTREAM}
+	}
+
+	# Tinyauth emits root-absolute asset links (/assets/..., /favicon...), which the
+	# catch-all would send to the web app -- where forward_auth bounces them back to the
+	# login page, so the login SPA never loads and the screen stays blank. These are static
+	# files of the login UI and carry no identity, so they are served unauthenticated.
+	# The VPS edge has the same requirement; apps/edge-auth/caddy/Caddyfile does not yet
+	# cover it, and should before first deploy.
+	# DocAgent brand files, served by the edge so the login page carries our icon and
+	# backdrop rather than Tinyauth's. Declared BEFORE the Tinyauth asset route, which would
+	# otherwise claim /favicon*. Public, cacheable, no identity involved.
+	@brand path /favicon* /apple-touch-icon.png /android-chrome-* /brand/*
+	handle @brand {
+		root * /srv/brand
+		file_server
+	}
+
+	@tinyauth_assets path /assets/* /favicon* /apple-touch-icon.png /site.webmanifest
+	handle @tinyauth_assets {
+		reverse_proxy {$TINYAUTH_UPSTREAM}
+	}
+
+	# Tinyauth's own HTTP API also lives at the root (/api/app, /api/login, /api/auth/*),
+	# not under /auth/. It must stay unauthenticated -- it IS the login surface. DocAgent's
+	# API is namespaced under /api/v1 and is matched by the more specific handle below, so
+	# the two never overlap.
+	handle /api/* {
+		reverse_proxy {$TINYAUTH_UPSTREAM}
+	}
+
+	# API and realtime: a programmatic client gets a status it can branch on.
+	handle /api/v1/* {
+		route {
+			import strip_client_identity_dev
+			forward_auth {$TINYAUTH_UPSTREAM} {
+				uri /api/auth/nginx
+				copy_headers Remote-User Remote-Email-Hash
+				header_up X-Forwarded-Uri {http.request.orig_uri.path}
+				@denied status 401 403
+				handle_response @denied {
+					header Content-Type "application/problem+json"
+					respond `{"type":"about:blank","title":"Authentication required","status":401}` 401
+				}
+			}
+			request_header Remote-Groups {$DEV_REMOTE_GROUPS}
+			reverse_proxy {$API_UPSTREAM}
+		}
+	}
+
+	# Everything else is the web surface: a human gets sent to the login page.
+	handle {
+		route {
+			import strip_client_identity_dev
+			forward_auth {$TINYAUTH_UPSTREAM} {
+				uri /api/auth/nginx
+				copy_headers Remote-User Remote-Email-Hash
+				header_up X-Forwarded-Uri {http.request.orig_uri.path}
+				@denied status 401 403
+				handle_response @denied {
+					# `redir` inside handle_response did not terminate the chain here, so the
+					# request still reached the upstream. The explicit header+respond form is
+					# the same shape the API branch uses, and it does terminate.
+					#
+					# redirect_uri is a FIXED landing route, never the requested URI. Reflecting
+					# the request would be an open redirect and would copy a path that can
+					# identify a document into Tinyauth's logs -- the reason caddy/Caddyfile
+					# omits the parameter entirely. A constant has neither problem, and without
+					# it Tinyauth strands the user on its own /logout page after signing in.
+					header Location "{$POST_LOGIN_URL}"
+					respond 302
+				}
+			}
+			request_header Remote-Groups {$DEV_REMOTE_GROUPS}
+			reverse_proxy {$WEB_UPSTREAM}
+		}
+	}
+}

@@ -80,6 +80,12 @@ Env var **names** only: `API_ENV`, `API_LOG_LEVEL`, `API_LOG_SAMPLING_RATE`,
 
 ## 4. Implementation plan
 
+> **Status (this change)** — implemented: `settings.py`, `secrets.py` (redacted `SecretRef`),
+> `context.py` (contextvar + `RequestContext` from the shared library), `identity.py` (trusted
+> proxy rule), `logging/` (allowlist + redaction), `middleware.py` (pure ASGI), `health.py`,
+> `cache.py` (scoped key + TTL), `broker.py` (payload guard), `deps.py` (the only fastapi file).
+> Not yet: `db.py`, `tracing/`, and the span-side leak test.
+
 ### P0
 - [ ] `Settings` validated at import time; a missing or malformed required value aborts startup
       rather than defaulting to something permissive.

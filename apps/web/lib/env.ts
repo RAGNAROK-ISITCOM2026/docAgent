@@ -1,0 +1,60 @@
+import "./server-only";
+
+// Read at call time, not at module load: the image is built without any value, and a missing
+// variable must fail the request, not the build.
+function read(name: string): string | undefined {
+  const value = process.env[name];
+  return value && value.length > 0 ? value : undefined;
+}
+
+export class ConfigError extends Error {
+  readonly variable: string;
+
+  // A plain field, not a parameter property: the latter is TypeScript syntax carrying runtime
+  // semantics, which puts the module out of reach of a type-stripping test runner.
+  constructor(variable: string) {
+    // The variable NAME is safe to carry; a value never is.
+    super(`missing_configuration:${variable}`);
+    this.variable = variable;
+  }
+}
+
+function required(name: string): string {
+  const value = read(name);
+  if (!value) throw new ConfigError(name);
+  return value;
+}
+
+/** Base URL of the FastAPI service on the internal network. Server-side only. */
+export function apiInternalUrl(): string {
+  const raw = required("API_INTERNAL_URL");
+  const url = new URL(raw);
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw new ConfigError("API_INTERNAL_URL");
+  }
+  return url.toString().replace(/\/+$/, "");
+}
+
+/** CIDRs allowed to assert forwarded identity. Empty means: trust nothing. */
+export function trustedProxyCidrs(): readonly string[] {
+  return (read("TRUSTED_PROXY_CIDRS") ?? "")
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+}
+
+/** Mirrors TENANT_MAX_UPLOAD_BYTES so the UI refuses before the proxy does. */
+export function maxUploadBytes(): number {
+  const parsed = Number.parseInt(read("TENANT_MAX_UPLOAD_BYTES") ?? "", 10);
+  // Fail closed on an unreadable quota: a small ceiling, never an unlimited one.
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 5 * 1024 * 1024;
+}
+
+export function isProduction(): boolean {
+  return (read("APP_ENV") ?? read("NODE_ENV")) === "production";
+}
+
+export const BFF_TIMEOUT_MS = 10_000;
+export const BFF_UPLOAD_TIMEOUT_MS = 60_000;
+/** A job is created and we return. Nothing here ever waits on OCR or a generation. */
+export const BFF_MAX_RETRIES = 2;

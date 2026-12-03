@@ -1,0 +1,59 @@
+# DocAgent roles, as Tinyauth groups.
+#
+# WHAT A GROUP DOES HERE, AND WHAT IT DOES NOT.
+# Membership is published downstream in exactly one header, `Remote-Groups`, set by the
+# proxy from the forward-auth response. It is an INPUT to authorization, never a decision.
+# The API performs the real check - tenant filter, ACL, document scope, action - before
+# every read, retrieval, export and approval, and re-checks the result before it leaves
+# the process. A group here grants a session; it never grants access to content.
+#
+# The six names are fixed by the project contract. Do not invent a seventh without an ADR:
+# every downstream policy table is keyed on these strings.
+#
+# NO ACCOUNT AND NO CREDENTIAL APPEARS IN THIS FILE. Membership lives in the account
+# source (users.yml.example shows the shape).
+
+groups:
+  - name: platform_admin
+    description: >-
+      Operates the platform: units, upgrades, quotas, incident response.
+      Has NO tenant content access by default. An exception must be authorized by the
+      tenant, time-boxed, and logged - and it is granted by the API, never by adding a
+      group here.
+    mfa_required: true
+
+  - name: tenant_admin
+    description: >-
+      Administers one tenant: members, corpora, retention settings, RAG opt-in.
+      Scoped to the tenants recorded for the account; this group alone confers nothing
+      across tenant boundaries.
+    mfa_required: true
+
+  - name: editor
+    description: >-
+      Uploads documents, runs OCR and agent workflows, edits Document IR.
+      Cannot approve its own work - separation of duties is enforced by the API.
+    mfa_required: false
+
+  - name: reviewer
+    description: >-
+      Performs the human review that policy imposes and approves or rejects an export.
+      The Decision Maker can never remove this step; only a reviewer can complete it.
+    mfa_required: false
+
+  - name: reader
+    description: >-
+      Read-only on the corpora the ACL grants. No upload, no run, no export, no approval.
+    mfa_required: false
+
+  - name: auditor
+    description: >-
+      Reads the named audit journals. Has no access to document content through this role.
+      Auditor access is itself logged - reading the audit trail is an audited event.
+    mfa_required: false
+
+# Least privilege, stated as a rule so a reviewer can check a diff against it:
+#   - an account carries the fewest groups that let it do its job;
+#   - platform_admin is never combined with a content role on the same account;
+#   - editor and reviewer on the same account defeats separation of duties and is refused
+#     by the access review in policy/session-revocation.md.

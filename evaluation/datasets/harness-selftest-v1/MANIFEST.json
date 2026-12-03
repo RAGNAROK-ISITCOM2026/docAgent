@@ -1,0 +1,54 @@
+{
+  "manifest_schema_version": "1",
+  "dataset_id": "harness-selftest-v1",
+  "version": "1.0.0",
+  "title": "harness-selftest",
+  "purpose": "verify-harness-arithmetic",
+  "description_ref": "./README.md",
+  "languages": ["fr", "ar", "fr-ar"],
+  "document_types": ["invoice", "contract", "report"],
+  "sample_counts": { "ocr_pages": 9, "rag_queries": 8 },
+  "immutable": true,
+  "provenance": {
+    "origin": "synthetic",
+    "produced_by_role": "editor",
+    "produced_on": "2026-12-02",
+    "method": "hand-authored-for-this-harness",
+    "source_documents": "none",
+    "anonymisation": "not-applicable-no-real-material"
+  },
+  "licence": {
+    "name": "CC0-1.0",
+    "reference": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "redistribution": "permitted",
+    "holder_role": "platform_admin"
+  },
+  "consent": {
+    "real_material": false,
+    "tenant_written_instruction_ref": null,
+    "instruction_date": null,
+    "legal_basis": null,
+    "approver_role": null
+  },
+  "privacy_review": {
+    "reviewed_on": "2026-12-02",
+    "reviewer_role": "editor",
+    "personal_data_present": false,
+    "notes_ref": "names-amounts-and-dates-are-invented"
+  },
+  "retention": {
+    "clock": "none-fully-synthetic",
+    "review_each_phase": true,
+    "retention_table_entry": "not-required-no-personal-data"
+  },
+  "storage": {
+    "location": "repository",
+    "tenant_store": false,
+    "indexed_into_tenant_corpus": false
+  },
+  "layout": {
+    "ocr/annotations.jsonl": "ground truth per page: id, page, language, document_type, reference_text, needs_review_expected",
+    "rag/questions.jsonl": "synthetic questions handed to the system under test; never read by the scoring suite",
+    "rag/labels.jsonl": "relevance and citation labels per query_id; carries no question text"
+  }
+}

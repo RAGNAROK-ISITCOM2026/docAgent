@@ -1,0 +1,36 @@
+{
+  "name": "@docagent/contracts",
+  "version": "1.0.0",
+  "private": true,
+  "description": "DocAgent contracts: the OpenAPI document, the JSON Schemas, the queue messages, and the TypeScript types generated from them",
+  "license": "UNLICENSED",
+  "type": "module",
+  "types": "./generated/ts/api-v1.d.ts",
+  "exports": {
+    ".": "./generated/ts/api-v1.d.ts",
+    "./api-v1": "./generated/ts/api-v1.d.ts",
+    "./schemas/*": "./generated/ts/schemas/*.d.ts",
+    "./queues/*": "./generated/ts/queues/*.d.ts",
+    "./openapi": "./openapi/api-v1.yaml",
+    "./version": "./VERSION"
+  },
+  "files": [
+    "VERSION",
+    "openapi",
+    "schemas",
+    "queues",
+    "generated/ts"
+  ],
+  "scripts": {
+    "generate": "./scripts/generate",
+    "check-drift": "./scripts/check-drift",
+    "test": "../../.venv/bin/python -m pytest"
+  },
+  "devDependencies": {
+    "json-schema-to-typescript": "^15.0.0",
+    "openapi-typescript": "^7.4.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

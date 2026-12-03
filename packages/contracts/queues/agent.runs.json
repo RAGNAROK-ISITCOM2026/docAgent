@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docagent.local/queues/agent.runs.json",
+  "title": "docagent.agent run message",
+  "allOf": [{ "$ref": "./_queue-envelope.json#/$defs/noContentFields" }],
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "identity":   { "$ref": "../schemas/common/identity.json" },
+    "plan_ref":   { "type": "string", "minLength": 1, "maxLength": 128, "description": "Reference to the stored execution plan. The plan itself is never inlined on the bus." },
+    "corpus_id":  { "type": "string", "minLength": 1, "maxLength": 64 },
+    "document_ids": { "type": "array", "items": { "type": "string", "maxLength": 64 }, "maxItems": 100 },
+    "budgets": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_tool_calls":      { "type": "integer", "minimum": 1 },
+        "max_graph_steps":     { "type": "integer", "minimum": 1 },
+        "max_node_retries":    { "type": "integer", "minimum": 0 },
+        "run_timeout_seconds": { "type": "integer", "minimum": 1 },
+        "max_cost_micros":     { "type": "integer", "minimum": 0 }
+      },
+      "required": ["max_tool_calls", "max_graph_steps", "run_timeout_seconds"]
+    },
+    "attempt": { "type": "integer", "minimum": 1 }
+  },
+  "required": ["identity", "plan_ref", "corpus_id", "budgets", "attempt"]
+}

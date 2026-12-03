@@ -1,0 +1,60 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "docagent-worker-ocr"
+version = "0.1.0"
+description = "DocAgent OCR worker: validation, quarantine, native text, OCR, Document IR"
+requires-python = ">=3.12"
+license = { text = "Proprietary" }
+# Pydantic and the shared types only. No OCR runtime, no PDF library, no broker client and no
+# HTTP client are declared here: each reaches this unit through an injected port, so the package
+# imports and its tests run with no model on disk and no network at all. The OCR engine and the
+# page renderer are baked into the runtime image at build time, never resolved at runtime.
+dependencies = [
+  "docagent-shared",
+  "pydantic>=2.7",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+# Entry point the worker-ocr Dockerfile invokes as CMD.
+docagent-worker-ocr = "worker_ocr.worker:main"
+
+# uv strips this group with `uv sync --no-dev`, which is what the runtime image does.
+[dependency-groups]
+dev = ["pytest>=8.0"]
+
+[tool.uv.sources]
+docagent-shared = { path = "../shared" }
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["worker_ocr*"]
+exclude = ["tests*", "*.tests", "*.tests.*"]
+
+[tool.setuptools.package-data]
+worker_ocr = ["py.typed"]
+
+[tool.pytest.ini_options]
+# `../shared` is a development convenience; the image installs docagent-shared as a path
+# dependency instead.
+pythonpath = [".", "../shared"]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+
+[tool.ruff.lint]
+# LoggerPort defines warn(), not stdlib logging.warning(). Ruff's autofix for this
+# rule renames calls to a method the protocol does not have.
+ignore = ["G010"]

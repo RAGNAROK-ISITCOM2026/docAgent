@@ -109,6 +109,11 @@ privacy/
 
 ## 4. Implementation plan
 
+> **Status (this change)** — implemented: `schemas.py`, `retention.py` (retention table as data,
+> no unlimited duration), `rights.py` (per-store proof; a request cannot complete without it),
+> `service.py` (legal-basis and provider-scope gates), `router.py`.
+> Not yet: the `erasure/` step modules, `breach.py`, `dossier/`, and the purge job.
+
 ### P0
 - [ ] Encode the role map: tenant = controller for its documents, operator = processor (art. 28
       contract before any real document); operator = controller for accounts, security and

@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docagent.local/schemas/agui-event.json",
+  "title": "AG-UI event and client command",
+  "description": "The WebSocket/AG-UI vocabulary. Identifiers, state and progress ONLY: no section body, no passage, no claim text, no prompt, no model output, no filename, no user question. The browser renders content by fetching the authorised REST resource, so an event stream that leaks is worthless to an attacker and a transcript is safe to keep. The `noContentFields` guard is shared with the queue bus — one definition, so the two channels cannot drift apart. There is no `additionalProperties` at the root because the root only combines; each variant below is closed.",
+  "allOf": [{ "$ref": "../queues/_queue-envelope.json#/$defs/noContentFields" }],
+  "oneOf": [
+    { "$ref": "#/$defs/serverEvent" },
+    { "$ref": "#/$defs/clientCommand" }
+  ],
+  "$defs": {
+    "serverEvent": {
+      "title": "Server event",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "event": {
+          "type": "string",
+          "enum": [
+            "run_accepted", "plan_validated", "step_started", "step_progress",
+            "step_finished", "step_failed", "approval_required",
+            "run_completed", "run_cancelled"
+          ]
+        },
+        "run_id":         { "type": "string", "format": "uuid" },
+        "job_id":         { "type": "string", "format": "uuid" },
+        "correlation_id": { "type": "string", "minLength": 8, "maxLength": 64 },
+        "sequence":       { "type": "integer", "minimum": 0, "description": "Monotonic per run. Lets the client detect a gap after a reconnect instead of silently missing a step." },
+        "emitted_at":     { "type": "string", "format": "date-time" },
+        "step_id":        { "type": "string", "pattern": "^[a-z0-9_-]+$", "maxLength": 64 },
+        "agent":          { "type": "string", "enum": ["structurer", "analyzer", "auditor", "editor", "verifier", "evaluator"] },
+        "progress":       { "type": "number", "minimum": 0, "maximum": 1, "description": "Fraction of the step, not of the document. Never a page count that would hint at the content." },
+        "state":          { "type": "string", "enum": ["accepted", "planning", "running", "awaiting_review", "completed", "failed", "cancelled"] },
+        "review_required": { "type": "boolean" },
+        "review_record_id": { "type": "string", "maxLength": 64 },
+        "reason_key":     { "type": "string", "pattern": "^[a-z0-9._]+$", "maxLength": 128, "description": "Catalogue key. A key cannot carry an excerpt; a formatted message could." },
+        "error_code":     { "type": "string", "pattern": "^[a-z_]+$", "maxLength": 64, "description": "Mirrors common/error.json codes. The code only — no provider message, no stack, no detail value." },
+        "retryable":      { "type": "boolean" },
+        "metrics": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Counters and durations. Allowed because none of them reconstructs content.",
+          "properties": {
+            "duration_ms":     { "type": "integer", "minimum": 0 },
+            "tool_calls_used": { "type": "integer", "minimum": 0 },
+            "steps_done":      { "type": "integer", "minimum": 0 },
+            "steps_total":     { "type": "integer", "minimum": 0 }
+          }
+        }
+      },
+      "required": ["event", "run_id", "correlation_id", "sequence", "emitted_at"]
+    },
+    "clientCommand": {
+      "title": "Client command",
+      "description": "What the browser may send. A closed enum: the socket is not a generic RPC channel, and a command never carries a permission, a tool name or a budget.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "command":        { "type": "string", "enum": ["start", "approve", "reject", "cancel"] },
+        "run_id":         { "type": "string", "format": "uuid" },
+        "correlation_id": { "type": "string", "minLength": 8, "maxLength": 64 },
+        "idempotency_key": { "type": "string", "maxLength": 128, "description": "A retried approve must not approve twice." },
+        "reason_key":     { "type": "string", "pattern": "^[a-z0-9._]+$", "maxLength": 128, "description": "Required for reject: a refusal without a reason cannot be audited." },
+        "sent_at":        { "type": "string", "format": "date-time" }
+      },
+      "required": ["command", "run_id", "correlation_id"],
+      "allOf": [
+        {
+          "if": { "properties": { "command": { "const": "reject" } }, "required": ["command"] },
+          "then": { "required": ["reason_key"] }
+        },
+        {
+          "if": { "properties": { "command": { "enum": ["approve", "reject"] } }, "required": ["command"] },
+          "then": { "required": ["idempotency_key"] }
+        }
+      ]
+    }
+  }
+}

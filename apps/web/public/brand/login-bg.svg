@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" role="presentation">
+  <!-- Login backdrop. Base is the dark-theme ground token (#0B1220); the two glows are the
+       brand accents (#4C3BCF violet, #1B4FD8 blue) from packages/ui/src/tokens/tokens.css.
+       A gradient rather than a photograph: nothing to ship, no contrast surprise behind the
+       login card, and it scales to any viewport. -->
+  <defs>
+    <linearGradient id="ground" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#101A33"/>
+      <stop offset="0.5" stop-color="#0B1220"/>
+      <stop offset="1" stop-color="#0A101C"/>
+    </linearGradient>
+    <radialGradient id="violet" cx="0.2" cy="0.15" r="0.8">
+      <stop offset="0" stop-color="#4C3BCF" stop-opacity="0.85"/>
+      <stop offset="0.5" stop-color="#4C3BCF" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#4C3BCF" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="blue" cx="0.88" cy="0.92" r="0.7">
+      <stop offset="0" stop-color="#1B4FD8" stop-opacity="0.65"/>
+      <stop offset="0.5" stop-color="#1B4FD8" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#1B4FD8" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#ground)"/>
+  <rect width="1600" height="900" fill="url(#violet)"/>
+  <rect width="1600" height="900" fill="url(#blue)"/>
+</svg>

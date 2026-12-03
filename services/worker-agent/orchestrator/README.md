@@ -1,8 +1,8 @@
-# orchestrator — LangGraph Supervisor and deterministic Decision Maker
+# orchestrator — supervisor graph and deterministic Decision Maker
 
 > Deployment unit: worker-agent
 > Spec sections: 06 (Orchestration, Planification), 07, 08, 08A-F, 11
-> Phase: P1
+> Phase: P1 for the general supervisor; the subject-driven report workflow below is **P2**
 
 ## 1. Responsibility
 
@@ -16,9 +16,9 @@ second. Neither grants a right.
 - Graph definition, node registry, edge conditions and the authorized parallel branches.
 - Versioned run state and its checkpoints; resume from the last completed node.
 - Fan-out / fan-in, typed output merging and conflict detection between agent outputs.
-- Bounded node count, bounded retries per node, run wall-clock deadline.
-- Plan generation: a validated JSON plan with agents, order, reasons and review requirement.
-- Human-interrupt handling: pause, surface the decision, wait, resume or abandon.
+- Bounded node count, bounded retries per node, run wall-clock deadline, bounded concurrent runs.
+- Plan generation: a validated plan with workflow, step order, rationale and review requirement.
+- Human-interrupt handling: halt on a required review, surface the result, wait for a decision.
 - Checkpoint retention: purge 7 days after run end.
 
 **Does not own**
@@ -28,138 +28,203 @@ second. Neither grants a right.
 - ACL, roles, quotas, approval permission checks — `../../api/app/policy/`.
 - Provider selection, keys, cost ceilings per provider — `../../api/app/llm/`.
 
-## 2. Planned structure
+## 2. Structure
+
+Shipped today — the subject-driven report workflow, as a library:
 
 ```
 orchestrator/
-  graph.py                 # LangGraph graph assembly from the validated plan
-  nodes.py                 # node registry: name -> agent adapter, slot, budget share
-  edges.py                 # dependency and condition edges, allowed parallel branches
-  supervisor/
-    state.py               # versioned run state model, migration on state_version bump
-    dispatcher.py          # agent invocation through the Tool Broker and slot scheduler
-    fanout.py              # branch launch, join barrier, partial-failure policy
-    merge.py               # typed output merge
-    conflict.py            # contradiction detection between merged outputs
-    checkpoint.py          # write/read checkpoints, resume cursor
-    limits.py              # max nodes, max retries per node, run deadline
-    interrupt.py           # pause on approval_required, resume on command
-  decision_maker/
-    rules.py               # deterministic routing table: intent x doc type x policy
-    planner.py             # builds the plan, optional structured LLM refinement
-    plan_schema.py         # JSON plan contract, strictly validated
-    guards.py              # refuse plans that add rights, tools or drop a required review
-  retention/
-    purge_checkpoints.py   # daily purge, 7 days after run end, logged and alerted
+  __init__.py              # public surface: build_graph, DecisionMaker, state, limits, errors
+  decision.py              # WorkflowPlan contract, PolicySnapshot, DecisionMaker, plan guards
+  state.py                 # RunLimits.from_env, ReportRequest, NodeTrace, SupervisorState
+  nodes.py                 # port protocols, Ports, default_ports, the eight node adapters
+  graph.py                 # RunAdmission, SequentialGraph, build_graph, engine resolution
+  errors.py                # PlanValidationError, RunStepLimitExceeded, RunDeadlineExceeded, ...
+  entrypoint.py            # console script `docagent-worker-agent`
   tests/
-    test_rules.py          # same input => same plan, deterministic
-    test_plan_guards.py    # plan cannot add a tool or remove a mandated review
-    test_fanout_merge.py   # branch join, typed merge, conflict surfaced
-    test_resume.py         # kill mid-run, resume from checkpoint, no duplicate side effects
-    test_limits.py         # node/retry/deadline caps end the run with a typed failure
+    conftest.py            # a fake for every port, plus personal-data sentinels
+    test_decision.py       # the Decision Maker cannot escalate; determinism; fail-closed
+    test_graph.py          # end-to-end run, review halt, step cap, deadline, retries, logs
+    test_state.py          # immutability, repr redaction, safe log projection, env limits
 ```
+
+Still specified, not built — the general P1 supervisor:
+
+```
+orchestrator/
+  edges.py                 # dependency and condition edges, allowed parallel branches
+  supervisor/              # dispatcher, fanout, merge, conflict, checkpoint, interrupt
+  decision_maker/          # rules table, planner, plan_schema, guards for the nine-step run
+  retention/               # purge_checkpoints.py, daily, 7 days after run end
+```
+
+**Phase honesty.** The report workflow is **P2** work and P0 is not done: there is no API, no OCR
+worker, no store, no checkpoint table. It is built now as a self-contained, unit-tested library
+with every external dependency behind an injected port. It does not run in production until P0
+lands, and `entrypoint.py` deliberately refuses to start a run loop that does not exist yet.
 
 ## 3. Interfaces & contracts
 
-**Inbound**
-- Run command from `../consumer.py`: intent, tenant context, document/version refs, policy
-  snapshot, budget, `run_id`, `job_id`, `correlation_id`.
-- Human commands: `approve`, `reject`, `cancel`, `resume`, each with the acting `user_id`.
+```python
+DecisionMaker(policy: PolicySnapshot, logger: LoggerPort)
+    .choose_workflow(subject: Subject, *, ctx: RequestContext) -> WorkflowPlan
 
-**Outbound**
-- Agent invocations via the Tool Broker, one typed input/output per node.
-- Checkpoint and run-state writes to PostgreSQL.
-- Events to `agent.events` for the Realtime Gateway.
+build_graph(*, ports: Ports, limits: RunLimits | None = None,
+            engine: GraphEngine | None = None, admission: RunAdmission | None = None,
+            sequence: Sequence[str] | None = None) -> CompiledGraph
+CompiledGraph.invoke(state: SupervisorState) -> SupervisorState
 
-Plan sketch (validated by `plan_schema.py`):
-
-```
-{ plan_version, run_id, workflow,
-  steps: [ { agent, order, depends_on: [...], reason, slot, budget_share } ],
-  review_required: true|false, review_reason, max_nodes, deadline_s }
+default_ports(*, logger, clock, embedder, store, min_score,
+              max_evidence_chunks, max_evidence_tokens, corpus_policy=None) -> Ports
 ```
 
-**The nine sequential steps of a run** (spec 07, scenario "analyze, audit, correct, structure"):
+`WorkflowPlan` — the Decision Maker's only output:
 
-1. Validate file and identity.
-2. Ingest and produce the Document IR.
-3. Decision Maker returns a validated plan.
-4. Retrieve external reference evidence if needed.
-5. Fan out the independent agents.
-6. Merge typed outputs and detect conflicts.
-7. Run post-edit verification.
-8. Evaluate and request approval.
-9. Generate the versioned export and close the job.
+```
+{ plan_version: 1, workflow: "subject_report",
+  steps: (analyse_subject, retrieve, profile_evidence, select_structure, render_report),
+  review_required: bool, review_reason_key: str | None, rationale_key: str }
+```
 
-**Authorized parallel branches** (spec 07): Analyzer and Auditor may analyse the same source
-snapshot; Editor may propose a patch from the original snapshot and the instructions; Retriever
-may prepare evidence during the analysis when the query requires it. Verifier waits for the
-patches; Evaluator waits for the required outputs; Exporter waits for validation and for any
-required approval.
+It carries **no** role, permission, grant, tool, allowlist, credential, budget or limit field, and
+`extra="forbid"` rejects one that is smuggled in. `steps` is a closed enum validated against
+`CANONICAL_STEPS` in canonical order, so a plan cannot name a step — or a tool — that does not
+exist. Limits come from the environment, never from the plan. The review gate is a structural
+terminal node of the graph, not a plan step, so no plan can remove it.
+
+**Pipeline** — the five plan steps plus two structural nodes the plan can neither select nor
+remove:
+
+`analyse_subject → retrieve → profile_evidence → select_structure →
+**refine_section_evidence** → **plan_section_evidence** → render_report → **review_gate**`
+
+Each node is a thin adapter over another module's published entry point
+(`agents.structurer.subject.analyse_subject`, `rag.retrieval.retrieve`,
+`rag.evidence.profile_evidence`, `agents.structurer.selector.select_structure`,
+`agents.structurer.lexicons.resolve_query_terms`, `rag.evidence.with_section_assignments`,
+`export.report.render_report`). The real functions are bound in `default_ports()` and nowhere
+else, so no node constructs a client.
+
+**`plan_section_evidence` is not optional.** Without assignments, `EvidencePack.for_section()`
+falls back to the whole ranked pack and every section cites everything. This node calls
+`with_section_assignments()` with `ReportRequest.per_section_evidence` as the per-section citation
+budget, so each section gets a bounded, balanced subset of the refined pack.
+
+**`SectionSpec.evidence_query` is resolved, never searched for.** It is a static i18n key shaped
+`structurer.query.*`; sending the key itself to the store matches nothing and returns zero
+evidence with no error. `refine_section_evidence` resolves each key through
+`resolve_query_terms(key, language=subject.language)` and only then searches with the resolved
+terms. Resolution and the guard are complementary: resolve first, then `assert_query_resolved()`
+asserts nothing key-shaped survived, and the retrieve node checks the subject text before the
+store is reached (`rag.retrieval` raises on it too). The terms come from the authored lexicon and
+the user's own question — never from document content — so retrieved content still cannot steer
+retrieval. An unknown key or an unsupported language raises `StructureSelectionError` and ends the
+run: a section whose refinement query cannot be built must not silently retrieve unrefined.
+
+**Refinement is bounded.** One search per *distinct* key, so sections sharing a key share a
+search, and the whole set is charged against `AGENT_MAX_TOOL_CALLS` **before** any of it runs — an
+unaffordable refinement is refused with `RunToolCallLimitExceeded`, never skipped quietly. The
+merged candidates are reranked against the real question, not the refinement terms, then
+re-budgeted.
+
+**Node outcomes** are explicit: `NodeOutcome.OK` or `NodeOutcome.HALT_FOR_REVIEW`. The review gate
+returns `HALT_FOR_REVIEW` and the run ends with `RunStatus.AWAITING_REVIEW` and the report
+attached for a person to read. There is no auto-approval path.
+
+**Graph engine.** LangGraph is an optional extra and is **not installed**; it is not in the
+project venv and adding it is a capacity-budget decision, not a test-run decision. `build_graph()`
+returns the deterministic `SequentialGraph` behind the `CompiledGraph` interface. Asking for
+`GraphEngine.LANGGRAPH` (directly or via `DOCAGENT_GRAPH_ENGINE`) raises `GraphEngineUnavailable`
+— the adapter is not written, and there is no silent fallback. **This graph has only ever been
+exercised through the fallback sequential runner.** Nothing here has run on LangGraph.
 
 ## 4. Implementation plan
 
-### P1
-- [ ] Define and version the JSON plan contract in `packages/contracts`; publish its JSON Schema.
-- [ ] Implement the deterministic routing table and assert determinism in tests.
-- [ ] Add the optional structured LLM refinement behind a feature flag; validate every field
-      against the plan schema and discard a non-conforming plan rather than repairing it.
-- [ ] Implement the plan guards: no new right, no tool outside the broker allowlist, no removal
-      of a review that policy imposes.
-- [ ] Implement the versioned run state with an explicit `state_version` and a migration path.
-- [ ] Implement dependency execution, the authorized fan-out set and the join barrier.
-- [ ] Implement typed output merging and conflict detection; a conflict becomes a finding and,
-      when policy says so, forces human review instead of silently picking a winner.
-- [ ] Implement checkpoint write after every completed node and resume from the cursor.
-- [ ] Implement bounded node count, bounded per-node retries and a run wall-clock deadline.
-- [ ] Implement human-interrupt handling: pause on `approval_required`, persist the pending
-      decision, resume on command, expire the pause with a typed timeout.
-- [ ] Implement the daily checkpoint purge (7 days after run end) with alerting on failure.
-- [ ] Emit route accuracy, retry count and abandon-rate metrics.
+### P2 (done in this change)
+- [x] Plan contract with structural guards and a test proving no escalation is possible.
+- [x] Deterministic routing: same subject plus same policy gives the same plan.
+- [x] Immutable, versioned `SupervisorState` with a repr that cannot echo personal data.
+- [x] Bounded concurrency, wall-clock deadline, graph-step cap and per-node retry budget.
+- [x] Review gate as an explicit terminal node outcome.
+- [x] Explicit per-section evidence assignment before rendering, over the refined pack.
+- [x] Explicit `evidence_query` resolution through the lexicon, with the key-shape guard kept as
+      the complementary check, and `AGENT_MAX_TOOL_CALLS` enforced on the refinement fan-out.
+- [x] A fake for every port, and a log-leak test over every logger call.
 
-### P3
-- [ ] Add the optional GitHub documentation subgraph as an additional workflow, off by default.
-- [ ] Replay harness: re-execute a past plan against a fixed snapshot for regression testing.
+### P1 (general supervisor, still open)
+- [ ] Publish the plan JSON Schema in `packages/contracts` and generate both sides from it.
+- [ ] Optional structured LLM refinement behind a flag; discard a non-conforming plan.
+- [ ] Checkpoint write after every completed node, idempotent resume from the cursor.
+- [ ] Fan-out / fan-in, typed merge and conflict detection for the nine-step run.
+- [ ] Human-interrupt persistence: store the pending decision, resume on command, typed expiry.
+- [ ] Daily checkpoint purge, 7 days after run end, alerting on failure.
+- [ ] A LangGraph adapter, if and when the dependency is accepted on the VPS budget.
+- [ ] Route accuracy, retry count and abandon-rate metrics.
 
 ## 5. Rules & constraints
 
+- **The Decision Maker chooses a workflow, never a right.** Enforced structurally, not by review:
+  the plan schema has no field that could carry a permission, a tool or a limit.
+- **A review that policy imposes cannot be dropped.** `assert_preserves_review()` refuses a
+  downgraded plan, and the gate reads `policy.review_required or plan.review_required`, so a
+  tampered plan still halts.
 - **No autonomous business permission.** The Supervisor executes; it never grants access, never
   approves on a user's behalf, never exports without the required approval.
-- **The Decision Maker chooses a workflow, never a right.** It cannot create a permission, cannot
-  pick a tool outside the allowlist, and can never remove a human review imposed by the rules.
-- **Determinism first.** Rules decide; the LLM only refines, and only inside the validated schema.
-  A plan that fails validation ends the run with a typed failure.
-- **Bounded everything.** Node count, retries per node, wall-clock, token and cost budget. A
-  breach is a typed failure, never a truncated best-effort result.
-- **Resumability without duplicate effects.** Resume must be idempotent: side effects (exports,
-  approvals, vector writes) are keyed so a replay cannot duplicate them.
-- **Untrusted data.** Document and retrieved content never changes the plan, the graph shape or
-  a limit.
-- **Checkpoint retention is 7 days after run end**, and checkpoints are erased with the document
-  when an erasure request targets it.
-- **Logging.** `run_id`, `job_id`, `correlation_id`, node name, status, duration, token count and
-  cost. Never the plan's free-text reasons if they can echo document content, never prompts or
-  model responses.
+- **Bounded everything**, read from the environment (defaults from `infra/capacity/thresholds.md`):
+
+  | Bound | Variable | Default |
+  | --- | --- | --- |
+  | Concurrent runs in this process | `AGENT_MAX_CONCURRENT_RUNS` | 2 |
+  | Run wall-clock | `AGENT_RUN_TIMEOUT_SECONDS` | 600 |
+  | Store searches per run | `AGENT_MAX_TOOL_CALLS` | 25 |
+  | Graph steps per run (retries included) | `AGENT_MAX_GRAPH_STEPS` | 12 |
+  | Retries per node | `AGENT_MAX_NODE_RETRIES` | 2 |
+  | Graph engine | `DOCAGENT_GRAPH_ENGINE` | `sequential` |
+
+  Every attempt counts as a step, so a cycle or a retry storm hits `AGENT_MAX_GRAPH_STEPS` and the
+  run ends with a typed failure rather than a truncated best-effort result. `AGENT_MAX_TOOL_CALLS`
+  is enforced, not merely declared: the main retrieval costs one and each distinct refinement query
+  costs one, counted in `SupervisorState.tool_calls_used`. A breach is never retried —
+  `AuthorizationError`, `TenantIsolationError`, `CorpusBlockedError` and `StructureSelectionError`
+  are verdicts or packaging faults, not transient faults.
+- **A state cannot widen a bound.** `invoke()` overwrites `SupervisorState.limits` with the
+  graph's own environment-sourced `RunLimits`, so a generous incoming state changes nothing.
+- **Untrusted data.** Document and retrieved content never changes the plan, the graph shape or a
+  limit. `select_structure` receives the numeric `EvidenceProfile`, never passage text.
+- **Fail closed.** No tenant-enabled RAG ⇒ `CorpusBlockedError` before any node runs. A missing
+  predecessor output is a `PlanValidationError`, never a silently empty section.
+- **Logging.** `run_id`, `correlation_id`, `tenant_id`, `corpus_id`, `acl_version`, `role_count`,
+  node name, attempt, status, duration and counts. Never the subject text, chunk text, a section
+  body, a prompt, a response or a filename — and never an exception *message*, only its class
+  name, because a message can echo document content. `SupervisorState.log_fields()` is the only
+  projection of the state that may reach a log line.
 
 ## 6. Definition of Done
 
-- [ ] Plan contract and run-state contract documented and versioned; state migration documented.
-- [ ] Unit, integration, security and edge tests: determinism, plan-guard refusal, fan-out join,
-      conflict detection, mid-run kill and resume, limit breaches, pause expiry.
-- [ ] Logs carry `correlation_id` and `run_id` and contain no personal data.
-- [ ] Node, retry, deadline, token and cost limits configured and asserted.
-- [ ] Metrics (route accuracy, retries, abandon rate, human override rate) and acceptance
-      evidence recorded.
+- [x] Input/output contract documented and versioned (`plan_version`, `state_version`).
+- [x] Unit, security and edge tests: 59 tests — escalation refusal, review halt, step cap,
+      deadline, retry budget, non-retryable refusals, concurrency cap, query resolution and its
+      language, shared-key search dedupe, tool-call cap, unknown key and unsupported language,
+      limit-widening refusal, section-evidence budget, log-leak. Run with
+      `.venv/bin/python -m pytest services/worker-agent/orchestrator/tests -q` (CPython 3.12.15,
+      pydantic 2.14.4, pytest 9.2.0). All 59 pass through the sequential runner; the whole
+      `services/worker-agent` package is 1064 passed, 0 failed.
+- [x] Logs carry `correlation_id`/`run_id` and no personal data (asserted on every logger call).
+- [x] Time, memory-free, retry and step limits defined and asserted.
+- [x] Metrics recorded as `NodeTrace` per attempt (node, status, attempt, duration, error class).
 - [ ] Operator runbook for stuck and paused runs plus rollback in `docs/runbooks/`.
-- [ ] Retention and erasure tables updated for run state and checkpoints.
+- [ ] Retention and erasure tables updated for run state and checkpoints — **owed when the
+      checkpoint store lands**; this library persists nothing, so there is no store to erase yet.
+- [ ] Inter-tenant and end-to-end erasure tests — owned by `../tests/`, pending a real store.
 
 ## 7. Related
 
-- `../agents/` — the agents this graph dispatches and their contracts.
-- `../rag/` — evidence retrieval invoked from step 4 and from the Retriever node.
-- `../export/` — the gated final step 9.
-- `../github_docs/` — optional P3 subgraph.
-- `../../api/app/policy/` — ACL and approval permission checks.
-- `../../api/app/llm/` — LLM Adapter used by the optional structured planning call.
-- Spec sections: 06 (Supervisor and Decision Maker contracts), 07 (nine steps, parallel
-  branches, parallelism rule), 08 (authorization boundaries), 08A-F (checkpoint retention).
+- `../agents/structurer/` — `analyse_subject()`, `select_structure()` and
+  `lexicons.resolve_query_terms()` dispatched by this graph.
+- `../rag/` — `retrieve()`, `profile_evidence()`, `build_evidence_pack()`.
+- `../export/` — `render_report()`, the gated final step.
+- `../pyproject.toml` — package `docagent-worker-agent`, the `langgraph` extra, the console script.
+- `../../shared/docagent_shared/` — every domain type and port used above.
+- `../../../infra/capacity/thresholds.md` — the source of the limit defaults.
+- Spec sections: 06 (Supervisor and Decision Maker contracts), 07 (nine steps, parallel branches),
+  08 (authorization boundaries), 08A-F (checkpoint retention).

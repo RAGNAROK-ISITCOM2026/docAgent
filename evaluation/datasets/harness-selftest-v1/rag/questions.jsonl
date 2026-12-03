@@ -1,0 +1,9 @@
+# Synthetic questions handed to the system under test. The scoring suite never reads this file.
+{"query_id": "q-001", "language": "fr", "text": "Quel est le montant total de la facture A-2031 ?"}
+{"query_id": "q-002", "language": "fr", "text": "Quel est le delai de reglement indique ?"}
+{"query_id": "q-003", "language": "fr", "text": "Quelle est la marge brute du trimestre ?"}
+{"query_id": "q-004", "language": "ar", "text": "ما هي قيمة الإيجار الشهري في العقد ؟"}
+{"query_id": "q-005", "language": "ar", "text": "ما هي مدة العقد ؟"}
+{"query_id": "q-006", "language": "ar", "text": "ما هو إجمالي الإيرادات في التقرير الفصلي ؟"}
+{"query_id": "q-007", "language": "fr-ar", "text": "Quel est le montant du loyer dans l'annexe ?"}
+{"query_id": "q-008", "language": "fr-ar", "text": "Quel est le nom du directeur financier ?"}
