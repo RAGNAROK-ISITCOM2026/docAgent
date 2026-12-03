@@ -1,5 +1,5 @@
 import { openEventStream } from "@/lib/bff/client";
-import { badRequest, isUuid, jsonError, withSessionAndParams } from "@/lib/bff/route";
+import { badRequest, isId, jsonError, withSessionAndParams } from "@/lib/bff/route";
 
 export const dynamic = "force-dynamic";
 // Node runtime: the stream is piped through, so the handler must not be buffered by the edge.
@@ -12,7 +12,9 @@ export const fetchCache = "force-no-store";
  * the pass-through cannot leak document content.
  */
 export const GET = withSessionAndParams<{ runId: string }>(async (session, params, request) => {
-  if (!isUuid(params.runId)) return badRequest(session.correlationId);
+  // Opaque id, per ADR 0019: the API mints `job-`/`run-`-prefixed ids, which the uuid
+  // shape refused. `isId` still validates, so a malformed id never reaches upstream.
+  if (!isId(params.runId)) return badRequest(session.correlationId);
 
   // A client that navigates away must close the upstream connection, not leave it open on the
   // API for the length of the run.

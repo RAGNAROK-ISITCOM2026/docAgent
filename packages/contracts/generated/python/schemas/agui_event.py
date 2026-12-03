@@ -7,7 +7,6 @@ from __future__ import annotations
 
 from enum import StrEnum
 from typing import Any
-from uuid import UUID
 
 from pydantic import (
     AwareDatetime,
@@ -74,9 +73,13 @@ class ServerEvent(BaseModel):
         extra="forbid",
     )
     event: Event
-    run_id: UUID
-    job_id: UUID | None = None
-    correlation_id: constr(min_length=8, max_length=64)
+    run_id: constr(pattern=r"^[A-Za-z0-9_-]+$", min_length=1, max_length=64)
+    job_id: constr(pattern=r"^[A-Za-z0-9_-]+$", min_length=1, max_length=64) | None = (
+        None
+    )
+    correlation_id: constr(
+        pattern=r"^[A-Za-z0-9._-]{8,128}$", min_length=8, max_length=128
+    )
     sequence: conint(ge=0) = Field(
         ...,
         description="Monotonic per run. Lets the client detect a gap after a reconnect instead of silently missing a step.",
@@ -118,16 +121,42 @@ class ClientCommand(BaseModel):
         extra="forbid",
     )
     command: Command
-    run_id: UUID
-    correlation_id: constr(min_length=8, max_length=64)
-    idempotency_key: constr(max_length=128) | None = Field(
-        None, description="A retried approve must not approve twice."
+    run_id: constr(pattern=r"^[A-Za-z0-9_-]+$", min_length=1, max_length=64)
+    correlation_id: constr(
+        pattern=r"^[A-Za-z0-9._-]{8,128}$", min_length=8, max_length=128
+    )
+    idempotency_key: constr(max_length=128) = Field(
+        ..., description="A retried approve must not approve twice."
     )
     reason_key: constr(pattern=r"^[a-z0-9._]+$", max_length=128) | None = Field(
         None,
         description="Required for reject: a refusal without a reason cannot be audited.",
     )
     sent_at: AwareDatetime | None = None
+
+
+class Type(StrEnum):
+    command_ack = "command_ack"
+    command_rejected = "command_rejected"
+
+
+class CommandAck(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    type: Type
+    command: Command | None = None
+    run_id: constr(pattern=r"^[A-Za-z0-9_-]+$", min_length=1, max_length=64) | None = (
+        None
+    )
+    correlation_id: (
+        constr(pattern=r"^[A-Za-z0-9._-]{8,128}$", min_length=8, max_length=128) | None
+    ) = None
+    error_code: constr(pattern=r"^[a-z_]+$", max_length=64) | None = Field(
+        None,
+        description="Set only on command_rejected. The code only - never the refused frame, never a reason sentence.",
+    )
+    retryable: bool | None = None
 
 
 class AgUiEventAndClientCommand(RootModel[ServerEvent | ClientCommand]):

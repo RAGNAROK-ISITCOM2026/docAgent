@@ -69,7 +69,7 @@ is strictly needed to describe the breach.** Refer to affected records by identi
 breach register that quotes the leaked data is a second copy of the leak.
 
 Storage: `breach_register` is **specified and not implemented** — no such table exists in
-`db/migrations/versions/`. Until it does, the register is this document plus the incident records in
+`packages/db/migrations/versions/`. Until it does, the register is this document plus the incident records in
 §5, kept wherever the operator keeps its evidence. That is a P0 gap recorded in
 `services/api/app/privacy/README.md` §4 and acknowledged at
 [`../runbooks/11-data-breach-response.md`](../runbooks/11-data-breach-response.md) line 9.

@@ -357,30 +357,43 @@ preflight_fixtures() {
 
 # HTTP attempts are formed from the contract, never guessed: an invented request body would
 # produce an attempt that proves nothing while looking like it ran.
+# packages/contracts/openapi/api-v1.yaml -- NOT packages/contracts/openapi.yaml, which has never
+# existed in this repository. While this pointed at the wrong path, `enumeration:api-contract`
+# skipped on EVERY environment, including a correctly provisioned one, which silently disabled
+# the drift guard below. The skip was at least counted (UNATTEMPTED -> exit 3), so it never
+# produced a false pass -- but a guard that cannot run is a guard that is not guarding.
+CONTRACT_DOC="packages/contracts/openapi/api-v1.yaml"
+
 contract_present() {
-  [[ -f packages/contracts/openapi.yaml || -f packages/contracts/openapi.json ]]
+  [[ -f "$CONTRACT_DOC" ]]
 }
 
 check_contract_source() {
   local id="enumeration:api-contract"
   expect_item "$id"
   if ! contract_present; then
-    record "$id" skip \
-      "no-contract: packages/contracts has no OpenAPI document; HTTP attempts cannot be formed"
+    # FAIL, not skip. The contract is a committed repository artefact, not an environment
+    # dependency: if it is absent, either this script is looking in the wrong place or the
+    # checkout is broken. Reporting that as "unavailable" (exit 3) blames the target for a
+    # repo-side bug, which is precisely how the wrong path above stayed invisible.
+    record "$id" fail \
+      "no-contract: ${CONTRACT_DOC} is absent from the checkout; attempts cannot be formed from a contract that was never read"
     return
   fi
   # Drift guard: a contract path that no attack targets is an unguarded entry point. A new
   # endpoint therefore turns this gate red instead of quietly widening the attack surface.
   local listed missed=() path segment
-  listed="$(python3 - <<'PY'
-import json, pathlib, re
+  listed="$(CONTRACT_DOC="$CONTRACT_DOC" python3 - <<'PY'
+import json, os, pathlib, re, sys
 
-path = None
-for name in ("openapi.yaml", "openapi.json"):
-    candidate = pathlib.Path("packages/contracts") / name
-    if candidate.exists():
-        path = candidate
-        break
+# The path comes from the shell so there is ONE definition of where the contract lives; the
+# previous version hardcoded a second, different guess here, so fixing the shell check alone
+# would have left this half still looking in the wrong place.
+path = pathlib.Path(os.environ["CONTRACT_DOC"])
+if not path.is_file():
+    # Never exit 0 with an empty path list: an empty list makes the drift guard below vacuously
+    # true, which would report "every contract path is covered" having read no contract at all.
+    sys.exit(f"contract document not readable: {path}")
 text = path.read_text(encoding="utf-8")
 if path.suffix == ".json":
     print("\n".join(sorted(json.loads(text).get("paths", {}))))

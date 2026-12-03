@@ -30,7 +30,7 @@ attributed to one of those three states does not belong in a document here.
 - Machine-readable schemas and the OpenAPI document — `packages/contracts/`.
 - Quality metrics, datasets and the evaluation runner — `evaluation/`.
 - Deployment manifests, compose files, dashboards — `infra/`.
-- Database schema and migrations — `db/migrations/`.
+- Database schema and migrations — `packages/db/migrations/`.
 - Application and service code — `apps/`, `services/`.
 - The French design source itself — `docagent.html` is read-only history, never edited to match
   a later decision; a later decision becomes an ADR instead.
@@ -54,7 +54,7 @@ docs/
 
 **Inbound**
 - `docagent.html` sections 00..14 — the source of every requirement restated here.
-- Merged pull requests touching `packages/contracts/`, `db/migrations/`, `infra/` — each must say
+- Merged pull requests touching `packages/contracts/`, `packages/db/migrations/`, `infra/` — each must say
   which document under `docs/` it updates, or state explicitly that none applies.
 
 **Outbound**

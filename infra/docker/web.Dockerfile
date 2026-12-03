@@ -18,15 +18,28 @@ FROM docagent/node-base:toolchain-${GIT_SHA} AS deps
 
 WORKDIR /src
 
-# Workspace manifests only: the install layer is reused until a lockfile changes.
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml /src/
+# Workspace manifests only: the install layer is reused until a manifest or the lockfile changes.
+#
+# bun, not pnpm: the root package.json declares "packageManager": "bun@1.4.2" and the tree ships
+# bun.lock. There is no pnpm-lock.yaml and no pnpm-workspace.yaml, and bun takes its workspace set
+# from package.json#workspaces (["apps/*","packages/*"]), so there is no separate workspace file
+# to copy either.
+#
+# The two members below are the ones that exist AND carry a package.json. `packages/ui` is not
+# copied because it does not exist in this repository; `apps/edge-auth` matches the apps/* glob
+# but has no package.json, so it is not a workspace member and needs no manifest here.
+COPY package.json bun.lock /src/
 COPY apps/web/package.json /src/apps/web/
 COPY packages/contracts/package.json /src/packages/contracts/
-COPY packages/ui/package.json /src/packages/ui/
 
 # --frozen-lockfile: a resolution that differs from the committed lockfile is a build failure,
-# never an automatic update. Path filter avoids depending on a package name.
-RUN pnpm install --frozen-lockfile --filter "./apps/web..."
+# never an automatic update.
+#
+# NODE_ENV is deliberately left unset in this stage. next.config.ts sets
+# `eslint.ignoreDuringBuilds: false` and `typescript.ignoreBuildErrors: false`, so the build in
+# the next stage needs the devDependencies (typescript, eslint, tailwind, the @types packages) --
+# a production install would omit exactly the tools the build then demands.
+RUN bun install --frozen-lockfile
 
 # ------------------------------------------------------------------ build ----
 FROM docagent/node-base:toolchain-${GIT_SHA} AS build
@@ -42,9 +55,19 @@ COPY apps/web /src/apps/web
 
 # No build secret is passed: anything the browser bundle could capture must not exist at build
 # time. Provider keys and session secrets are read by the server at run time only.
+#
+# NODE_ENV=production is set here, after the install: `next build` reads it, and the
+# node_modules tree (devDependencies included) already arrived from the `deps` stage.
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1
-RUN pnpm --filter "./apps/web" build
+
+# `bun run build` inside the workspace member, rather than a root --filter: it resolves to
+# apps/web's own "build": "next build" script and depends on no package-manager filter syntax.
+# bun is the script runner; `next build` itself runs on Node, which is what the runtime stage
+# executes the emitted standalone server with.
+WORKDIR /src/apps/web
+RUN bun run build
+WORKDIR /src
 
 RUN : "${SOURCE_DATE_EPOCH:?SOURCE_DATE_EPOCH is required for a reproducible build}" \
  && find /src/apps/web/.next/standalone /src/apps/web/.next/static \

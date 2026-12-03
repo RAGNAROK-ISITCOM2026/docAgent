@@ -238,7 +238,13 @@ services:
     image: docagent/api:${GIT_SHA:-dev}
     user: "10002:10002"
     env_file: ["../env/api.env"]
-    command: ["alembic", "upgrade", "head"]
+    # -c is explicit because packages/db/migrations/alembic.ini lives INSIDE the directory it points at,
+    # so a bare `alembic upgrade head` looks for ./alembic.ini and finds nothing. working_dir is
+    # /srv to match api.Dockerfile's COPY, because script_location and prepend_sys_path in that
+    # ini resolve against the working directory. Same invocation scripts/migrate.sh makes, on
+    # purpose: one way to apply the chain, not two.
+    working_dir: /srv
+    command: ["alembic", "-c", "packages/db/migrations/alembic.ini", "upgrade", "head"]
     tmpfs:
       - /tmp:size=32m,mode=1777,noexec,nosuid,nodev
     mem_limit: 1280m

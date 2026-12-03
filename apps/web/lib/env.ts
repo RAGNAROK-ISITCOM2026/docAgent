@@ -66,6 +66,20 @@ export function isProduction(): boolean {
   return (read("APP_ENV") ?? read("NODE_ENV")) === "production";
 }
 
+/**
+ * Whether the dev-only CSP relaxation may be emitted. `middleware.ts` asks here instead of
+ * reading `process.env` itself, so the environment is still read in exactly one module — the
+ * invariant `tests/boundaries.test.ts` gates, and the reason a value that happens to be a
+ * secret cannot be picked up somewhere that later ends up in a client bundle.
+ *
+ * Fail closed, and deliberately not `!isProduction()`: a production signal from EITHER variable
+ * keeps the strict header. `isProduction()` prefers `APP_ENV`, so `APP_ENV=development` with
+ * `NODE_ENV=production` would have relaxed the CSP of a production build.
+ */
+export function allowDevCspRelaxation(): boolean {
+  return read("NODE_ENV") !== "production" && read("APP_ENV") !== "production";
+}
+
 export const BFF_TIMEOUT_MS = 10_000;
 export const BFF_UPLOAD_TIMEOUT_MS = 60_000;
 /** A job is created and we return. Nothing here ever waits on OCR or a generation. */

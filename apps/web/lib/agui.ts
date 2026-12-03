@@ -12,11 +12,23 @@ function isEventName(value: unknown): value is AguiEventName {
   return typeof value === "string" && (AGUI_EVENT_VALUES as readonly string[]).includes(value);
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// Opaque, per ADR 0019. This was a uuid check, which rejected `run-<32hex>` — every frame the
+// API actually emits — so the timeline stayed empty for the whole of a real run.
+const RUN_ID = /^[A-Za-z0-9_.:-]{1,64}$/;
 const STEP_ID = /^[a-z0-9_-]{1,64}$/;
 const ERROR_CODE = /^[a-z_]{1,64}$/;
 const KEY = /^[a-z0-9._]{1,128}$/;
-const CORRELATION_ID = /^[A-Za-z0-9_.:-]{8,64}$/;
+/**
+ * Exactly `schemas/agui-event.json`'s `correlation_id`, which is the authority for a frame.
+ *
+ * It was `{8,64}` and admitted `:`, so it was wrong in both directions: a contract-legal id of
+ * 65-128 characters made `decodeAguiFrame` return null and the frame was dropped — the same
+ * failure mode as the uuid check above, where a too-narrow pattern emptied the whole timeline —
+ * while a colon, which the contract forbids, was accepted. Deliberately NOT shared with
+ * `lib/session.ts`'s constant of the same name: that one validates an inbound request header and
+ * is this app's own rule, not the event schema's.
+ */
+const CORRELATION_ID = /^[A-Za-z0-9._-]{8,128}$/;
 
 /**
  * One decoded frame. `sequence` is the contract's monotonic counter, lifted out so a gap after
@@ -47,7 +59,7 @@ export function decodeAguiFrame(raw: string): AguiFrame | null {
   const name = f["event"];
   const runId = f["run_id"];
   if (!isEventName(name)) return null;
-  if (typeof runId !== "string" || !UUID.test(runId)) return null;
+  if (typeof runId !== "string" || !RUN_ID.test(runId)) return null;
 
   const correlationId = f["correlation_id"];
   if (typeof correlationId !== "string" || !CORRELATION_ID.test(correlationId)) return null;

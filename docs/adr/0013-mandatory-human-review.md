@@ -101,8 +101,8 @@ are retained accordingly — the audit journal is kept for 12 months and **pseud
 deleted on erasure, so the fact that a decision was taken survives while the content it concerned
 does not. Access to nominative journals is restricted to the `auditor` role and is itself logged. See
 [`../../services/api/app/privacy/retention.py`](../../services/api/app/privacy/retention.py),
-[`../../db/schema/retention.md`](../../db/schema/retention.md) and
-[`../../db/schema/erasure.md`](../../db/schema/erasure.md).
+[`../../packages/db/schema/retention.md`](../../packages/db/schema/retention.md) and
+[`../../packages/db/schema/erasure.md`](../../packages/db/schema/erasure.md).
 
 No store, sub-processor or transfer is added by this ADR, and no DPIA screening change is triggered —
 but the inverse matters: a DPIA under section 08A-K is more likely to be required precisely where this

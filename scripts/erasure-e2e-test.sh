@@ -21,6 +21,14 @@ LIST_MODE=""
 # this gate RED instead of being silently skipped.
 #
 # Each record: store_id | what must no longer exist | env var NAME | tool | proof required
+#
+# `checkpoints` was removed from this list. No migration creates a checkpoint relation,
+# nothing writes one, and the design deliberately does not add one: a serialised run state
+# would carry content rather than references, and references are what make an erasure
+# provable by cascade. Its row here claimed this gate proved an erasure that had nothing to
+# erase. It returns only alongside a retention row, a RUNNABLE erasure proof, a purge job
+# and a DPIA update -- and note this comment sits ABOVE the array on purpose: the array is
+# read line-by-line, so a comment inside it is parsed as a store id.
 # ---------------------------------------------------------------------------------------------
 STORES=(
   "postgres|document, version, IR, finding, approval rows|DATABASE_URL|psql|row count 0"
@@ -31,7 +39,6 @@ STORES=(
   "qdrant|points by tenant_id + document_id|QDRANT_URL|curl|control search returns 0"
   "redis|cache, progress and lock keys|REDIS_URL|redis-cli|scan returns 0 keys"
   "rabbitmq|pending jobs and DLQ messages|RABBITMQ_URL|curl|no message references it"
-  "checkpoints|LangGraph run state and payloads|DATABASE_URL|psql|refs gone, payload gone"
   "worker-temp|OCR and agent scratch files|OCR_SCRATCH_DIR|none|no file matches the marker"
   "logs-traces|log lines, spans, labels|OBS_EXTERNAL_LOKI_ENDPOINT|curl|log-leak gate: no canary"
   "identity|account rows and sessions|TINYAUTH_DB_PATH|none|account and session gone"
@@ -54,7 +61,6 @@ RETENTION_ROWS=(
   "qdrant|same as the document|point deletion"
   "redis|1 hour maximum|TTL"
   "rabbitmq|7 days|expiry"
-  "checkpoints|7 days after run end|deletion"
   "worker-temp|end of job|destruction"
   "logs-traces|30 days|deletion"
   "identity|usage period + 30 days|deletion; pseudonymised in audit"
@@ -109,8 +115,8 @@ Options:
 
 Store enumeration and drift
   The store list lives at the top of this file so it can be reviewed before the services exist.
-  It is cross-checked against db/README.md's per-store table and against db/schema/erasure.md
-  and db/schema/retention.md. A store or table named there with no verification step here is a
+  It is cross-checked against db/README.md's per-store table and against packages/db/schema/erasure.md
+  and packages/db/schema/retention.md. A store or table named there with no verification step here is a
   FAILURE, not a skip: that is what makes a newly added store break this gate loudly instead of
   slipping through unverified. A retention row that is missing or unlimited fails too.
 
@@ -254,8 +260,6 @@ declare -A STORE_ALIAS=(
   [qdrant]="qdrant"
   [redis]="redis"
   [rabbitmq]="rabbitmq"
-  [langgraph]="checkpoints"
-  [checkpoints]="checkpoints"
   [workertemp]="worker-temp"
   [loki]="logs-traces"
   [alloy]="logs-traces"
@@ -268,6 +272,13 @@ declare -A STORE_ALIAS=(
   [identity]="identity"
   [backups]="backups"
   [provider]="provider"
+  # Art. 19 (notification of erasure/rectification to recipients). Copies already delivered are a
+  # DISTINCT erasure target, not a sub-case of object storage: we no longer hold them, so the
+  # obligation is to notify the recipient rather than to delete, and it needs its own register
+  # row with its own verification. Without this alias a register label such as "Exported copies"
+  # normalises to `exportedcopies`, matches no key, and classify_store_name reports it unmapped -
+  # which is why that row had to be carried under `Object storage` until now.
+  [exportedcopies]="exported-copies"
 )
 
 # Writes the markdown table reader. A targeted parser, not a grep over every pipe character:
@@ -364,12 +375,12 @@ check_db_readme_stores() {
   record "$id" pass "all ${count} store(s) named in ${path} have a verification step here"
 }
 
-# db/schema/erasure.md is the authoritative table/column -> action -> verification query map.
+# packages/db/schema/erasure.md is the authoritative table/column -> action -> verification query map.
 # Its absence does not soften the gate: it means the gate cannot know the full target list.
 check_erasure_table() {
   local id="enumeration:db-erasure-table"
   expect_item "$id"
-  local path="db/schema/erasure.md"
+  local path="packages/db/schema/erasure.md"
   if [[ ! -f "$path" ]]; then
     record "$id" skip "${path} is absent - the per-table erasure actions are declared nowhere"
     return
@@ -446,7 +457,7 @@ check_retention_rows() {
       "retention row missing for: ${missing[*]:-none}; unlimited for: ${unlimited[*]:-none}"
     return
   fi
-  local path="db/schema/retention.md"
+  local path="packages/db/schema/retention.md"
   if [[ ! -f "$path" ]]; then
     record "$id" skip \
       "every store carries a finite row here, but ${path} is absent so nothing confirms them"
@@ -511,8 +522,14 @@ create_test_document() {
     record "$id" skip "the api endpoint named by \$DOCAGENT_API_BASE_URL did not answer"
     return 1
   fi
-  if [[ ! -f packages/contracts/openapi.yaml && ! -f packages/contracts/openapi.json ]]; then
-    record "$id" skip "packages/contracts has no OpenAPI document; upload cannot be formed"
+  # packages/contracts/openapi/api-v1.yaml -- NOT packages/contracts/openapi.yaml, which has
+  # never existed here. The old path meant this branch fired on every environment, so the skip
+  # reason reported was always "no OpenAPI document" when the real reason is the one below:
+  # the upload/OCR/run/export driver is not bound to the contract yet. A wrong reason on a
+  # skipped gate is worse than no reason: it sends the reader to fix the wrong thing.
+  if [[ ! -f packages/contracts/openapi/api-v1.yaml ]]; then
+    record "$id" fail \
+      "packages/contracts/openapi/api-v1.yaml is absent from the checkout; the contract is a committed artefact, so this is a repository or script defect, not an unavailable environment"
     return 1
   fi
   record "$id" skip "upload, OCR, run and export driver not bound to the contract yet"

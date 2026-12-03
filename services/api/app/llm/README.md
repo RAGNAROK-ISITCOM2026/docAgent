@@ -68,10 +68,34 @@ llm/
 **Inbound**
 - In-process: `complete(task_class, messages, schema, tenant_ctx)`,
   `embed(texts, tenant_ctx)`, `capabilities(provider_id)`.
-- REST (tenant_admin, MFA): `GET /api/v1/admin/providers`,
+- REST (tenant_admin, MFA): `GET /api/v1/admin/providers` (**implemented**),
+  `GET /api/v1/admin/providers/{provider_id}` (**implemented**),
   `PUT /api/v1/admin/providers/{provider_id}` (activation),
   `DELETE /api/v1/admin/providers/{provider_id}` (deactivation stops all new sends),
-  `GET /api/v1/admin/models`, `GET /api/v1/admin/capabilities/{provider_id}`.
+  `GET /api/v1/admin/models`, `GET /api/v1/admin/capabilities/{provider_id}` (still absent).
+
+**The two reads exist now, and until they did this README was ahead of the router.** Handoff W6-3
+reported the consequence: the Admin page rendered *"activation state not readable"* and
+`/ai-disclosure` answered *non vérifiée*, because nothing read an `Activation` back. Three things
+worth knowing before reading the code:
+
+- **An inactive activation is listed and marked, not hidden.** `modes.require_active` refuses it at
+  send time, so listing one is not a claim that it is in use; omitting it would hide that a
+  provider was once activated and by whom, which is exactly what `confirmed_by` / `confirmed_at` /
+  `displayed_text_hash` exist to record. `GET /providers/{id}` answers **404** for a provider the
+  tenant never configured — a different fact from one configured and switched off.
+- **No response can carry key material.** `Activation` has no field for a key; `keys.py` returns a
+  `SecretRef` — a NAME the transport resolves at send time — so the shape cannot leak one.
+- **Every route in this file answered `422 validation_failed` to every caller until this change.**
+  They were declared `Depends(lambda request: get_adapter(request, ...))`; FastAPI inspects the
+  dependency's signature, finds `request` carrying no annotation, and resolves it as a required
+  *query* parameter named `request`. Named functions with `request: Request` replace them. The same
+  defect was in `api_v1.read_report`. It survived because
+  `tests/transport/test_every_route_answers.py` asserts only "not a 500" — the same blind-spot
+  class as handoff W7-1. Fixing it then exposed a second one: `DELETE /providers/{id}` passed
+  `None` into `deactivate()` for a provider that was never activated and answered 500; it is a
+  404 now, because reporting success would tell a `tenant_admin` a provider is off when nothing
+  was ever read.
 
 **Outbound**
 - HTTPS to the activated provider endpoint, or to a private local endpoint explicitly approved by
@@ -102,7 +126,18 @@ Env var **names** only: `LLM_KEY_ENCRYPTION_KEY_REF`, `LLM_DEFAULT_TIMEOUT_SECON
 > changes first), and it enforces no MFA despite the endpoint table in `../../README.md`.
 > `record_call` has no test and persists nothing.
 >
-> Not implemented at all: `adapters/`, `keys.py` (per-tenant key encryption), `client.py`, the
+> **`keys.py` now exists** (placed here at teammate B's request: `privacy/key_custody.py` holds
+> the custody *rule*, and `privacy/README.md` section 1 assigns key *handling* to this module).
+> It is deliberately thin — one place answers "which secret does this tenant's call to this
+> provider use?", and the answer is always a `SecretRef`, a NAME the transport resolves at send
+> time. Activation is checked before the reference is resolved, so a deactivated provider cannot
+> hold a usable handle; mode A returns `None`, which is an answer and not a missing lookup; and
+> `assert_key_available` fails before a prompt is composed rather than after a budget is
+> reserved, naming the *setting* and never the value. The adapter is `provider_key_custody`,
+> wired to `RefusingKeyCustody` by default — with no reviewed AEAD configured, nothing can be
+> unsealed and the only usable path is a secret-manager reference, which is the recommended one.
+>
+> Not implemented at all: `adapters/`, the at-rest sealed-key store behind `keys.py`, `client.py`, the
 > circuit breaker, response schema validation, tool-argument schema checks, cost persistence.
 
 ### P0

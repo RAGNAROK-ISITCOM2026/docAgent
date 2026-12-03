@@ -7,8 +7,9 @@ Purpose:
   authority; object storage holds the payload and is addressed only by pointer plus hash.
 
 Tables and columns:
-  documents(document_id PK, tenant_id FK tenants, owner_user_id, original_filename,
-    mime_type, byte_size, content_sha256, page_count, sensitivity, quarantine_state,
+  documents(document_id PK, tenant_id FK tenants, owner_user_id, corpus_id, original_filename,
+    mime_type, byte_size, content_sha256, page_count, sensitivity, lifecycle_state,
+    quarantine_state,
     av_scanned_at, av_verdict_code, legal_basis, purpose, rag_enabled, is_processable
     (generated), current_version_no, storage_bucket, storage_key, storage_object_version,
     retention_policy_id, created_at, updated_at, erased_at)
@@ -22,7 +23,11 @@ Tables and columns:
     source_page_sha256, extracted_at)
 
 Personal data:
-  YES. original_filename is user-chosen free text that routinely names a person or a case, so
+  YES. original_filename is NULLABLE and the API writes NULL: this plane keeps no filename,
+  and a NOT NULL column would have obliged it to store one it has a rule against keeping. The
+  column is retained only so a tenant that decides to keep the original name has somewhere to
+  put it, under its own legal basis. When present it is user-chosen free text that routinely
+  names a person or a case, so
   it is personal data. storage_key and ir_storage_key may embed that filename. content_sha256,
   ir_sha256 and source_page_sha256 are hashes OF personal data and stay linkable to the
   subject, so they are registered too. owner_user_id and created_by_user_id are pseudonymous
@@ -78,6 +83,7 @@ from __future__ import annotations
 
 import sqlalchemy as sa
 from alembic import op
+from idshape import enforce_ids
 from tenancy_rls import (
     ROLE_API,
     ROLE_AUDITOR,
@@ -93,7 +99,27 @@ branch_labels = None
 depends_on = None
 
 SENSITIVITY = ("public", "internal", "confidential", "sensitive")
+# The ANTIVIRUS scan's own states. Five values, and three of them - clean, infected,
+# scan_unavailable - do not exist in the lifecycle enum at all.
 QUARANTINE_STATES = ("quarantined", "scanning", "clean", "infected", "scan_unavailable")
+
+# The document LIFECYCLE, mirroring `policy/acl.py:ResourceState` exactly. This is what
+# `AclRecord.state` reads, and it exists because there was nowhere for it to read from - which
+# left `quarantine_state` as the nearest-looking column and made casting it the obvious mistake.
+# It is not that column: a cast would raise on three of its five values and be quietly wrong on
+# the two it survived, and a wrong state reaching an access or erasure decision is the whole
+# hazard. `clean` means the scan passed; it does not mean the document is readable.
+# db/tests/test_migration_chain.py fails if these drift from ResourceState.
+LIFECYCLE_STATES = (
+    "quarantined",
+    "scanning",
+    "accepted",
+    "extracting",
+    "ready",
+    "needs_review",
+    "rejected",
+    "erased",
+)
 VERSION_STATUS = ("draft", "ocr_pending", "ocr_failed", "ready", "superseded", "erased")
 BLOCK_TYPES = (
     "page",
@@ -112,19 +138,33 @@ def upgrade() -> None:
         "documents",
         sa.Column(
             "document_id",
-            sa.Uuid(),
+            sa.Text(),
             primary_key=True,
-            server_default=sa.text("gen_random_uuid()"),
         ),
         sa.Column("tenant_id", sa.Uuid(), nullable=False),
         sa.Column("owner_user_id", sa.Uuid(), nullable=False),
-        sa.Column("original_filename", sa.Text(), nullable=False),
+        # The corpus a document belongs to. NOT NULL: `policy/acl.py` denies a cross-corpus read
+        # (step 5) and an unset corpus would make that check unevaluable — fail closed in the
+        # schema rather than leave it to every query. Opaque, like every other resource id.
+        sa.Column("corpus_id", sa.Text(), nullable=False),
+        # NULLABLE, deliberately. A NOT NULL filename column obliges the system to store a
+        # filename for every document, and this plane has an explicit rule against keeping one
+        # (core/logging/allowlist.py forbids the field name outright). The column exists because
+        # a tenant may choose to retain the original name as part of its own record; the schema
+        # must not make that choice mandatory. The API passes NULL.
+        sa.Column("original_filename", sa.Text(), nullable=True),
         sa.Column("mime_type", sa.Text(), nullable=False),
         sa.Column("byte_size", sa.BigInteger(), nullable=False),
         sa.Column("content_sha256", sa.LargeBinary(), nullable=False),
         sa.Column("page_count", sa.Integer(), nullable=True),
         # Fail closed: unknown sensitivity is Sensitive, and a new upload is quarantined.
         sa.Column("sensitivity", sa.Text(), nullable=False, server_default="sensitive"),
+        # The lifecycle, read by policy/acl.py. Distinct from quarantine_state by design: one
+        # describes the scan, the other describes the document. Defaults to quarantined so a row
+        # written without one is unreadable rather than readable.
+        sa.Column(
+            "lifecycle_state", sa.Text(), nullable=False, server_default="quarantined"
+        ),
         sa.Column(
             "quarantine_state", sa.Text(), nullable=False, server_default="quarantined"
         ),
@@ -185,6 +225,23 @@ def upgrade() -> None:
             "sensitivity in " + str(SENSITIVITY), name="documents_sensitivity_known"
         ),
         sa.CheckConstraint(
+            "lifecycle_state in " + str(LIFECYCLE_STATES), name="documents_lifecycle_known"
+        ),
+        # The two states may not contradict each other. A document is only readable once the
+        # scan passed, so no readable lifecycle state may coexist with an unclean scan - this is
+        # what stops the pair drifting into a combination that authorises a read it should not.
+        sa.CheckConstraint(
+            "lifecycle_state not in ('accepted', 'extracting', 'ready', 'needs_review')"
+            " or quarantine_state = 'clean'",
+            name="documents_readable_requires_clean_scan",
+        ),
+        # Erasure is recorded in both places or neither; a half-erased row would make one of the
+        # two lie about the other.
+        sa.CheckConstraint(
+            "(lifecycle_state = 'erased') = (erased_at is not null)",
+            name="documents_erased_is_consistent",
+        ),
+        sa.CheckConstraint(
             "quarantine_state in " + str(QUARANTINE_STATES),
             name="documents_quarantine_known",
         ),
@@ -199,7 +256,7 @@ def upgrade() -> None:
             name="documents_pages_bounded",
         ),
         sa.CheckConstraint(
-            "length(original_filename) between 1 and 512",
+            "original_filename is null or length(original_filename) between 1 and 512",
             name="documents_filename_bounded",
         ),
         # RAG indexing requires the tenant switch AND a legal basis, never one of the two.
@@ -228,6 +285,12 @@ def upgrade() -> None:
         ),
     )
     # Access path: the tenant's document list, most recently touched first.
+    # Access path: list a corpus's documents, newest first - the ACL-scoped list query.
+    op.create_index(
+        "documents_corpus_idx",
+        "documents",
+        ["tenant_id", "corpus_id", sa.text("created_at desc")],
+    )
     op.create_index(
         "documents_tenant_updated_idx",
         "documents",
@@ -256,13 +319,12 @@ def upgrade() -> None:
     op.create_table(
         "document_versions",
         sa.Column("tenant_id", sa.Uuid(), nullable=False),
-        sa.Column("document_id", sa.Uuid(), nullable=False),
+        sa.Column("document_id", sa.Text(), nullable=False),
         sa.Column("version_no", sa.Integer(), nullable=False),
         sa.Column(
             "version_id",
-            sa.Uuid(),
+            sa.Text(),
             nullable=False,
-            server_default=sa.text("gen_random_uuid()"),
         ),
         sa.Column("status", sa.Text(), nullable=False, server_default="draft"),
         sa.Column("content_sha256", sa.LargeBinary(), nullable=False),
@@ -337,7 +399,7 @@ def upgrade() -> None:
     op.create_table(
         "document_blocks",
         sa.Column("tenant_id", sa.Uuid(), nullable=False),
-        sa.Column("document_id", sa.Uuid(), nullable=False),
+        sa.Column("document_id", sa.Text(), nullable=False),
         sa.Column("version_no", sa.Integer(), nullable=False),
         sa.Column("block_id", sa.Uuid(), nullable=False),
         sa.Column("page_no", sa.Integer(), nullable=False),
@@ -439,6 +501,13 @@ def upgrade() -> None:
     op.create_index(
         "document_blocks_hash_idx", "document_blocks", ["tenant_id", "content_sha256"]
     )
+
+
+    # ADR 0019: these columns hold opaque prefixed ids, so their shape is a CHECK
+    # rather than a uuid type. See db/migrations/idshape.py.
+    enforce_ids("documents", "document_id", "corpus_id")
+    enforce_ids("document_versions", "document_id", "version_id")
+    enforce_ids("document_blocks", "document_id")  # PROBE PATCH F1
 
     for table in ("documents", "document_versions", "document_blocks"):
         enable_tenant_rls(table)

@@ -1,7 +1,9 @@
-/** @docagent/ui - DocAgent's shared design system.
+/** DocAgent's design system.
  *
- *  Consumers import `@docagent/ui/styles.css` once in the root layout and the
- *  components from here. Nothing in this package fetches, logs or persists. */
+ *  This was the `packages/ui` workspace package, which no longer exists: the source moved here,
+ *  into the only app that consumed it. `app/layout.tsx` imports `@/ds/styles/index.css` once and
+ *  surfaces import the components through `components/ui.ts`, never from here directly.
+ *  Nothing in this directory fetches, logs or persists. */
 
 export * from "./components/index";
 export * from "./tokens/index";

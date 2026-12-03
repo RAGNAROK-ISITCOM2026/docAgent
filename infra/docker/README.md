@@ -51,7 +51,7 @@ infra/docker/
     ocria-nano-1.sha256     # digest register for the baked model artefact    [written, placeholder digests]
   hardening.md              # the baseline as a verifiable checklist          [written, unverified]
   egress-allowlist.md       # per-unit outbound destinations and the reason   [written, unenforced]
-  pins.lock                 # base image name:tag@sha256 digests              [written, placeholder digests]
+  pins.lock                 # base image name:tag@sha256 digests              [written, all 16 resolved 2026-12-03]
   scan/
     policy.md               # severity thresholds that fail a build           [written, never executed]
     sbom.md                 # SBOM format, storage, diffing                   [written, no SBOM exists]
@@ -99,6 +99,26 @@ and a scan report. Registry path `ghcr.io/<owner>/docagent-<unit>` with the owne
 ### 3.1 Build order and commands
 
 Bases first, then units; the units resolve the base by the immutable per-commit tag.
+
+**Export the two build args first — the bare `docker build` command in the audit cannot work.**
+Every Dockerfile here declares `ARG GIT_SHA` with *no default* on purpose, and the unit builds
+hard-fail at the reproducibility guard
+(`: "${SOURCE_DATE_EPOCH:?...}"`) when it is unset. Both are correct guards: an absent value must
+fail the build rather than silently label the image with a placeholder or emit a
+timestamp-dependent layer. The cost is that neither is discoverable from the Dockerfile alone,
+and until now the knowledge lived only in the CI job. Two of three first-time build attempts in
+this repository failed on exactly these two args, neither of them a Dockerfile defect.
+
+```sh
+# Run from the repository root. Both lines are required before anything below.
+export GIT_SHA="$(git rev-parse --short HEAD)"
+export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+```
+
+`web` additionally needs BOTH node-base targets built first (`toolchain-$GIT_SHA` for the deps
+and build stages, `$GIT_SHA` for the runtime stage); `api`, `worker-ocr` and `worker-agent` need
+`docagent/python-base:$GIT_SHA`. Building a unit before its base fails with an unresolvable
+`FROM docagent/<base>:<sha>`.
 
 ```
 # 1. shared layers
@@ -223,8 +243,13 @@ verified: nothing has been built or run.**
 ### P0
 - [x] Write `base/python-base.Dockerfile` and `base/node-base.Dockerfile`, pins registered in
       `pins.lock`.
-- [ ] Resolve every `TODO(pin)` digest in `pins.lock` and in the `# pins.lock:` markers. Until
-      then **no build can succeed** — intended fail-closed state.
+- [x] Resolve every placeholder digest in `pins.lock` and in the `# pins.lock:` markers
+      (2026-12-03). All 16 pins carry a real digest, each re-verified against the live registry;
+      `caddy-builder` was the only zero placeholder. A `bun` pin was added because the web image
+      now builds with bun. `grep -c 'sha256:0\{64\}' pins.lock` is 0.
+      The model register `models/ocria-nano-1.sha256` still holds 4 zero placeholders and
+      `vendor/models/` does not exist — see the unticked item below; that one is a real
+      fail-closed state, not an oversight.
 - [x] Write multi-stage `api.Dockerfile` and `web.Dockerfile`: build stage with toolchain,
       runtime stage with no compiler, no package manager cache, no source tarballs.
 - [x] Write `worker-ocr.Dockerfile` with an explicit `weights` stage so the running container
@@ -305,10 +330,34 @@ verified: nothing has been built or run.**
   `--no-check-certificate`, no ignored scanner or hadolint rule without a dated, reviewed,
   expiring exception.
 
+## 5b. Build status — measured, 2026-12-03
+
+Built successfully with `docker build` on a **development box (20 vCPU / 15,665 MiB)**, which is
+**NOT the 4 vCPU / 8,192 MiB contract profile** in `../README.md`. These are build results only;
+no image has been scanned, and none has run under the production compose limits.
+
+| Image | `docker build` | Evidence |
+| --- | --- | --- |
+| `base/python-base` (runtime + toolchain) | exit 0 | both targets |
+| `base/node-base` (runtime + toolchain) | exit 0 | `bun --version` -> `1.4.2` in the toolchain |
+| `edge-auth` (`--target caddy`) | exit 0 | the `caddy list-modules \| grep -q rate_limit` guard passed; `http.handlers.rate_limit` present in the shipped binary at Caddy v2.9.1 |
+| `api` | exit 0 | `import uvicorn,fastapi,multipart,asyncpg,aio_pika,redis` OK; runs as uid 10002; `pytest` absent |
+| `worker-ocr` | `--target builder` exit 0 **[NEEDS-HOST]** | the full image CANNOT build: the `weights` stage needs `vendor/models/ocria-nano-1/`, which does not exist, and its digests are placeholders. Fail-closed by design |
+| `web` | exit 0 | after `@tailwindcss/postcss` and `tailwindcss` were pinned to 4.3.3 (`magic-string` resolves to CJS 0.30.21). `bun install --frozen-lockfile` 379 packages, `Compiled successfully`, standalone emitted. Runtime verified: uid 10001, read-only rootfs + tmpfs, `GET /healthz` -> 200, ready in 204 ms, no bun/pnpm in the image |
+| `worker-agent` | exit 0 | `import docagent_shared, orchestrator` OK; runs as uid 10004 |
+
+**Why the image build is a real gate, not a formality.** The `web` failure above was invisible
+locally: a developer tree had both `magic-string@0.30.21` and `1.4.5` left over from an earlier
+resolution, so `next build` passed on the host while a cold
+`bun install --frozen-lockfile` in Docker -- which resolves strictly from `bun.lock` -- failed.
+The container build was the truthful signal and the local build was the misleading one. That is
+the argument for keeping the image build in CI rather than trusting a green local run.
+
 ## 6. Definition of Done
 
 - [x] Image contract documented and versioned; `pins.lock` and `hardening.md` exist and are current.
-- [ ] `pins.lock` digests resolved; the model digest register filled in.
+- [~] `pins.lock` digests resolved (all 16, 2026-12-03). The model digest register is NOT
+      filled in: 4 placeholders remain and no artefact exists to hash.
 - [ ] Tests: non-root smoke test, read-only rootfs test, capability-drop test,
       no-socket/no-mount assertion, egress-denial test per unit, reproducible-build comparison.
 - [x] Build-time limits defined in the images (concurrency, heap, thread caps); runtime memory,

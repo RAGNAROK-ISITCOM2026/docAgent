@@ -162,4 +162,4 @@ the allowlist at runtime.
 - [`config.alloy`](config.alloy) — the enforcement point
 - [`../tests/log_leak_test.md`](../tests/log_leak_test.md) — the test that proves it
 - [`../README.md`](../README.md) §5 — the logging prohibition in full
-- [`../../../db/schema/retention.md`](../../../db/schema/retention.md) — telemetry retention row
+- [`../../../packages/db/schema/retention.md`](../../../packages/db/schema/retention.md) — telemetry retention row

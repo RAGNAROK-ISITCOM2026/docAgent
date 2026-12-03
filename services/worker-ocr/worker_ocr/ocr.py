@@ -21,7 +21,7 @@ from typing import Protocol, Self, runtime_checkable
 from pydantic import BaseModel, ConfigDict, Field
 
 from .errors import ModelRefNotLocalError, OcrEngineUnavailableError
-from .ir import BlockDraft, PageDraft, TextSource
+from .ir import BlockDraft, PageDraft, TextSource, page_confidence
 
 DEFAULT_ENGINE_ID = "ocria-nano-1"
 DEFAULT_PARSER_ID = "liteparse"
@@ -218,13 +218,23 @@ class LiteParseOcriaEngine:
                 "OCR runtime does not expose recognise()",
                 engine_id=self._descriptor.engine_id,
             )
-        blocks = recognise(local_path=page.local_path, languages=tuple(languages))
+        blocks = tuple(recognise(local_path=page.local_path, languages=tuple(languages)))
         return OcrPageResult(
             page_number=page.page_number,
-            blocks=tuple(blocks),
-            confidence=min((block.confidence for block in blocks), default=0.0),
+            blocks=blocks,
+            # Character-weighted, the aggregation `ir.page_confidence` documents: one confident
+            # stamp must not outweigh a doubtful paragraph. A single block under the floor is
+            # caught separately by `review.py`, so taking the minimum here would only make the
+            # reported page confidence misleading.
+            confidence=page_confidence(blocks),
             engine_id=self._descriptor.engine_id,
             model_revision=self._descriptor.model_revision,
+            language=next((block.language for block in blocks if block.language), None),
+            # The renderer's pixel dimensions, in the same units as the blocks' boxes, so
+            # `review.py` can tell an out-of-page box from a valid one. Omitted when the
+            # renderer did not report them: a page size is never invented.
+            width=float(page.width_px) if page.width_px else None,
+            height=float(page.height_px) if page.height_px else None,
             duration_ms=int((time.monotonic() - started) * 1000),
         )
 

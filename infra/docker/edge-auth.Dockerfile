@@ -24,7 +24,7 @@ ARG GIT_SHA
 ARG SOURCE_DATE_EPOCH
 
 # ------------------------------------------------------------------ nginx ----
-# pins.lock: nginx -- TODO(pin)
+# pins.lock: nginx
 FROM nginx:1.27.3-alpine@sha256:814a8e88df978ade80e584cc5b333144b9372a8e3c98872d07137dbf3b44d0e4 AS nginx
 
 ARG GIT_SHA
@@ -76,19 +76,34 @@ CMD ["nginx", "-g", "daemon off;"]
 #
 # This stage sits BEFORE `caddy` so that `caddy` remains the last stage, and therefore still the
 # default `--target`.
-# pins.lock: caddy-builder -- TODO(pin)
-FROM caddy:2.9.1-builder-alpine@sha256:0000000000000000000000000000000000000000000000000000000000000000 AS caddy-builder
+# Same Caddy patch release as the `caddy` runtime stage below: the binary built here is copied
+# into that image, so the two pins are resolved and bumped together.
+# pins.lock: caddy-builder
+FROM caddy:2.9.1-builder-alpine@sha256:0d51ab53402e144be9cab449f5adfec681b87d481dcd175230813427d5e00f00 AS caddy-builder
 
 # Pinned, never floating: a module bump would silently change the login path's rate-limit
-# behaviour on an unrelated rebuild. The placeholder fails the build until it is resolved.
-ARG CADDY_RATELIMIT_VERSION=TODO-pin
+# behaviour on an unrelated rebuild. v0.1.0 is the only version the module has ever published
+# (`proxy.golang.org/github.com/mholt/caddy-ratelimit/@v/list`, resolved 2026-12-03) -- a real
+# tagged release, not a branch or a pseudo-version, so the resolution is reproducible.
+ARG CADDY_RATELIMIT_VERSION=v0.1.0
 
-RUN xcaddy build \
+# The Caddy version xcaddy links against. The builder image already defaults to its own release,
+# but naming it makes a builder-image bump that moved it show up as a reviewable diff instead of
+# silently relinking the public edge against a different Caddy.
+ARG CADDY_VERSION=v2.9.1
+
+# CGO_ENABLED=0: a static binary, because it is copied into the runtime stage and must not
+# depend on that image's libc. GOTOOLCHAIN=local forbids Go from downloading a different
+# toolchain mid-build, which would make the output non-reproducible.
+ENV CGO_ENABLED=0 \
+    GOTOOLCHAIN=local
+
+RUN xcaddy build "${CADDY_VERSION}" \
       --with github.com/mholt/caddy-ratelimit@${CADDY_RATELIMIT_VERSION} \
       --output /usr/bin/caddy
 
 # ------------------------------------------------------------------ caddy ----
-# pins.lock: caddy -- TODO(pin)
+# pins.lock: caddy
 FROM caddy:2.9.1-alpine@sha256:b4e3952384eb9524a887633ce65c752dd7c71314d2c2acf98cd5c715aaa534f0 AS caddy
 
 ARG GIT_SHA

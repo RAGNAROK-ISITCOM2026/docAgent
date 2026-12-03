@@ -70,6 +70,7 @@ from __future__ import annotations
 
 import sqlalchemy as sa
 from alembic import op
+from idshape import enforce_correlation_ids, enforce_ids
 from tenancy_rls import (
     ROLE_API,
     ROLE_AUDITOR,
@@ -228,9 +229,8 @@ def upgrade() -> None:
         "retention_purge_runs",
         sa.Column(
             "purge_run_id",
-            sa.Uuid(),
+            sa.Text(),
             primary_key=True,
-            server_default=sa.text("gen_random_uuid()"),
         ),
         sa.Column("tenant_id", sa.Uuid(), nullable=False),
         sa.Column("policy_id", sa.Uuid(), nullable=False),
@@ -251,7 +251,7 @@ def upgrade() -> None:
         sa.Column("verified_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("verification_result_count", sa.BigInteger(), nullable=True),
         sa.Column("error_code", sa.Text(), nullable=True),
-        sa.Column("correlation_id", sa.Uuid(), nullable=False),
+        sa.Column("correlation_id", sa.Text(), nullable=False),
         sa.ForeignKeyConstraint(
             ["tenant_id", "policy_id"],
             ["retention_policies.tenant_id", "retention_policies.policy_id"],
@@ -321,6 +321,12 @@ def upgrade() -> None:
             "state in ('scheduled', 'running', 'failed', 'partial')"
         ),
     )
+
+
+    # ADR 0019: these columns hold opaque prefixed ids, so their shape is a CHECK
+    # rather than a uuid type. See db/migrations/idshape.py.
+    enforce_ids("retention_purge_runs", "purge_run_id")
+    enforce_correlation_ids("retention_purge_runs", "correlation_id")
 
     for table in ("retention_policies", "retention_purge_runs"):
         enable_tenant_rls(table)

@@ -31,8 +31,8 @@ knows which objects, vectors, cache keys, checkpoints and exports belong to a do
 that store.
 
 In the repository, the shape is *implemented*: the schema and its tenancy, retention and erasure
-documents live in [`../../db/schema/`](../../db/schema/) with row-level tenancy in
-[`../../db/migrations/tenancy_rls.py`](../../db/migrations/tenancy_rls.py); the retention table
+documents live in [`../../packages/db/schema/`](../../packages/db/schema/) with row-level tenancy in
+[`../../packages/db/migrations/tenancy_rls.py`](../../packages/db/migrations/tenancy_rls.py); the retention table
 exists as data in
 [`../../services/api/app/privacy/retention.py`](../../services/api/app/privacy/retention.py), whose
 docstring records the constraint that *"a new store must appear here before it may hold real data"*
@@ -103,8 +103,8 @@ implementable, and it is the reason erasure can be *proved* rather than asserted
 appears in both tables, including the rule that the audit journal is **pseudonymised** rather than
 deleted — it is retained for 12 months as security and audit evidence, while the content it refers to
 is deleted. RabbitMQ appears with a 7-day expiry and the note that messages are limited to references.
-See [`../../db/schema/retention.md`](../../db/schema/retention.md),
-[`../../db/schema/erasure.md`](../../db/schema/erasure.md) and
+See [`../../packages/db/schema/retention.md`](../../packages/db/schema/retention.md),
+[`../../packages/db/schema/erasure.md`](../../packages/db/schema/erasure.md) and
 [`../../services/api/app/privacy/retention.py`](../../services/api/app/privacy/retention.py).
 
 The "references only" rule on the bus is a data-minimisation control with a concrete effect: a
@@ -121,8 +121,8 @@ erasure register is kept separately and replayed before any restored copy return
 
 ## Verification
 
-- [`../../db/schema/tenancy.md`](../../db/schema/tenancy.md) and
-  [`../../db/migrations/tenancy_rls.py`](../../db/migrations/tenancy_rls.py) — tenant isolation at
+- [`../../packages/db/schema/tenancy.md`](../../packages/db/schema/tenancy.md) and
+  [`../../packages/db/migrations/tenancy_rls.py`](../../packages/db/migrations/tenancy_rls.py) — tenant isolation at
   the row level.
 - [`../../services/api/app/privacy/retention.py`](../../services/api/app/privacy/retention.py) — the
   retention table as data, with the test that the erasure checklist covers every store in it.

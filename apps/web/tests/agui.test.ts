@@ -1,8 +1,10 @@
 import { strict as assert } from "node:assert";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { EMPTY_RUN_VIEW, applyAguiFrame, decodeAguiFrame, type RunView } from "../lib/agui.ts";
 
-const RUN = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
+/** What the API mints (ADR 0019). The fixture was a uuid, which no real frame ever carries. */
+const RUN = "run-3f2504e04f8941d39a0c0305e82c3301";
 
 function frame(extra: Record<string, unknown>): string {
   return JSON.stringify({
@@ -42,13 +44,62 @@ test("refuses an unknown event name - the stream is not a generic channel", () =
 });
 
 test("refuses a malformed run id", () => {
+  // The run id is opaque (ADR 0019), so this no longer asserts a uuid — `not-a-uuid` is a
+  // legitimate opaque id and asserting its refusal is what made the decoder drop every real
+  // frame. What must still be refused is anything that is not a bounded, inert identifier.
   assert.equal(decodeAguiFrame(frame({ run_id: "../../etc/passwd" })), null);
-  assert.equal(decodeAguiFrame(frame({ run_id: "not-a-uuid" })), null);
+  assert.equal(decodeAguiFrame(frame({ run_id: "run id" })), null);
+  assert.equal(decodeAguiFrame(frame({ run_id: "" })), null);
+  assert.equal(decodeAguiFrame(frame({ run_id: "a".repeat(65) })), null);
+  assert.equal(decodeAguiFrame(frame({ run_id: "run-<script>" })), null);
+  assert.equal(decodeAguiFrame(frame({ run_id: 42 })), null);
+});
+
+test("accepts the prefixed run id the API actually emits", () => {
+  const decoded = decodeAguiFrame(frame({ run_id: "run-0f1e2d3c4b5a69788796a5b4c3d2e1f0" }));
+  assert.equal(decoded?.runId, "run-0f1e2d3c4b5a69788796a5b4c3d2e1f0");
 });
 
 test("refuses a frame with no usable correlation id", () => {
   assert.equal(decodeAguiFrame(frame({ correlation_id: "short" })), null);
   assert.equal(decodeAguiFrame(frame({ correlation_id: 1234 })), null);
+});
+
+/**
+ * Read off the schema rather than hardcoded, because the bug this pins was a *narrower* local
+ * copy of a contract rule. A literal here would have reproduced the mistake: the decoder capped
+ * `correlation_id` at 64 while the contract allows 128, so a legal frame was dropped and the run
+ * timeline went empty with no error reported anywhere.
+ */
+test("accepts every correlation id the event schema allows, to its full length", () => {
+  const schema = JSON.parse(
+    readFileSync(
+      new URL("../../../packages/contracts/schemas/agui-event.json", import.meta.url),
+      "utf8",
+    ),
+  ) as {
+    $defs: {
+      serverEvent: {
+        properties: { correlation_id: { minLength: number; maxLength: number; pattern: string } };
+      };
+    };
+  };
+  const rule = schema.$defs.serverEvent.properties.correlation_id;
+  assert.equal(rule.pattern, "^[A-Za-z0-9._-]{8,128}$", "the schema's rule moved; re-read it");
+
+  // The shortest and the longest id the contract permits must both decode.
+  for (const length of [rule.minLength, rule.maxLength]) {
+    const id = "a".repeat(length);
+    assert.ok(
+      decodeAguiFrame(frame({ correlation_id: id })),
+      `a ${length}-character correlation id must not drop the frame`,
+    );
+  }
+
+  // One past the ceiling is still refused, so widening did not become "anything goes".
+  assert.equal(decodeAguiFrame(frame({ correlation_id: "a".repeat(rule.maxLength + 1) })), null);
+  // And the alphabet stayed closed: `:` is not in the contract's character class.
+  assert.equal(decodeAguiFrame(frame({ correlation_id: "corr:0001:abcd" })), null);
 });
 
 test("drops fields outside their contract pattern instead of passing them on", () => {

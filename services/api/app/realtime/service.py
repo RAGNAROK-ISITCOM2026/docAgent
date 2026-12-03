@@ -46,7 +46,16 @@ async def emit(
             )
         except Exception:  # noqa: BLE001
             _log.warn("realtime.fanout.degraded", run_id=event.run_id, sequence=sequence)
-    _log.info("realtime.event.appended", run_id=event.run_id, sequence=sequence, step=event.step)
+    _log.info(
+        "realtime.event.appended",
+        run_id=event.run_id,
+        correlation_id=event.correlation_id,
+        sequence=sequence,
+        # The LOG field stays `step` while the WIRE field is now `step_id`: the log vocabulary is
+        # the reviewed allowlist in `core/logging/allowlist.py`, which admits `step` and would
+        # drop an unlisted `step_id` silently. Two namespaces, one value.
+        step=event.step_id,
+    )
     return sequence
 
 

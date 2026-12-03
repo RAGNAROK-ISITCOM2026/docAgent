@@ -17,13 +17,16 @@ from docagent_shared.errors import (
     TenantIsolationError,
 )
 
-from .decision import CANONICAL_STEPS, WorkflowStep
+from .decision import CANONICAL_STEPS, WorkflowPlan, WorkflowStep
 from .errors import (
     GraphEngineUnavailable,
     NodeFailed,
+    NodePortUnbound,
     PlanValidationError,
     RunAdmissionRejected,
+    RunBranchConflict,
     RunDeadlineExceeded,
+    RunFanOutLimitExceeded,
     RunStepLimitExceeded,
     RunToolCallLimitExceeded,
 )
@@ -53,6 +56,11 @@ NON_RETRYABLE: tuple[type[Exception], ...] = (
     RunDeadlineExceeded,
     RunToolCallLimitExceeded,
     RunAdmissionRejected,
+    # A planned step with no adapter, a fan-out beyond the envelope and a branch conflict are all
+    # deployment or packaging faults. A retry reproduces each one exactly.
+    NodePortUnbound,
+    RunFanOutLimitExceeded,
+    RunBranchConflict,
 )
 
 
@@ -87,7 +95,13 @@ class RunAdmission:
 
 
 class SequentialGraph:
-    """Deterministic runner: fixed node order, bounded steps, retries and wall-clock."""
+    """Deterministic runner: bounded steps, retries and wall-clock.
+
+    The node order is the plan's own, resolved by `sequence_for(state.plan)` at `invoke()`. That
+    is what makes the Decision Maker's output load-bearing rather than decorative: a plan that
+    selects `evidence_audit` runs the Auditor and the Verifier, and one that selects the baseline
+    workflow runs neither. An explicit `sequence` overrides it and exists for tests only.
+    """
 
     def __init__(
         self,
@@ -95,21 +109,27 @@ class SequentialGraph:
         ports: Ports,
         limits: RunLimits,
         admission: RunAdmission,
-        sequence: Sequence[str],
+        sequence: Sequence[str] | None = None,
     ) -> None:
         self._ports = ports
         self._limits = limits
         self._admission = admission
-        self._sequence = tuple(sequence)
+        self._sequence = None if sequence is None else tuple(sequence)
+
+    def sequence_of(self, state: SupervisorState) -> tuple[str, ...]:
+        return self._sequence if self._sequence is not None else sequence_for(state.plan)
 
     def invoke(self, state: SupervisorState) -> SupervisorState:
         with self._admission.slot():
             deadline = self._ports.monotonic() + self._limits.run_timeout_s
             # The graph's env-sourced limits win: an incoming state cannot widen a bound.
             state = state.advance(status=RunStatus.RUNNING, limits=self._limits)
-            self._ports.logger.info("graph.run_started", **state.log_fields())
+            sequence = self.sequence_of(state)
+            self._ports.logger.info(
+                "graph.run_started", node_count=len(sequence), **state.log_fields()
+            )
 
-            for name in self._sequence:
+            for name in sequence:
                 self._check_bounds(state, deadline)
                 result = self._run_node(name, state, deadline)
                 state = result.state
@@ -182,19 +202,48 @@ class SequentialGraph:
         )
 
 
-def default_sequence() -> tuple[str, ...]:
-    """The five plan steps, with the three structural nodes the plan cannot select or remove.
+def _expand(steps: Sequence[WorkflowStep]) -> tuple[str, ...]:
+    """Insert the structural nodes a plan can neither select nor remove, then the review gate.
 
-    Query resolution plus refinement search, then section-evidence assignment, are inserted before
-    rendering; the review gate terminates the run.
+    Query resolution plus the refinement search, then section-evidence assignment, go immediately
+    before the first node that *consumes* a per-section assignment: `write_sections` where the
+    Editor runs, `render_report` otherwise. Without them `EvidencePack.for_section()` falls back
+    to the whole ranked pack and every section cites everything.
     """
+    selected = tuple(steps)
+    anchor = (
+        WorkflowStep.WRITE_SECTIONS
+        if WorkflowStep.WRITE_SECTIONS in selected
+        else WorkflowStep.RENDER_REPORT
+    )
     ordered: list[str] = []
-    for step in CANONICAL_STEPS:
-        if step is WorkflowStep.RENDER_REPORT:
+    for step in selected:
+        if step is anchor:
             ordered.extend((REFINE_SECTION_EVIDENCE, PLAN_SECTION_EVIDENCE))
         ordered.append(step.value)
+    # Terminal and structural: the gate is not a step, so no plan can drop it.
     ordered.append(REVIEW_GATE)
     return tuple(ordered)
+
+
+def sequence_for(plan: WorkflowPlan) -> tuple[str, ...]:
+    """The node sequence a plan executes. The plan selects; it never extends.
+
+    Every name returned is a key of `NODE_REGISTRY` because `plan.steps` is a closed enum
+    validated against its own workflow, so a plan cannot name a node — or a tool — that does not
+    exist. Asserted below rather than assumed: a registry gap is a deployment fault, not a
+    silently shorter run.
+    """
+    sequence = _expand(plan.steps)
+    missing = [name for name in sequence if name not in NODE_REGISTRY]
+    if missing:
+        raise PlanValidationError("plan_step_has_no_node")
+    return sequence
+
+
+def default_sequence() -> tuple[str, ...]:
+    """The baseline workflow's sequence: its five steps plus the three structural nodes."""
+    return _expand(CANONICAL_STEPS)
 
 
 def resolve_engine(engine: GraphEngine | None = None) -> GraphEngine:
@@ -211,8 +260,8 @@ def build_graph(
     admission: RunAdmission | None = None,
     sequence: Sequence[str] | None = None,
 ) -> CompiledGraph:
-    """Wire analyse_subject -> retrieve -> profile_evidence -> select_structure -> render_report,
-    then the review gate."""
+    """Compile the runner. The node order comes from the plan at `invoke()` unless `sequence` is
+    given, which is a test seam: in production the Decision Maker's plan decides what runs."""
     resolved = resolve_engine(engine)
     effective = limits or RunLimits.from_env()
 
@@ -228,5 +277,6 @@ def build_graph(
         ports=ports,
         limits=effective,
         admission=admission or RunAdmission(effective.max_concurrent_runs),
-        sequence=sequence or default_sequence(),
+        # None, not default_sequence(): leaving it unset is what lets the plan decide.
+        sequence=sequence,
     )

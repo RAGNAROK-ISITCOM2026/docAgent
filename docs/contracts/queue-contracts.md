@@ -45,7 +45,7 @@ unreviewed result is not exportable, and the queue carries the pointer, not the 
 
 **`privacy.erasure.json` has no implied success.** A store absent from `stores` is an *incomplete*
 erasure. Each entry needs its own `action`, `state` and `proof_count`, and `proof_count` other
-than `0` is a failure. The store enum must enumerate every store in `db/schema/erasure.md`:
+than `0` is a failure. The store enum must enumerate every store in `packages/db/schema/erasure.md`:
 `postgres`, `postgres-audit`, `objects-documents`, `objects-quarantine`, `objects-exports`,
 `qdrant`, `redis`, `rabbitmq`, `checkpoints`, `worker-temp`, `logs-traces`, `identity`, `backups`,
 `provider`, `exported-copies`.

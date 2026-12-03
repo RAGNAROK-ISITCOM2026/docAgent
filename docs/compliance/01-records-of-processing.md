@@ -139,6 +139,6 @@ Any of these invalidates the current record until it is updated:
 - [`03-art28-agreement-checklist.md`](03-art28-agreement-checklist.md) — the processor contract.
 - [`04-legal-basis-register.md`](04-legal-basis-register.md) — basis and purpose per document type.
 - [`09-retention.md`](09-retention.md), [`10-erasure.md`](10-erasure.md) — durations and deletion.
-- `db/schema/retention.md`, `db/schema/erasure.md` — the engineering registers these rows must
+- `packages/db/schema/retention.md`, `packages/db/schema/erasure.md` — the engineering registers these rows must
   agree with.
 - [`../spec-index.md`](../spec-index.md) — `08A-A`, `08A-B`, `08A-K`.

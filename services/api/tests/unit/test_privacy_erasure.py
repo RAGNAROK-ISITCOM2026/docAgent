@@ -150,13 +150,16 @@ def test_document_scope_requires_a_document_id() -> None:
         )
 
 
-def test_access_request_has_no_store_checklist_and_does_not_block() -> None:
+def test_access_request_has_a_real_checklist_and_does_not_block_the_subject() -> None:
+    """Art. 15 reaches real stores, and a read-only right never blocks the subject's own access."""
     state = open_request(
         RightsRequest(kind=RightsKind.ACCESS, scope=RightsScope.SUBJECT, subject_ref="subj-1"),
         request_id="req-2",
         now=NOW,
     )
-    assert state.stores == () and not recompute(state).access_blocked
+    assert state.stores != ()
+    assert state.state is RequestState.OPEN
+    assert not state.access_blocked and not recompute(state).access_blocked
 
 
 def test_deadline_is_one_month_and_overdue_is_detected() -> None:

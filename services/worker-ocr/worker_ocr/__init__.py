@@ -15,6 +15,7 @@ from .errors import (
     JobContractError,
     ModelRefNotLocalError,
     OcrEngineUnavailableError,
+    OcrLanguageUnavailableError,
     OcrWorkerError,
     PageBudgetExceededError,
     ProvenanceMismatchError,
@@ -60,7 +61,14 @@ from .ocr import (
     require_local_model_ref,
 )
 from .pipeline import PipelineDeps, PipelineMetrics, PipelineResult, run_pipeline
-from .ports import ConsumerPort, ObjectHead, ObjectStorePort, OcrCallbackPort, QueueMessage
+from .ports import (
+    ConsumerPort,
+    ObjectHead,
+    ObjectStorePort,
+    OcrCallbackPort,
+    QueueMessage,
+    StoredObject,
+)
 from .review import PageReview, ReviewThresholds, assess_page, make_assessor
 from .textnorm import Script, match_key, normalise_arabic_for_matching
 from .validation import (
@@ -108,6 +116,7 @@ __all__ = [
     "OcrEnginePort",
     "OcrEngineUnavailableError",
     "OcrJob",
+    "OcrLanguageUnavailableError",
     "OcrPageResult",
     "OcrProfile",
     "OcrStatus",
@@ -136,6 +145,7 @@ __all__ = [
     "SourceRef",
     "SourceRejectedError",
     "StderrJsonLogger",
+    "StoredObject",
     "TextSource",
     "ValidationLimits",
     "ValidationVerdict",

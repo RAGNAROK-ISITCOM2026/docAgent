@@ -25,7 +25,7 @@ from conftest import (
 from worker_ocr.errors import WorkerConfigError
 from worker_ocr.ir import OcrStatus
 from worker_ocr.pipeline import PipelineDeps
-from worker_ocr.ports import ObjectHead, OcrCallbackPort, QueueMessage
+from worker_ocr.ports import ObjectHead, OcrCallbackPort, QueueMessage, StoredObject
 from worker_ocr.validation import ValidationLimits
 from worker_ocr.worker import (
     DEFAULT_HEARTBEAT_PATH,
@@ -293,7 +293,7 @@ def test_an_unexpected_error_is_reported_as_a_code_only(tmp_path: Path) -> None:
 
         def put_json(
             self, object_ref: str, payload: Mapping[str, object], *, tenant_id: TenantId
-        ) -> str:
+        ) -> StoredObject:
             raise RuntimeError
 
     logger = FakeLogger()
@@ -310,8 +310,12 @@ def test_the_api_callback_receives_counts_and_refs(tmp_path: Path) -> None:
     assert len(callback.payloads) == 1
     payload = callback.payloads[0]["payload"]
     assert isinstance(payload, Mapping)
-    assert payload["status"] == "ready"
+    assert payload["status"] == "succeeded"
     assert payload["ir_object_ref"] == "ir/doc-1/ver-1.json"
+    # The ref alone was the defect: `document_versions_ready_needs_ir` wants both, so a callback
+    # carrying only the ref could never let a successful extraction mark its version ready.
+    assert isinstance(payload["ir_sha256"], str)
+    assert payload["ir_sha256"].startswith("sha256:")
 
 
 def test_a_failing_callback_does_not_fail_the_job(tmp_path: Path) -> None:

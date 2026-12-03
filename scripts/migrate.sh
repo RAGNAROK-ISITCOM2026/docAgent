@@ -11,7 +11,7 @@ SCRIPT_NAME="$(basename "$0")"
 SCRIPT_VERSION="1"
 
 REPO_ROOT=""
-MIGRATIONS_DIR="db/migrations"
+MIGRATIONS_DIR="packages/db/migrations"
 JSON_OUTPUT=false
 TARGET=""
 CONFIRMED=false
@@ -43,7 +43,7 @@ Options:
   --i-understand-production   Additionally required when --target production.
   --plan                      Print the plan and exit 0 without applying anything.
   --json                      Emit a machine-readable result on stdout (progress to stderr).
-  --migrations-dir D          Migration root (default: db/migrations).
+  --migrations-dir D          Migration root (default: packages/db/migrations).
   --repo-root DIR             Repository root (default: the parent of scripts/).
 
 Order of operations

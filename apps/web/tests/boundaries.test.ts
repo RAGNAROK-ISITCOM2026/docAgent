@@ -8,10 +8,22 @@ import { readFileSync } from "node:fs";
 
 const ROOT = new URL("../", import.meta.url);
 
+/**
+ * Application source: everything the Next build can reach, and therefore everything that could
+ * put a value into a server runtime or a client bundle. The exclusions are the toolchain's own
+ * files, which no build ever includes — `tests/` and `e2e/` run under `bun test` and
+ * `playwright test` respectively, and `playwright.config.ts` only configures the latter.
+ *
+ * This is a deny list, not an allow list, on purpose: a new application directory is scanned by
+ * default. An allow list would have let new code join the tree without ever being audited.
+ * `next.config.ts` stays IN — it shapes the bundle and could hand a value to the browser.
+ */
+const NOT_APPLICATION_SOURCE = ["node_modules/", "tests/", "e2e/", "playwright.config.ts"];
+
 async function sources(pattern = "**/*.{ts,tsx}"): Promise<string[]> {
   const found: string[] = [];
   for await (const file of new Bun.Glob(pattern).scan({ cwd: Bun.fileURLToPath(ROOT) })) {
-    if (file.startsWith("node_modules") || file.startsWith("tests/")) continue;
+    if (NOT_APPLICATION_SOURCE.some((prefix) => file.startsWith(prefix))) continue;
     found.push(file);
   }
   return found;
@@ -34,6 +46,19 @@ describe("no secret reaches the browser", () => {
   test("the source tree was actually scanned", async () => {
     const files = await sources();
     expect(files.length).toBeGreaterThan(50);
+  });
+
+  test("the scan still covers every file that can reach a runtime or a bundle", async () => {
+    // Pins the deny list from being widened into a blanket exemption: these four are exactly
+    // the places a secret would be read, and the route group and the design system are where
+    // the bundle is built. If one of them stops being scanned, the gate below is theatre.
+    const files = await sources();
+    for (const required of ["middleware.ts", "next.config.ts", "lib/env.ts", "lib/session.ts"]) {
+      expect(files).toContain(required);
+    }
+    for (const root of ["app/", "components/", "lib/", "ds/", "hooks/"]) {
+      expect(files.filter((file) => file.startsWith(root)).length).toBeGreaterThan(0);
+    }
   });
 
   test("process.env is read in lib/env.ts and nowhere else", async () => {

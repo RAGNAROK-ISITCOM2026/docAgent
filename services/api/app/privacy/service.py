@@ -16,7 +16,22 @@ from docagent_shared import CorpusBlockedError, RequestContext, Sensitivity
 from ..core.logging import StructuredLogger
 from ..errors import NotFound
 from ..policy import Action, Role, require_permission, require_roles, require_scoped
-from .rights import assert_complete, open_request, recompute
+from .legal_basis import (
+    CorpusDocumentTypePort,
+    LegalBasisEntry,
+    LegalBasisRegistry,
+    Purpose,
+    legal_basis_satisfied,
+    resolve_basis,
+    resolve_document_type,
+)
+from .rights import (
+    RestrictionEffects,
+    assert_complete,
+    open_request,
+    recompute,
+    restriction_effects,
+)
 from .schemas import RightsRequest, RightsRequestState
 
 _log = StructuredLogger()
@@ -30,14 +45,15 @@ class RightsRepository(Protocol):
     async def save(self, *, tenant_id: str, state: RightsRequestState) -> None: ...
 
 
-class LegalBasisRegistry(Protocol):
-    def has_basis(self, tenant_id: str, document_type: str) -> bool: ...
-
-
 def assert_basis_present(
     registry: LegalBasisRegistry, *, tenant_id: str, document_type: str
 ) -> None:
-    """No legal basis and purpose -> the corpus stays blocked in quarantine."""
+    """No legal basis and purpose -> the corpus stays blocked in quarantine.
+
+    The coarse half of the gate: has this tenant registered *anything* for this document type?
+    `assert_upload_allowed` calls it first so a tenant that has registered nothing is refused with
+    `no_legal_basis` rather than with the narrower "that reference does not resolve".
+    """
     if not registry.has_basis(tenant_id, document_type):
         _log.security("privacy.access.blocked", reason_code="no_legal_basis", kind=document_type)
         raise CorpusBlockedError(
@@ -45,6 +61,134 @@ def assert_basis_present(
             tenant_id=tenant_id,
             reason_code="no_legal_basis",
         )
+
+
+def assert_upload_allowed(
+    registry: LegalBasisRegistry,
+    *,
+    tenant_id: str,
+    document_type: str,
+    basis_ref: str | None,
+    purpose: Purpose = Purpose.ANALYSIS,
+    now: datetime,
+) -> LegalBasisEntry:
+    """**The corpus gate.** Call this on the upload path before a document leaves quarantine.
+
+    Two questions, both fail-closed: does this tenant have a registered basis for this document
+    type at all, and does the reference the uploader quoted resolve to an active entry covering
+    this purpose? Raises `corpus_blocked` otherwise, which is what "no legal basis and purpose ->
+    corpus blocked" means when it is in force rather than written down.
+
+    `documents.quarantine.evaluate_gate` wants a boolean instead of an exception; use
+    `legal_basis_present` below for that call site.
+    """
+    assert_basis_present(registry, tenant_id=tenant_id, document_type=document_type)
+    return resolve_basis(
+        registry,
+        tenant_id=tenant_id,
+        document_type=document_type,
+        basis_ref=basis_ref,
+        purpose=purpose,
+        now=now,
+    )
+
+
+def legal_basis_present(
+    registry: LegalBasisRegistry,
+    *,
+    tenant_id: str,
+    document_type: str,
+    basis_ref: str | None,
+    purpose: Purpose = Purpose.ANALYSIS,
+    now: datetime,
+) -> bool:
+    """Replaces `legal_basis_present=bool(legal_basis_ref)` in `documents/router.py`.
+
+    Same shape as the boolean it replaces, so the call site stays one argument wide - but the
+    answer now comes from the register instead of from the client.
+    """
+    return legal_basis_satisfied(
+        registry,
+        tenant_id=tenant_id,
+        document_type=document_type,
+        basis_ref=basis_ref,
+        purpose=purpose,
+        now=now,
+    )
+
+
+async def corpus_upload_allowed(
+    registry: LegalBasisRegistry,
+    corpus_types: CorpusDocumentTypePort,
+    *,
+    tenant_id: str,
+    corpus_id: str,
+    basis_ref: str | None,
+    purpose: Purpose = Purpose.ANALYSIS,
+    now: datetime,
+) -> LegalBasisEntry:
+    """**The corpus gate for the upload route** — one call, `corpus_id` in, blocked or allowed out.
+
+    Resolves the corpus to its document type server-side (the client never selects the basis that
+    gates it), then runs the full gate. Raises `corpus_blocked` on any failure.
+    """
+    document_type = await resolve_document_type(
+        corpus_types, tenant_id=tenant_id, corpus_id=corpus_id
+    )
+    return assert_upload_allowed(
+        registry,
+        tenant_id=tenant_id,
+        document_type=document_type,
+        basis_ref=basis_ref,
+        purpose=purpose,
+        now=now,
+    )
+
+
+async def corpus_legal_basis_present(
+    registry: LegalBasisRegistry,
+    corpus_types: CorpusDocumentTypePort,
+    *,
+    tenant_id: str,
+    corpus_id: str,
+    basis_ref: str | None,
+    purpose: Purpose = Purpose.ANALYSIS,
+    now: datetime,
+) -> bool:
+    """The boolean form, for `documents.quarantine.evaluate_gate`'s `legal_basis_present`.
+
+    Drop-in replacement for `bool(legal_basis_ref)` in `documents/router.py`: one await, one
+    boolean, and the answer now comes from the register instead of from the uploader.
+    """
+    try:
+        await corpus_upload_allowed(
+            registry,
+            corpus_types,
+            tenant_id=tenant_id,
+            corpus_id=corpus_id,
+            basis_ref=basis_ref,
+            purpose=purpose,
+            now=now,
+        )
+    except CorpusBlockedError:
+        return False
+    return True
+
+
+async def restriction_for_object(
+    *,
+    tenant_id: str,
+    document_id: str,
+    repository: RightsRepository,
+) -> RestrictionEffects:
+    """The ACL overlay for one object, derived from its open rights requests.
+
+    `policy.acl` honours `access_blocked` and `frozen`; this is where the values come from. Pass
+    the result to `policy.acl.with_privacy_flags` when an `AclRecord` is assembled, or the art. 18
+    restriction is a flag nobody sets.
+    """
+    states = await repository.list(filters={"tenant_id": tenant_id, "document_id": document_id})
+    return restriction_effects(tuple(states))
 
 
 def allowed_provider_scope(sensitivity: object, *, external_authorised: bool) -> str:
@@ -112,12 +256,19 @@ async def close_if_proven(
 
 
 __all__ = [
+    "CorpusDocumentTypePort",
     "LegalBasisRegistry",
+    "Purpose",
     "RightsRepository",
     "allowed_provider_scope",
     "assert_basis_present",
+    "assert_upload_allowed",
     "close_if_proven",
+    "corpus_legal_basis_present",
+    "corpus_upload_allowed",
+    "legal_basis_present",
     "list_rights_requests",
     "open_rights_request",
     "read_rights_request",
+    "restriction_for_object",
 ]

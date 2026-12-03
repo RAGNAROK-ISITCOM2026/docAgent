@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Scaffold one Alembic migration carrying every declaration db/migrations/README.md requires.
-# Writes exactly one new file under db/migrations/versions/ and never touches a database.
+# Scaffold one Alembic migration carrying every declaration packages/db/migrations/README.md requires.
+# Writes exactly one new file under packages/db/migrations/versions/ and never touches a database.
 #
 # The scaffold is deliberately unusable until a human fills it in: every declaration starts
 # as a literal TODO(...) marker that scripts/migrate-check.sh rejects. A migration that adds
@@ -11,7 +11,7 @@ set -Eeuo pipefail
 SCRIPT_NAME="$(basename "$0")"
 
 REPO_ROOT=""
-MIGRATIONS_DIR="db/migrations"
+MIGRATIONS_DIR="packages/db/migrations"
 SLUG=""
 PERSONAL_DATA="undecided"
 PHASE=""
@@ -37,23 +37,23 @@ Options:
   --no-personal-data   The change adds no personal data. Pre-fills 'Personal data: NO'.
   --phase P            Expand/contract phase: expand | backfill | contract | none.
   --dry-run            Print the scaffold on stdout and write nothing.
-  --migrations-dir D   Migration root (default: db/migrations).
+  --migrations-dir D   Migration root (default: packages/db/migrations).
   --repo-root DIR      Repository root (default: the parent of scripts/).
 
 Without --personal-data or --no-personal-data the declaration is left as
 TODO(personal-data): the author has to decide explicitly. Unknown sensitivity is treated as
 sensitive, so "I forgot to say" must not pass as "no personal data".
 
-What the scaffold declares (db/migrations/README.md section 3)
+What the scaffold declares (packages/db/migrations/README.md section 3)
   Purpose · Tables and columns · Personal data · Retention · Erasure · Tenant isolation ·
   Expand/contract phase · Rollback plan.
 
 After scaffolding you must
   1. replace every TODO(...) marker;
-  2. for a personal-data column, add its row to db/schema/retention.md AND
-     db/schema/erasure.md in THIS change, each citing the revision id - the citation is
+  2. for a personal-data column, add its row to packages/db/schema/retention.md AND
+     packages/db/schema/erasure.md in THIS change, each citing the revision id - the citation is
      what migrate-check.sh verifies;
-  3. fill a rollback plan from db/migrations/rollback/plan-template.md;
+  3. fill a rollback plan from packages/db/migrations/rollback/plan-template.md;
   4. run scripts/migrate-check.sh --offline and get a green result.
 
 Exit codes
@@ -185,13 +185,13 @@ case "$PERSONAL_DATA" in
     PD_VALUE="YES"
     RETENTION_BODY="$(cat <<'BODY'
     TODO(retention): one line per personal-data column, exactly as added to
-      db/schema/retention.md in THIS change, citing this revision id:
+      packages/db/schema/retention.md in THIS change, citing this revision id:
         <table>.<column> -> <duration> -> <end-of-life action>
 BODY
 )"
     ERASURE_BODY="$(cat <<'BODY'
     TODO(erasure): one line per personal-data column, exactly as added to
-      db/schema/erasure.md in THIS change, citing this revision id:
+      packages/db/schema/erasure.md in THIS change, citing this revision id:
         <table>.<column> -> <erasure action> -> <verification query>
 BODY
 )"
@@ -206,14 +206,14 @@ BODY
       treated as Sensitive, so an unanswered question is not a NO."
     RETENTION_BODY="$(cat <<'BODY'
     TODO(retention): if any column above holds personal data, add its row to
-      db/schema/retention.md in THIS change (citing this revision id) and repeat it here:
+      packages/db/schema/retention.md in THIS change (citing this revision id) and repeat it here:
         <table>.<column> -> <duration> -> <end-of-life action>
       Otherwise write: Not applicable.
 BODY
 )"
     ERASURE_BODY="$(cat <<'BODY'
     TODO(erasure): if any column above holds personal data, add its row to
-      db/schema/erasure.md in THIS change (citing this revision id) and repeat it here:
+      packages/db/schema/erasure.md in THIS change (citing this revision id) and repeat it here:
         <table>.<column> -> <erasure action> -> <verification query>
       Otherwise write: Not applicable.
 BODY
@@ -250,7 +250,7 @@ ${ERASURE_BODY}
     Expand/contract phase: ${PHASE_VALUE}
 
     Rollback plan: TODO(rollback): the authoritative recovery path, from
-      db/migrations/rollback/plan-template.md. A compensating migration, a restore plus
+      packages/db/migrations/rollback/plan-template.md. A compensating migration, a restore plus
       erasure replay, or a documented acceptance that the change is irreversible.
       "We can downgrade" is not a plan if the downgrade drops data.
 
@@ -311,13 +311,13 @@ log ""
 log "Next, in THIS change:"
 log "  1. replace every TODO(...) marker in the file;"
 if [[ "$PERSONAL_DATA" != "no" ]]; then
-  log "  2. for each personal-data column, add a row to db/schema/retention.md and"
-  log "     db/schema/erasure.md, each citing the revision id '${REVISION}';"
+  log "  2. for each personal-data column, add a row to packages/db/schema/retention.md and"
+  log "     packages/db/schema/erasure.md, each citing the revision id '${REVISION}';"
 else
   log "  2. no personal data declared - if that changes, the retention and erasure rows"
   log "     land in the same change, citing '${REVISION}';"
 fi
-log "  3. fill the rollback plan from db/migrations/rollback/plan-template.md;"
+log "  3. fill the rollback plan from packages/db/migrations/rollback/plan-template.md;"
 log "  4. extend the inter-tenant leak test for any new read path;"
 log "  5. run: scripts/migrate-check.sh --offline"
 printf '%s\n' "$TARGET"

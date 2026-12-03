@@ -39,7 +39,8 @@ policy/
   decisions.py             # allow/deny result object with reason code for audit
   dependencies.py          # FastAPI dependencies: require_permission, require_document_access
   postfilter.py            # re-check of assembled results before they leave the process
-  quotas.py                # per-tenant/per-user quota and budget policy
+  quotas.py                # per-tenant/per-user quota and budget policy (the predicate)
+  usage.py                 # the quota usage counter: window, port, fail-closed on outage
   breakglass.py            # time-boxed platform_admin exception, tenant-authorized, logged
   audit.py                 # authorization audit events (decision, reason, correlation_id)
   router.py                # /api/v1/admin/roles, /acl, /quotas (tenant_admin only)
@@ -87,6 +88,15 @@ A decision object, for illustration only:
 ## 4. Implementation plan
 
 > **Status (this change)** — implemented: `permissions.py` (role -> action matrix as data),
+> `acl.py` now also exposes `with_privacy_flags`, the setter that `AclRecord.access_blocked` and
+> `.frozen` never had: `privacy.rights.restriction_effects` derives the two flags from an object's
+> open rights requests and the overlay stamps them on before `evaluate` runs. It is **monotonic** —
+> it only ever adds a restriction — so two independent sources of a denial cannot cancel out.
+> Steps 3a and 3b of the predicate are therefore reachable for the first time, proved by
+> `tests/unit/test_privacy_restriction_acl.py` (12 tests, including that a `tenant_admin` is
+> refused a restricted document). **Still open:** the `AclRecord` assembly in `composition.py`
+> does not yet call it, so the effect is reachable from a test and not yet from a request.
+>
 > `acl.py` (the canonical predicate plus `postfilter`), `acl_versions.py` (the per-tenant ACL
 > version registry behind an `AclVersionStore` port, with the bump, the cache invalidation and the
 > server-side freshness check), `tenant.py` (structural scoping, now also asserted statically by
@@ -111,13 +121,19 @@ A decision object, for illustration only:
       version.
 - [x] Quotas: documents/day, pages/day, max file size, max pages, max run duration, max LLM tokens
       and cost per tenant per period; `429` with `Retry-After` on exhaustion.
-      *Scope of this tick (measured 2026-12-03):* the predicate, the policy table and the `429` +
+      *Scope of this tick (re-measured 2026-12-03):* the predicate, the policy table and the `429` +
       `Retry-After` envelope are implemented and tested (`quotas.py`, `factory.py:62`,
       `test_quotas_backpressure.py`), and the per-file caps genuinely bind because they read real
-      byte and page counts. The **per-period** quotas cannot yet trip: `jobs/router.py:74,156`
-      pass `used=0` and no counter exists anywhere in the unit (no Redis `INCR`), so
-      `used + requested <= limit` is always true. Wiring the counter is `../jobs`/`../core`'s
-      responsibility and is tracked as a P0 gap there — but until it lands, no daily quota binds.
+      byte and page counts. The **counter** that the per-period quotas were missing now exists —
+      `usage.py`, proved by `test_quota_usage_counter.py` (12 tests): a fixed window in the key so
+      expiry is structural, increment-then-roll-back so two concurrent requests cannot both spend
+      the last unit, a tenant-scoped key with no `user_id` in it, a `MAX_RESERVATION` ceiling, and
+      **fail closed** — an unavailable counter raises `quota_exceeded` with
+      `reason_code=usage_counter_unavailable`, because an uncounted quota is an unlimited one.
+      **What is still open:** `jobs/router.py:74,156` still pass `used=0`, and no Redis adapter
+      implements `UsageCounterPort` (`InMemoryUsageCounter` is provisional and single-process).
+      Those two call sites belong to `../jobs`/`../core`; until they change, **no daily quota
+      binds in a deployed system**, whatever the policy table says.
 - [x] Inter-tenant leak test suite: for each of read, search, retrieval, export, approval and
       events, assert tenant B cannot reach tenant A's object by id, by filter, or by error message.
 - [x] Re-authorize at approval time, not at suggestion time.

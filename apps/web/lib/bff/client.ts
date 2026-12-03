@@ -1,6 +1,6 @@
 import "../server-only";
 import { BFF_MAX_RETRIES, BFF_TIMEOUT_MS, BFF_UPLOAD_TIMEOUT_MS, apiInternalUrl } from "../env";
-import { outboundIdentity } from "./headers";
+import { outboundIdentity, writeIdempotencyKey } from "./headers";
 import { toSafeError, type SafeError } from "./errors";
 import type { Session } from "../session";
 
@@ -11,14 +11,29 @@ export type Result<T> = Ok<T> | Err;
 type Call = {
   readonly session: Session;
   readonly path: string;
-  readonly method?: "GET" | "POST";
+  /**
+   * `PUT` and `DELETE` exist for the admin routes only. The contract is explicit that they need
+   * no `Idempotency-Key` — the caller names the resource, so the outcome is the same however
+   * many times the request arrives — which is why the header below stays `POST`-only.
+   */
+  readonly method?: "GET" | "POST" | "PUT" | "DELETE";
   readonly query?: URLSearchParams;
   readonly json?: unknown;
   readonly body?: BodyInit;
   readonly contentType?: string;
   readonly timeoutMs?: number;
-  /** Retry is safe for a GET, and for a POST that carries an idempotency key. */
+  /**
+   * Retry is safe for a GET, and for a POST that carries an idempotency key. It is NOT assumed
+   * for `PUT`/`DELETE`: a provider activation writes an audit row naming who confirmed and
+   * when, so a replayed write is a second entry in that journal. Idempotent *in effect* is not
+   * the same as safe to replay, so the default stays closed and a caller has to opt in.
+   */
   readonly idempotent?: boolean;
+  /**
+   * Surface-supplied idempotency key. Not forwarded as given: it is one input to the header
+   * derived in `writeIdempotencyKey`. Omit it and the key is derived from the body instead.
+   */
+  readonly clientKey?: unknown;
 };
 
 /** The upstream path must be one this app declares. A caller-shaped path is not accepted. */
@@ -69,6 +84,26 @@ export async function call<T>(options: Call): Promise<Result<T>> {
     body = options.body;
   }
 
+  // Set here rather than in each handler so a write route cannot forget it — the API refuses
+  // `POST /jobs`, `POST /exports` and `POST /privacy/rights-requests` outright without it.
+  //
+  // Only when there is deterministic material: a multipart upload has no canonical form this
+  // layer could hash without buffering the file, which it must not do. Deriving from the route
+  // alone would give every upload by one user the same key, so the second would replay the
+  // first. The upload endpoint is not key-gated upstream; if it ever becomes so, it has to pass
+  // a `clientKey` rather than inherit a constant.
+  if (method === "POST" && (options.json !== undefined || options.clientKey !== undefined)) {
+    headers.set(
+      "Idempotency-Key",
+      writeIdempotencyKey({
+        session: options.session,
+        route: `${method} ${options.path}`,
+        payload: options.json,
+        clientKey: options.clientKey,
+      }),
+    );
+  }
+
   let lastStatus = 503;
   for (let attempt = 0; attempt <= retries; attempt += 1) {
     try {
@@ -113,6 +148,55 @@ export function upload<T>(options: Omit<Call, "method" | "timeoutMs">): Promise<
  * Opens the upstream AG-UI stream and hands the body back untouched. The route handler returns
  * immediately with a streaming response: the handler holds no buffer and does no work per event.
  */
+/**
+ * Opens a rendered export artefact and hands the body back untouched.
+ *
+ * The body is never read here: a PDF or a DOCX is document content, and buffering one into the
+ * route handler would both hold the whole file in the web process and put document bytes
+ * somewhere this app has no business keeping them. The caller gets the stream and the upstream's
+ * own `Content-Type`, which it must validate against its own allowlist before echoing — this
+ * function deliberately does not decide what media types are acceptable, because that is a
+ * response-header decision and belongs with the handler that writes the headers.
+ *
+ * `status` is returned on the success path too, so the handler can tell 200 from a 409 the API
+ * uses for "still rendering" without guessing from an empty body.
+ */
+export async function openArtifact(
+  session: Session,
+  path: string,
+  accept: readonly string[],
+  signal?: AbortSignal,
+): Promise<
+  | { ok: true; status: number; contentType: string | null; body: ReadableStream<Uint8Array> }
+  | Err
+> {
+  const headers = outboundIdentity(session);
+  headers.set("Accept", accept.join(", "));
+  try {
+    const response = await fetch(upstreamUrl(path), {
+      method: "GET",
+      headers,
+      cache: "no-store",
+      redirect: "error",
+      ...(signal ? { signal } : {}),
+    });
+    if (!response.ok || response.body === null) {
+      return {
+        ok: false,
+        error: toSafeError(response.status, await readJson(response), session.correlationId),
+      };
+    }
+    return {
+      ok: true,
+      status: response.status,
+      contentType: response.headers.get("content-type"),
+      body: response.body,
+    };
+  } catch {
+    return { ok: false, error: toSafeError(503, null, session.correlationId) };
+  }
+}
+
 export async function openEventStream(
   session: Session,
   path: string,

@@ -227,25 +227,30 @@ def run_agent(
             output = step(run_ctx)
         except NON_RETRYABLE as error:
             # Deterministic refusal or invariant breach: surface it, do not retry it.
+            # The loop's attempt OVERRIDES the preamble's rather than being passed beside it:
+            # the preamble already carries the invocation's plan-level attempt, so a second
+            # keyword would be a duplicate argument and lose the refusal to a TypeError.
             logger.error(
                 "agent.refused",
-                **preamble,
-                attempt=attempt,
+                **(preamble | {"attempt": attempt}),
                 error_code=getattr(error, "code", "agent_error"),
             )
             raise
         except ToolTimeoutError as error:
             last_error = error
             retries += 1
-            logger.warn("agent.retry", **preamble, attempt=attempt, error_code=error.code)
+            logger.warn(
+                "agent.retry",
+                **(preamble | {"attempt": attempt}),
+                error_code=error.code,
+            )
             continue
         except retry_on as error:
             last_error = error
             retries += 1
             logger.warn(
                 "agent.retry",
-                **preamble,
-                attempt=attempt,
+                **(preamble | {"attempt": attempt}),
                 retries=retries,
                 error_code=getattr(error, "code", type(error).__name__),
             )

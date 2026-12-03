@@ -15,7 +15,8 @@ import type { Document, DocumentVersion, Report, Run } from "@/lib/contracts";
 
 export const dynamic = "force-dynamic";
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// Opaque run id, per ADR 0019; still validated, so the value cannot be shaped into a path.
+const RUN_ID = /^[A-Za-z0-9_.:-]{1,64}$/;
 
 /**
  * The reader: the document in the measure, what the agents did to it in the margin.
@@ -41,7 +42,7 @@ export default async function DocumentPage({
   const viewer = await serverViewer();
 
   const rawRun = query["run"];
-  const runId = typeof rawRun === "string" && UUID.test(rawRun) ? rawRun : null;
+  const runId = typeof rawRun === "string" && RUN_ID.test(rawRun) ? rawRun : null;
 
   const path = `/documents/${encodeURIComponent(documentId)}`;
   const [document, versions, run, report] = await Promise.all([
@@ -233,9 +234,30 @@ export default async function DocumentPage({
             )}
           </section>
 
-          <p>
+          {/* The two document-scoped surfaces. The Editor carries `?run=` forward when this
+              reader was opened against a run, because it cannot resolve one itself — `Job` has
+              no `document_id` and `/jobs` takes no filter, so a guessed run would be presented
+              as this document's state. Without one the Editor says how to name a run rather
+              than rendering an empty diff. */}
+          <p className="page-actions">
             <Link className="dga-button dga-button--ghost press" href="/workspace">
               {t("app.nav.workspace")}
+            </Link>
+            <Link
+              className="dga-button dga-button--ghost press"
+              href={`/analysis/${encodeURIComponent(documentId)}`}
+            >
+              {t("analysis.open")}
+            </Link>
+            <Link
+              className="dga-button dga-button--ghost press"
+              href={
+                runId === null
+                  ? `/editor/${encodeURIComponent(documentId)}`
+                  : `/editor/${encodeURIComponent(documentId)}?run=${encodeURIComponent(runId)}`
+              }
+            >
+              {t("editor.open")}
             </Link>
           </p>
         </div>

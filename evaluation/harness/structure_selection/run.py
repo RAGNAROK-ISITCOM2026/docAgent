@@ -288,6 +288,26 @@ def render(report: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def run() -> dict[str, Any]:
+    """Execute the suite and return the result record. The same entry point as the other three.
+
+    Factored out of `main` so this suite satisfies the interface
+    `tests/test_constraints.py::SUITE_MODULES` asserts for every suite -- `run` and a JSON CLI.
+    It was the ONLY one of the four without a `run()`, which is why it was excluded from the
+    offline and determinism checks; the exclusion was an interface gap, not a property of the
+    suite, and it meant 333 lines plus 268 of fixtures were never checked for a forbidden import
+    or for determinism.
+
+    Takes no arguments, unlike the other three: the fixtures are the dataset here, compiled into
+    `fixtures.py` rather than read from `datasets/`, so there is no path to pass. `ImportError`
+    propagates -- a suite that cannot run emits no numbers, and `main` turns that into exit 2.
+    """
+    api = _load_entry_points()
+    profile = _neutral_profile(api)
+    outcomes = [evaluate(case, api, profile) for case in CASES]
+    return summarise(outcomes, api)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Structure-selection quality suite.")
     parser.add_argument(
@@ -302,15 +322,12 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        api = _load_entry_points()
+        report = run()
     except ImportError as error:
         # No numbers are emitted for a suite that could not run.
         print(f"{SUITE_ID}: COULD NOT RUN - {error}", file=sys.stderr)
         return 2
 
-    profile = _neutral_profile(api)
-    outcomes = [evaluate(case, api, profile) for case in CASES]
-    report = summarise(outcomes, api)
     print(render(report))
 
     if args.json:

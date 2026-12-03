@@ -135,8 +135,8 @@ Logs and traces are already a store in their own right: the retention table give
 the erasure table records that **no content is stored** and that pseudonymised identifiers are deleted
 at term — *"Logs et traces — aucun contenu stocké ; identifiants pseudonymisés supprimés à échéance"*.
 See [`../../services/api/app/privacy/retention.py`](../../services/api/app/privacy/retention.py),
-[`../../db/schema/retention.md`](../../db/schema/retention.md) and
-[`../../db/schema/erasure.md`](../../db/schema/erasure.md).
+[`../../packages/db/schema/retention.md`](../../packages/db/schema/retention.md) and
+[`../../packages/db/schema/erasure.md`](../../packages/db/schema/erasure.md).
 
 Section 10 requires an automated test that injects a fictitious personal-data value and **fails** if
 it appears in logs or traces. That test is the evidence for the central claim of this ADR, and gate

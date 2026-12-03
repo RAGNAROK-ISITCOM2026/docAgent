@@ -104,7 +104,7 @@ written to a file by any script in this repository.
 
 `BACKUP_KEY_REF`, `BACKUP_DESTINATION_URL` and `BACKUP_STAGING_DIR` are declared as names with
 empty values in [`../env/ops.env.example`](../env/ops.env.example) (`:12-18`);
-`STORAGE_ENCRYPTION_KEY_REF` in [`../env/api.env.example`](../env/api.env.example) (`:58`).
+`STORAGE_ENCRYPTION_KEY_REF` in [`../env/api.env.example`](../env/api.env.example) (`:59`).
 **`BACKUP_RECIPIENT_REF` is introduced by this document and is not yet declared in any
 `*.env.example`** — add it to `ops.env.example` in the change that implements the jobs, or the
 encrypt-only split in [`keys.md`](keys.md) §3 has no variable to carry it.
@@ -130,4 +130,4 @@ volume is **[NEEDS-HOST]** and is tracked unticked in `../README.md` §4.
 - [`scope.md`](scope.md) — what each archive contains · [`retention.md`](retention.md) — how long it is kept
 - [`restore/runbook.md`](restore/runbook.md) · [`restore/erasure-replay.md`](restore/erasure-replay.md)
 - [`../../docs/runbooks/13-key-rotation.md`](../../docs/runbooks/13-key-rotation.md)
-- [`../../db/schema/retention.md`](../../db/schema/retention.md) — the backups row
+- [`../../packages/db/schema/retention.md`](../../packages/db/schema/retention.md) — the backups row

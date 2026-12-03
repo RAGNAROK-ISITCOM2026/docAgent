@@ -110,7 +110,7 @@ rule is not disableable in production. Run events and LangGraph checkpoints are 
 retention table — checkpoints 7 days after the run ends, run events with the document — and in the
 erasure table (*"LangGraph — suppression des états et checkpoints des runs concernés"*). See
 [`../../services/api/app/privacy/retention.py`](../../services/api/app/privacy/retention.py) and
-[`../../db/schema/erasure.md`](../../db/schema/erasure.md).
+[`../../packages/db/schema/erasure.md`](../../packages/db/schema/erasure.md).
 
 If the optional LLM planning call is ever enabled, it sends text to a provider and therefore falls
 entirely under [`0007-three-llm-provider-modes.md`](0007-three-llm-provider-modes.md): activated

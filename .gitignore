@@ -67,3 +67,8 @@ scan-report*.json
 # Playwright E2E artifacts
 apps/web/test-results/
 apps/web/e2e-report/
+
+# Agent coordination notes. Written by parallel implementation agents to hand findings to one
+# another mid-wave; never part of the delivered tree. The repo path exists because agents reach
+# for it relatively, so it must be ignored rather than merely untracked.
+scratchpad/

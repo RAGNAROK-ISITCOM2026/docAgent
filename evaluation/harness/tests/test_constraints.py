@@ -15,8 +15,25 @@ from pathlib import Path
 import pytest
 from conftest import FIXTURES, HARNESS_ROOT, SELFTEST_DATASET
 
-SUITE_DIRS = ("common", "ocr_quality", "rag_quality", "agent_quality")
-SUITE_MODULES = ("ocr_quality.run", "rag_quality.run", "agent_quality.run")
+# All FOUR suites. `structure_selection` was excluded here until 2026-12-03, and the exclusion
+# was an interface gap rather than a property of the suite: it was the only one without a `run()`,
+# so it could not join `SUITE_MODULES`, and it was left out of `SUITE_DIRS` alongside. The effect
+# was that 333 lines of suite plus 268 of fixtures were never checked for a forbidden import and
+# never checked for determinism -- while being the one suite in the directory that has actually
+# produced a recorded baseline. `run()` is now factored out of its `main()` and it is in both.
+SUITE_DIRS = (
+    "common",
+    "ocr_quality",
+    "rag_quality",
+    "agent_quality",
+    "structure_selection",
+)
+SUITE_MODULES = (
+    "ocr_quality.run",
+    "rag_quality.run",
+    "agent_quality.run",
+    "structure_selection.run",
+)
 
 # Anything that could reach the network, or that is not in the pinned interpreter.
 FORBIDDEN_IMPORTS = {
@@ -46,6 +63,23 @@ FORBIDDEN_IMPORTS = {
 }
 
 
+def _declared_python_floor() -> tuple[int, int]:
+    """`requires-python = ">=X.Y"` from `services/shared/pyproject.toml`.
+
+    Read with a line scan rather than a TOML parser: `tomllib` would do, but the harness rule is
+    standard-library-only and this keeps the reader identical in shape to the other contract
+    scrapers in the suite.
+    """
+    pyproject = HARNESS_ROOT.parents[1] / "services/shared/pyproject.toml"
+    assert pyproject.is_file(), f"cannot find {pyproject}"
+    for line in pyproject.read_text(encoding="utf-8").splitlines():
+        if line.strip().startswith("requires-python"):
+            version = line.split(">=", 1)[1].strip().strip('"').strip("'")
+            major, minor = version.split(".")[:2]
+            return (int(major), int(minor))
+    raise AssertionError("services/shared/pyproject.toml declares no requires-python")
+
+
 def _source_files() -> list[Path]:
     return sorted(
         path
@@ -68,7 +102,8 @@ def _imported_roots(path: Path) -> set[str]:
 class TestNoNetworkNoExtraPackage:
     def test_source_files_exist(self) -> None:
         # Guards against the scan below silently passing over an empty list.
-        assert len(_source_files()) >= 7
+        # Raised from 7 when `structure_selection` joined `SUITE_DIRS`.
+        assert len(_source_files()) >= 10
 
     @pytest.mark.parametrize("path", _source_files(), ids=lambda p: p.name)
     def test_no_forbidden_import(self, path: Path) -> None:
@@ -86,9 +121,31 @@ class TestNoNetworkNoExtraPackage:
             imported.main(["--help"])
         assert caught.value.code == 0
 
-    def test_the_interpreter_is_the_pinned_one(self) -> None:
-        # A score produced on another interpreter is not comparable to a recorded baseline.
-        assert sys.version_info[:2] == (3, 12)
+    def test_the_interpreter_meets_the_declared_floor(self) -> None:
+        """The interpreter satisfies the `requires-python` every package declares.
+
+        This asserted `sys.version_info[:2] == (3, 12)` exactly, and that assertion was simply
+        false on this project: all six `pyproject.toml` files declare
+        `requires-python = ">=3.12"` -- a FLOOR, not a pin -- the project venv is CPython
+        3.13.16, and no 3.12 interpreter exists on the host. So the check could not pass, and
+        the whole harness suite was red because of it.
+
+        Its stated reason was "a score produced on another interpreter is not comparable to a
+        recorded baseline". That concern is real but the exact-equality test was the wrong
+        instrument for it, and the evidence is in this repository: the structure-selection suite
+        produced figures identical **to the digit** on 3.12.15 and on 3.13.16
+        (`structure_selection/README.md` section 6, and re-measured on 2026-12-03). What makes a
+        score comparable is that the interpreter is RECORDED with it -- which is what
+        `evaluation/README.md` section 5's reporting rule requires and what the baseline files
+        carry -- not that it is one exact minor version forever.
+
+        The floor is read from a `pyproject.toml` rather than restated here, so bumping the
+        project's requirement moves this test with it instead of leaving a second number to drift.
+        """
+        floor = _declared_python_floor()
+        assert sys.version_info[:2] >= floor, (
+            f"interpreter {sys.version_info[:2]} is below the declared floor {floor}"
+        )
 
 
 class TestDeterminism:

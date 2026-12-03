@@ -62,6 +62,52 @@ not activatable.
 
 **[NEEDS-SIGNOFF]** — a vendor's marketing page is not a source; cite the contractual document.
 
+### 3a. Decision — the verification trail is tenant-facing, not internal (2026-12-03)
+
+`services/api/app/llm/registry.py` carries `Governance.verification`, a nested
+`Verification{verified_on, source}`. `packages/contracts/openapi/api-v1.yaml` declares no such
+field and no `Verification` schema. The five governance facts agree across both; this one object
+exists only server-side. A drift check recorded it as *undeclared rather than decided*, and
+offered the reading that "a tenant need not see the platform's verification trail".
+
+**That reading is wrong for DocAgent, and this section is the reason.** The table immediately
+above already obliges the operator to show the tenant, per provider, the **"Source of this
+statement"** and the **"Date checked"** — and not once at activation but "continuously in the
+Privacy Center". Those two columns *are* `verification.source` and `verification.verified_on`. So
+the contract's silence is not a judgement that the trail is internal: it makes a disclosure this
+dossier already requires **unrenderable**, because the API has no field in which to return it.
+
+The substantive reason, independent of our own paperwork: under art. 28(1) a controller may use
+only a processor offering sufficient guarantees, and under art. 28(3)(h) the processor must supply
+what the controller needs to demonstrate that. A governance claim with no date is
+indistinguishable from an unverified one — `trains_on_data: false` checked against a DPA last
+month and the same value never checked at all render identically — and staleness is exactly what a
+controller is meant to weigh. `is_fully_verified` already gates platform behaviour on
+`verification.is_verified`, so today the tenant is handed a decision computed from an input it is
+never shown.
+
+**Decided, and requested of the contract owner** (contracts are the lead's; this is a request, not
+an edit):
+
+1. Declare a `Verification` schema and add `verification` to `Governance`, carrying `verified_on`
+   (date, nullable) and `source` (nullable). Both, not the date alone: §3 requires a *cited*
+   source precisely because a bare date cannot be audited.
+2. **Constrain `source` to a reference rather than prose.** In the app model it is `str` with
+   `max_length=128` and no other validation. This section requires it to cite a contractual
+   document, and the schema's own convention for exactly that is `Identifier`, as used by
+   `dpa_reference` and `transfer_mechanism`. A free-text field that is rendered to tenants is
+   somewhere a person's name or an email address can come to rest, and a provider catalogue is no
+   place for either. The constraint is the difference between a document citation and an internal
+   note about who chased the vendor.
+3. Keep the fail-closed link explicit: §3 says that without all three facts a provider is **not
+   activatable**. An unverified governance record must therefore block activation, and the tenant
+   must be able to see *which* fact is missing — which it cannot while the field is undeclared.
+
+Until the contract declares it, the `Governance` drift entry stays non-green. It is now a **known
+divergence with a recorded decision** rather than an accident; what remains is the contract change
+and the `source` constraint, neither of which is this folder's to make. Nothing here asserts the
+disclosure is implemented — it is not.
+
 In mode B the operator cannot change the provider's retention, and must surface the provider's
 stated retention in the erasure report rather than claim deletion —
 [`10-erasure.md`](10-erasure.md) §5.
@@ -114,8 +160,8 @@ register, and there is no mechanism that notifies tenants before a change. Both 
 1. Open the change as an ADR — [`../adr/README.md`](../adr/README.md).
 2. Complete the transfer analysis (§4) and the DPIA re-screening
    ([`12-dpia-screening.md`](12-dpia-screening.md)).
-3. Add the retention row and the erasure row with a verification query (`db/schema/retention.md`,
-   `db/schema/erasure.md`, and [`09-retention.md`](09-retention.md),
+3. Add the retention row and the erasure row with a verification query (`packages/db/schema/retention.md`,
+   `packages/db/schema/erasure.md`, and [`09-retention.md`](09-retention.md),
    [`10-erasure.md`](10-erasure.md)).
 4. Publish the new version of this register and **notify tenants, before the change**.
 5. Wait out the notice period and handle objections.

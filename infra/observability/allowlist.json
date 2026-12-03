@@ -90,7 +90,7 @@
   },
 
   "retention_days": {
-    "$comment": "Mirrors db/schema/retention.md. Telemetry is NOT a long-term store.",
+    "$comment": "Mirrors packages/db/schema/retention.md. Telemetry is NOT a long-term store.",
     "logs": 30,
     "traces": 30,
     "metrics": 30,

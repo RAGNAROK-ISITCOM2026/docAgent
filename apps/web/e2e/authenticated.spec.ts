@@ -15,11 +15,22 @@ const PASS = process.env.DOCAGENT_DEV_PASSWORD ?? "";
 test.skip(!PASS, "DOCAGENT_DEV_PASSWORD not supplied");
 
 async function login(page: import("@playwright/test").Page) {
-  await page.goto(`${EDGE}/login`);
+  // Enter the way a visitor does: ask for a protected route and let the edge's 302 supply
+  // `redirect_uri`. Going straight to `${EDGE}/login` reaches Tinyauth with no redirect_uri at
+  // all, so it lands on `/continue?redirect_uri=` and falls through to its own `/logout` page --
+  // the helper was manufacturing the exact failure the test below exists to catch.
+  await page.goto(`${EDGE}/workspace`);
+  await page.waitForURL((u) => u.pathname.startsWith("/login"), { timeout: 15_000 });
   await page.getByLabel(/username/i).fill(USER);
   await page.getByLabel(/password/i).fill(PASS);
   await page.getByRole("button", { name: /login|sign in/i }).click();
-  await page.waitForURL((u) => !u.pathname.startsWith("/login"), { timeout: 15_000 });
+  // Tinyauth hops through its own /continue route before honouring redirect_uri, so "left
+  // /login" is not yet "arrived". Waiting only for that caught the browser mid-flight and
+  // reported /continue as the landing page.
+  await page.waitForURL(
+    (u) => !u.pathname.startsWith("/login") && u.pathname !== "/continue",
+    { timeout: 15_000 },
+  );
 }
 
 test.describe("unauthenticated, through the edge", () => {

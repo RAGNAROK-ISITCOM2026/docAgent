@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { useWriteKey } from "@/hooks/use-write-key";
 import { translator } from "@/lib/i18n/client";
 import type { Locale } from "@/lib/i18n/config";
 
@@ -21,6 +22,7 @@ export function Composer({ documentId, locale }: { documentId: string; locale: L
   const [subject, setSubject] = useState("");
   const [pending, setPending] = useState(false);
   const [messageKey, setMessageKey] = useState<string | null>(null);
+  const [writeKey, rotateWriteKey] = useWriteKey();
 
   const tooLong = subject.length > MAX;
 
@@ -37,7 +39,8 @@ export function Composer({ documentId, locale }: { documentId: string; locale: L
         kind: "agent",
         document_id: documentId,
         subject,
-        idempotency_key: crypto.randomUUID(),
+        // Stable across every attempt at this one question, so a double submit asks once.
+        idempotency_key: writeKey(),
       }),
     });
 
@@ -58,6 +61,7 @@ export function Composer({ documentId, locale }: { documentId: string; locale: L
         ? (body as { run_id: unknown }).run_id
         : null;
     setSubject("");
+    rotateWriteKey();
     // Back to the document with its run attached, so the agents' work appears
     // beside the document it was done on rather than on a separate page.
     if (typeof runId === "string") {

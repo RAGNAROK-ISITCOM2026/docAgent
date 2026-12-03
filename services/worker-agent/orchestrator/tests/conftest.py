@@ -34,9 +34,36 @@ from docagent_shared.report import (
 )
 from docagent_shared.subject import Subject, SubjectDomain, SubjectIntent
 
+from agents.base.contract import (
+    AgentOutcome,
+    AgentUsage,
+    Claim,
+    ClaimSupport,
+    DetectedBy,
+    Finding,
+    FindingStatus,
+    FindingType,
+    OutcomeStatus,
+    ProducedBy,
+    Severity,
+)
 from orchestrator.decision import PolicySnapshot, WorkflowName, WorkflowPlan
-from orchestrator.nodes import Ports
-from orchestrator.state import ReportRequest, RunLimits, SupervisorState
+from orchestrator.nodes import (
+    AuditedClaims,
+    ExtractedClaims,
+    Ports,
+    RetrievedEvidence,
+    SectionDraft,
+    SectionVerdict,
+    StepContext,
+)
+from orchestrator.state import (
+    ReportRequest,
+    RunLimits,
+    SectionVerification,
+    SupervisorState,
+    WrittenSection,
+)
 
 # If any of these strings reaches a log field, the privacy rule is broken.
 SUBJECT_SENTINEL = "SUBJECT-TEXT-SENTINEL-must-never-be-logged"
@@ -44,6 +71,11 @@ CHUNK_SENTINEL = "CHUNK-TEXT-SENTINEL-must-never-be-logged"
 BODY_SENTINEL = "SECTION-BODY-SENTINEL-must-never-be-logged"
 FILENAME_SENTINEL = "contrat-salarie-2024.pdf"
 EMAIL_SENTINEL = "personne@example.test"
+# A claim statement and a finding message are document-derived prose, so they belong in the same
+# sweep as a chunk excerpt. Added with the agent plane: those two fields are the new way content
+# could reach a log line.
+CLAIM_SENTINEL = "CLAIM-STATEMENT-SENTINEL-must-never-be-logged"
+FINDING_SENTINEL = "FINDING-MESSAGE-SENTINEL-must-never-be-logged"
 
 PERSONAL_DATA_SENTINELS = (
     SUBJECT_SENTINEL,
@@ -51,6 +83,8 @@ PERSONAL_DATA_SENTINELS = (
     BODY_SENTINEL,
     FILENAME_SENTINEL,
     EMAIL_SENTINEL,
+    CLAIM_SENTINEL,
+    FINDING_SENTINEL,
 )
 
 
@@ -265,6 +299,119 @@ def fake_resolve_query_terms(key: str, *, language: str) -> tuple[str, ...]:
     return terms
 
 
+# --------------------------------------------------------------------------- agent-port fakes
+#
+# Each fake stands in for one `run_agent` invocation. They return the orchestrator-level result
+# types, exactly as the real adapters in `default_ports()` do, so a node test exercises the node's
+# own logic — the review floor, the fan-in merge, the demotion rule — and not an agent's.
+
+
+def ok_outcome(*, needs_review: bool = False, tool_calls: int = 0) -> AgentOutcome:
+    return AgentOutcome(
+        status=OutcomeStatus.OK,
+        usage=AgentUsage(duration_ms=3, tool_calls=tool_calls, retries=0),
+        needs_review=needs_review,
+    )
+
+
+def refused_outcome(reason_key: str, *, needs_review: bool = True) -> AgentOutcome:
+    return AgentOutcome(
+        status=OutcomeStatus.REFUSED,
+        usage=AgentUsage(duration_ms=1),
+        reason_key=reason_key,
+        needs_review=needs_review,
+    )
+
+
+@pytest.fixture
+def claim(pack: EvidencePack, section_spec: SectionSpec) -> Claim:
+    """One extracted claim, allocated to the fixture structure's only section by its field key."""
+    return Claim(
+        claim_id="claim-1",
+        field_key=f"section.{section_spec.kind.value}",
+        support=ClaimSupport.EXTRACTED,
+        citations=(pack.chunks[0].chunk.provenance,),
+        confidence=0.88,
+        produced_by=ProducedBy.ANALYZER,
+        statement=CLAIM_SENTINEL,
+    )
+
+
+@pytest.fixture
+def finding(clock: FixedClock, pack: EvidencePack) -> Finding:
+    return Finding(
+        finding_id="finding-1",
+        type=FindingType.UNSUPPORTED_STATEMENT,
+        severity=Severity.HIGH,
+        status=FindingStatus.OPEN,
+        summary_key="auditor.finding.unsupported_statement",
+        detected_by=DetectedBy.RULE,
+        evidence=(pack.chunks[0].chunk.provenance,),
+        confidence=0.9,
+        claim_ids=("claim-1",),
+        requires_human_review=True,
+        # `summary` is the document-derived prose field; the sentinel proves it stays out of logs.
+        summary=FINDING_SENTINEL,
+        detected_at=clock.now(),
+    )
+
+
+@pytest.fixture
+def agent_ports(
+    pack: EvidencePack,
+    claim: Claim,
+    finding: Finding,
+) -> dict[str, object]:
+    """The five agent ports as fakes, keyed by their `Ports` field name."""
+
+    def retrieve_evidence(subject, *, step: StepContext, top_k, section_ids=(), per_section=None):
+        return RetrievedEvidence(pack=pack, outcome=ok_outcome(tool_calls=0))
+
+    def extract_claims(*, step: StepContext, subject, pack, field_keys):
+        return ExtractedClaims(claims=(claim,), outcome=ok_outcome(), extracted=1)
+
+    def audit_claims(*, step: StepContext, claims, pack, mandatory_field_keys=()):
+        return AuditedClaims(
+            findings=(finding,),
+            outcome=ok_outcome(needs_review=True),
+            requires_human_review=True,
+            checks_run=5,
+        )
+
+    def write_section(*, step: StepContext, section, structure_id, claims, pack):
+        return SectionDraft(
+            written=WrittenSection(
+                section=RenderedSection(
+                    spec=section,
+                    body=f"{BODY_SENTINEL} [1]",
+                    citations=(pack.chunks[0].chunk.provenance,),
+                    status=SectionStatus.SUPPORTED,
+                ),
+                claim_ids=tuple(c.claim_id for c in claims),
+            ),
+            outcome=ok_outcome(),
+        )
+
+    def verify_section(*, step: StepContext, section_id, body, claims, citations, pack):
+        return SectionVerdict(
+            verification=SectionVerification(
+                section_id=section_id,
+                status="supported",
+                supported=len(claims),
+                claims=tuple(claims),
+            ),
+            outcome=ok_outcome(),
+        )
+
+    return {
+        "retrieve_evidence": retrieve_evidence,
+        "extract_claims": extract_claims,
+        "audit_claims": audit_claims,
+        "write_section": write_section,
+        "verify_section": verify_section,
+    }
+
+
 @pytest.fixture
 def ports(
     subject: Subject,
@@ -275,8 +422,10 @@ def ports(
     logger: RecordingLogger,
     clock: FixedClock,
     monotonic: FakeMonotonic,
+    agent_ports: dict[str, object],
 ) -> Ports:
     return Ports(
+        **agent_ports,  # type: ignore[arg-type]
         analyse_subject=lambda text, *, language=None: subject,
         retrieve=lambda subj, *, ctx, top_k: pack,
         profile_evidence=lambda evidence_pack: profile,

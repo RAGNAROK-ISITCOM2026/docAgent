@@ -6,7 +6,9 @@ Only environment variable NAMES appear here. Values that are secrets stay behind
 
 from __future__ import annotations
 
+import ipaddress
 import os
+import re
 from dataclasses import dataclass, field
 from typing import Final
 
@@ -37,6 +39,24 @@ class Settings:
     rabbitmq_url: SecretRef
     llm_key_encryption_key: SecretRef | None = None
 
+    # The service-to-service surface. Empty by default, and empty means `/internal/v1` refuses
+    # every request: the worker plane is opt-in, never on because nobody configured it.
+    internal_peer_cidrs: tuple[str, ...] = ()
+    internal_ocr_service_ids: tuple[str, ...] = ()
+    internal_agent_service_ids: tuple[str, ...] = ()
+
+    # Antivirus. No host means no scanner, which means every upload stays quarantined — the
+    # fail-closed default, chosen rather than inherited.
+    antivirus_host: str | None = None
+    antivirus_port: int = 3310
+    antivirus_timeout_seconds: float = 20.0
+
+    # The queue the back-pressure probe measures. One queue, because `admit()` takes one depth.
+    broker_backpressure_queue: str = "ocr.extract"
+    # A JSON array of `llm.registry.ModelEntry`. Absent means an empty registry: no model is
+    # offered for activation until someone has recorded its governance facts.
+    model_catalogue_path: str | None = None
+
     log_level: str = "INFO"
     log_sampling_rate: float = 1.0
 
@@ -46,6 +66,22 @@ class Settings:
     db_pool_size: int = 4
     db_max_overflow: int = 2
     db_statement_timeout_ms: int = 5_000
+
+    # Select the SQL repositories over the in-process stand-ins. Default `False` so the domain and
+    # transport suites keep running without a server, and because a default that reached for a
+    # database would turn a missing DSN into a startup crash in every test.
+    # Production is NOT allowed to inherit the default: the in-memory repositories are registered
+    # `provisional=True`, so `composition._Wiring.refuse_if_provisional` refuses to boot a
+    # production environment while this is off, naming each one. Forgetting the flag is therefore
+    # a refusal to start, never a silent run on dicts.
+    sql_repositories: bool = False
+
+    # Where an object lands, recorded on the row as `documents.storage_bucket`. Two buckets, not
+    # one, because a quarantined object must not sit in the bucket readers and the OCR worker are
+    # pointed at: the separation is what makes "antivirus unavailable -> stays in quarantine"
+    # a storage fact rather than a flag someone can flip. Names only; no credential here.
+    document_bucket: str = "docagent-documents"
+    quarantine_bucket: str = "docagent-quarantine"
 
     redis_default_ttl_seconds: int = 300
     readiness_timeout_ms: int = 750
@@ -102,6 +138,12 @@ class Settings:
             raise ValidationFailed(
                 "redis TTL must be between 1s and 3600s", setting="API_REDIS_DEFAULT_TTL_SECONDS"
             )
+        _assert_internal_network_is_separate(self.trusted_proxy_cidrs, self.internal_peer_cidrs)
+        _assert_agent_services_can_hold_a_claim(self.internal_agent_service_ids)
+        if self.antivirus_timeout_seconds <= 0 or self.antivirus_timeout_seconds > 120:
+            raise ValidationFailed(
+                "antivirus timeout must be in (0, 120]s", setting="AV_SCANNER_TIMEOUT_SECONDS"
+            )
 
 
 def load_settings(env: dict[str, str] | None = None) -> Settings:
@@ -128,6 +170,9 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
         db_pool_size=_int(source, "API_DB_POOL_SIZE", 4),
         db_max_overflow=_int(source, "API_DB_MAX_OVERFLOW", 2),
         db_statement_timeout_ms=_int(source, "API_DB_STATEMENT_TIMEOUT_MS", 5_000),
+        sql_repositories=_bool(source, "API_SQL_REPOSITORIES", False),
+        document_bucket=source.get("S3_BUCKET_DOCUMENTS") or "docagent-documents",
+        quarantine_bucket=source.get("S3_BUCKET_QUARANTINE") or "docagent-quarantine",
         redis_default_ttl_seconds=_int(source, "API_REDIS_DEFAULT_TTL_SECONDS", 300),
         readiness_timeout_ms=_int(source, "API_READINESS_TIMEOUT_MS", 750),
         max_file_bytes=_int(source, "DOCUMENTS_MAX_FILE_BYTES", 25 * 1024 * 1024),
@@ -149,7 +194,59 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
         realtime_max_connections_per_process=_int(
             source, "REALTIME_MAX_CONNECTIONS_PER_PROCESS", 256
         ),
+        internal_peer_cidrs=_csv(source.get("API_INTERNAL_PEER_CIDRS", "")),
+        internal_ocr_service_ids=_csv(source.get("API_INTERNAL_OCR_SERVICE_IDS", "")),
+        internal_agent_service_ids=_csv(source.get("API_INTERNAL_AGENT_SERVICE_IDS", "")),
+        antivirus_host=source.get("AV_SCANNER_HOST") or None,
+        antivirus_port=_int(source, "AV_SCANNER_PORT", 3310),
+        antivirus_timeout_seconds=_float(source, "AV_SCANNER_TIMEOUT_SECONDS", 20.0),
+        broker_backpressure_queue=source.get("QUEUE_BACKPRESSURE_QUEUE") or "ocr.extract",
+        model_catalogue_path=source.get("LLM_MODEL_CATALOGUE_PATH") or None,
     )
+
+
+def _assert_internal_network_is_separate(
+    proxy_cidrs: tuple[str, ...], internal_cidrs: tuple[str, ...]
+) -> None:
+    """`/internal/v1` must not be reachable from the edge, and that is asserted, not assumed.
+
+    If the worker network overlapped the proxy network, a request arriving through `edge-auth`
+    would satisfy the internal peer check and a browser could reach the worker callbacks. The
+    overlap is refused at startup rather than discovered as an authorization bug: a route that is
+    only unreachable because of a reverse-proxy rule is not an access control.
+    """
+    if not internal_cidrs:
+        return
+    try:
+        proxies = [ipaddress.ip_network(cidr, strict=False) for cidr in proxy_cidrs]
+        internals = [ipaddress.ip_network(cidr, strict=False) for cidr in internal_cidrs]
+    except ValueError as exc:
+        raise ValidationFailed("not a network", setting="API_INTERNAL_PEER_CIDRS") from exc
+    for internal in internals:
+        for proxy in proxies:
+            if internal.overlaps(proxy):
+                raise ValidationFailed(
+                    "the internal peer network overlaps the trusted proxy network",
+                    setting="API_INTERNAL_PEER_CIDRS",
+                )
+
+
+# `run_claims.holder` in B's migration is CHECKed against this shape, deliberately: a
+# pseudonymous user id is then structurally unrepresentable in a column whose retention row
+# claims it holds no personal data. `identity._ID_PATTERN` is wider (it accepts `Admin_1`), so an
+# agent service id that cannot be a holder has to be refused somewhere — and startup is the only
+# place it is cheap. Otherwise the first `POST /runs/{id}/claim` of the deployment fails on a
+# database CHECK, which reads as a worker bug.
+_CLAIM_HOLDER_SHAPE: Final = re.compile(r"^(worker|svc)-[a-z0-9][a-z0-9-]{0,55}$")
+
+
+def _assert_agent_services_can_hold_a_claim(service_ids: tuple[str, ...]) -> None:
+    for service_id in service_ids:
+        if not _CLAIM_HOLDER_SHAPE.match(service_id):
+            raise ValidationFailed(
+                "an agent service id must be able to hold a run claim",
+                setting="API_INTERNAL_AGENT_SERVICE_IDS",
+            )
 
 
 def _csv(raw: str) -> tuple[str, ...]:

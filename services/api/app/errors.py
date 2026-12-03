@@ -56,6 +56,25 @@ class ReviewRequired(ApiError):
     http_status = 409
 
 
+class RunClaimHeld(Conflict):
+    """A live lease on a run is held by another worker. **423, deliberately not 409.**
+
+    A conflict asks the caller to change something; a lock clears on its own. The worker must
+    requeue the delivery and try again once the lease expires, which is exactly what its
+    classification of 423 as transient does. Returning `claimed: false` instead would make the
+    consumer acknowledge and drop a run nobody has completed.
+
+    It keeps the `conflict` CODE rather than inventing one, because the code vocabulary is
+    enumerated in `packages/contracts/schemas/common/error.json` and that file is the lead's: a
+    code the contract does not know would be a client-visible value no generated client could
+    handle. The specificity lives in `reason_code=lease_held`, and `retryable` is True so the
+    envelope says so even to a client that does not special-case the status.
+    """
+
+    http_status = 423
+    retryable = True
+
+
 class QuotaExceeded(ApiError):
     code = "quota_exceeded"
     http_status = 429
@@ -242,6 +261,7 @@ __all__ = [
     "ProviderUnavailable",
     "QuotaExceeded",
     "ReviewRequired",
+    "RunClaimHeld",
     "UnsupportedMediaType",
     "ValidationFailed",
     "error_envelope",

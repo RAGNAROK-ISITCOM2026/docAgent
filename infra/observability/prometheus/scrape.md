@@ -63,7 +63,7 @@ public.
 
 ## 3. Retention
 
-Mirrors `db/schema/retention.md` — telemetry is not a long-term store.
+Mirrors `packages/db/schema/retention.md` — telemetry is not a long-term store.
 
 | Stream | Retention | Basis |
 | --- | --- | --- |

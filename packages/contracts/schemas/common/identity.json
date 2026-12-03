@@ -9,9 +9,9 @@
     "tenant_id":      { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_-]+$" },
     "user_id":        { "type": "string", "minLength": 1, "maxLength": 64, "description": "Pseudonymous subject reference. Never an email address." },
     "service_id":     { "type": "string", "minLength": 1, "maxLength": 64, "description": "Set instead of user_id for a machine caller." },
-    "job_id":         { "type": "string", "format": "uuid" },
-    "run_id":         { "type": "string", "format": "uuid" },
-    "correlation_id": { "type": "string", "minLength": 8, "maxLength": 64 },
+    "job_id":         { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_-]+$" },
+    "run_id":         { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_-]+$" },
+    "correlation_id": { "type": "string", "minLength": 8, "maxLength": 128, "pattern": "^[A-Za-z0-9._-]{8,128}$" },
     "acl_version":    { "type": "string", "minLength": 1, "maxLength": 32, "description": "Part of every cache key; a stale ACL must miss the cache." }
   },
   "required": ["tenant_id", "correlation_id"],

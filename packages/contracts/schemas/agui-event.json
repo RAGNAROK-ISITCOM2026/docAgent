@@ -22,9 +22,9 @@
             "run_completed", "run_cancelled"
           ]
         },
-        "run_id":         { "type": "string", "format": "uuid" },
-        "job_id":         { "type": "string", "format": "uuid" },
-        "correlation_id": { "type": "string", "minLength": 8, "maxLength": 64 },
+        "run_id":         { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_-]+$" },
+        "job_id":         { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_-]+$" },
+        "correlation_id": { "type": "string", "minLength": 8, "maxLength": 128, "pattern": "^[A-Za-z0-9._-]{8,128}$" },
         "sequence":       { "type": "integer", "minimum": 0, "description": "Monotonic per run. Lets the client detect a gap after a reconnect instead of silently missing a step." },
         "emitted_at":     { "type": "string", "format": "date-time" },
         "step_id":        { "type": "string", "pattern": "^[a-z0-9_-]+$", "maxLength": 64 },
@@ -57,8 +57,8 @@
       "additionalProperties": false,
       "properties": {
         "command":        { "type": "string", "enum": ["start", "approve", "reject", "cancel"] },
-        "run_id":         { "type": "string", "format": "uuid" },
-        "correlation_id": { "type": "string", "minLength": 8, "maxLength": 64 },
+        "run_id":         { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_-]+$" },
+        "correlation_id": { "type": "string", "minLength": 8, "maxLength": 128, "pattern": "^[A-Za-z0-9._-]{8,128}$" },
         "idempotency_key": { "type": "string", "maxLength": 128, "description": "A retried approve must not approve twice." },
         "reason_key":     { "type": "string", "pattern": "^[a-z0-9._]+$", "maxLength": 128, "description": "Required for reject: a refusal without a reason cannot be audited." },
         "sent_at":        { "type": "string", "format": "date-time" }
@@ -80,8 +80,8 @@
       "properties": {
         "type":           { "type": "string", "enum": ["command_ack", "command_rejected"] },
         "command":        { "type": "string", "enum": ["start", "approve", "reject", "cancel"] },
-        "run_id":         { "type": "string", "format": "uuid" },
-        "correlation_id": { "type": "string", "minLength": 8, "maxLength": 64 },
+        "run_id":         { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_-]+$" },
+        "correlation_id": { "type": "string", "minLength": 8, "maxLength": 128, "pattern": "^[A-Za-z0-9._-]{8,128}$" },
         "error_code":     { "type": "string", "pattern": "^[a-z_]+$", "maxLength": 64, "description": "Set only on command_rejected. The code only - never the refused frame, never a reason sentence." },
         "retryable":      { "type": "boolean" }
       },

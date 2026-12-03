@@ -125,7 +125,7 @@ counts compared against the manifest.
 `erasure-register-fetch` reads the register, which is stored **separately from the archives** so
 that it survives a restore of the very data it describes. `erasure-replay` then re-applies every
 erasure recorded **since the archive timestamp**, for every row whose `backup_replay_required` is
-true, across all fifteen stores in [`../../db/schema/erasure.md`](../../db/schema/erasure.md):
+true, across all fifteen stores in [`../../packages/db/schema/erasure.md`](../../packages/db/schema/erasure.md):
 `postgres`, `postgres-audit`, `objects-documents`, `objects-quarantine`, `objects-exports`,
 `qdrant`, `redis`, `rabbitmq`, `checkpoints`, `worker-temp`, `logs-traces`, `identity`, `backups`,
 `provider`, `exported-copies`.

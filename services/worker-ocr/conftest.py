@@ -8,6 +8,8 @@ prove the pipeline's order, caps and invariants.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import sys
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
@@ -27,7 +29,7 @@ from worker_ocr.jobs import OcrJob, OcrProfile
 from worker_ocr.native import NativePageText
 from worker_ocr.ocr import OcrEngineDescriptor, OcrPageResult, PageImageRef
 from worker_ocr.pipeline import PipelineDeps
-from worker_ocr.ports import ObjectHead, QueueMessage
+from worker_ocr.ports import ObjectHead, QueueMessage, StoredObject
 from worker_ocr.validation import ScanState, ScanVerdict
 
 FIXED_NOW = datetime(2026, 3, 4, 10, 15, 0, tzinfo=UTC)
@@ -208,9 +210,17 @@ class FakeObjectStore:
             raise RuntimeError("storage unavailable")
         return self.data[:max_bytes]
 
-    def put_json(self, object_ref: str, payload: Mapping[str, object], *, tenant_id: str) -> str:
+    def put_json(
+        self, object_ref: str, payload: Mapping[str, object], *, tenant_id: str
+    ) -> StoredObject:
         self.puts.append((object_ref, payload))
-        return object_ref
+        # Hashed exactly the way `S3ObjectStore.put_json` hashes it, over the same serialisation,
+        # so a test asserting on the digest asserts on the real computation rather than on a
+        # constant this fake invented.
+        body = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+        return StoredObject(
+            object_ref=object_ref, sha256=f"sha256:{hashlib.sha256(body).hexdigest()}"
+        )
 
 
 class FakeNativeSource:

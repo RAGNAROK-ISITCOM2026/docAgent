@@ -8,10 +8,12 @@ from .authorization import (
     authorize_subscribe,
 )
 from .commands import ClientCommand, CommandAck, dispatch, parse_command
-from .events import AguiEvent, EventType, fanout_channel, journal_row
+from .events import AgentName, AguiEvent, EventType, Metrics, fanout_channel, journal_row
+from .execution import RunRepository, build_executor
 from .service import EventJournal, Fanout, accept_command, emit, resume
 
 __all__ = [
+    "AgentName",
     "AguiEvent",
     "ClientCommand",
     "Command",
@@ -19,11 +21,14 @@ __all__ = [
     "EventJournal",
     "EventType",
     "Fanout",
+    "Metrics",
     "RunAccess",
+    "RunRepository",
     "accept_command",
     "assert_review_satisfied",
     "authorize_command",
     "authorize_subscribe",
+    "build_executor",
     "dispatch",
     "emit",
     "fanout_channel",

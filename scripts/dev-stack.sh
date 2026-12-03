@@ -24,23 +24,30 @@ require_env() {
   }
 }
 
+# scripts/vps-capacity-probe.sh selects units by this label, so a container started here
+# without it is invisible to the probe and every run reports "units sampled: 0".
+PROBE_LABEL=(--label com.docker.compose.project=docagent)
+
 up() {
   require_env
   set -a; . infra/env/data.env; set +a
   docker network create "$NET" >/dev/null 2>&1 || true
 
   docker start "$PG" >/dev/null 2>&1 || docker run -d --name "$PG" --network "$NET" \
+    "${PROBE_LABEL[@]}" \
     -p 127.0.0.1:55432:5432 \
     -e POSTGRES_DB="$POSTGRES_DB" -e POSTGRES_USER="$POSTGRES_USER" \
     -e POSTGRES_PASSWORD="$POSTGRES_PASSWORD" \
     -e POSTGRES_INITDB_ARGS=--data-checksums postgres:17.6-alpine >/dev/null
 
   docker start "$REDIS" >/dev/null 2>&1 || docker run -d --name "$REDIS" --network "$NET" \
+    "${PROBE_LABEL[@]}" \
     -p 127.0.0.1:56379:6379 redis:7.4-alpine \
     sh -c "exec redis-server --requirepass \"$REDIS_PASSWORD\" --maxmemory 128mb \
       --maxmemory-policy allkeys-lru --save '' --appendonly no" >/dev/null
 
   docker start "$MQ" >/dev/null 2>&1 || docker run -d --name "$MQ" --network "$NET" \
+    "${PROBE_LABEL[@]}" \
     -p 127.0.0.1:55672:5672 \
     -e RABBITMQ_DEFAULT_USER="$RABBITMQ_DEFAULT_USER" \
     -e RABBITMQ_DEFAULT_PASS="$RABBITMQ_DEFAULT_PASS" \
@@ -56,17 +63,19 @@ up() {
   set -a; . infra/env/api.env; set +a
   DATABASE_URL="${DATABASE_URL/+asyncpg/+psycopg2}" \
   PYTHONPATH="$REPO_ROOT/services/api:$REPO_ROOT/services/shared" \
-    .venv/bin/alembic -c db/migrations/alembic.ini upgrade head
+    .venv/bin/alembic -c packages/db/migrations/alembic.ini upgrade head
 
   # Identity edge. Tinyauth issues the session; Caddy asserts Remote-User from the
   # forward-auth response and strips anything the client sent.
   set -a; . infra/env/edge-auth.env; set +a
   docker start "$TINYAUTH" >/dev/null 2>&1 || docker run -d --name "$TINYAUTH" --network "$NET" \
+    "${PROBE_LABEL[@]}" \
     -e APP_URL="http://localhost:${DEV_EDGE_PORT:-8080}" -e SECRET="$TINYAUTH_SECRET32" \
     -e USERS="$TINYAUTH_USERS" -e COOKIE_SECURE=false -e DISABLE_CONTINUE=true \
     -e SESSION_EXPIRY=28800 ghcr.io/steveiliop56/tinyauth:v3 >/dev/null
 
   docker start "$EDGE" >/dev/null 2>&1 || docker run -d --name "$EDGE" --network "$NET" \
+    "${PROBE_LABEL[@]}" \
     -p "127.0.0.1:${DEV_EDGE_PORT:-8080}:8080" \
     --add-host host.docker.internal:host-gateway \
     -e TINYAUTH_UPSTREAM="$TINYAUTH:3000" \

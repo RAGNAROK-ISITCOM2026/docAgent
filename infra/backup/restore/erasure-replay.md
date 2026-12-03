@@ -30,7 +30,7 @@ Three of the restore drill's sixteen steps are this file, and all three are `man
 | Property | Requirement |
 | --- | --- |
 | Location | A store **independent of the archives and of the restored target** — not inside any backup scope |
-| Retention | **36 months** (`../../../db/schema/retention.md:52`) — must outlive the 30-day backup window it is replayed against |
+| Retention | **36 months** (`../../../packages/db/schema/retention.md:52`) — must outlive the 30-day backup window it is replayed against |
 | Contents | `tenant_id`, subject/document reference, erasure action, the verification query, counts, `verified_at`. Never an excerpt, never a filename |
 | Integrity | Append-only. An erasure record is evidence; deleting one destroys the proof that erasure happened |
 
@@ -82,7 +82,7 @@ erasure as their document.
 **`audit_log` is the one partial case, and it is deliberate.** Audit entries are retained 12
 months under the legal-obligation basis and hold only a pseudonym. The replay does not delete
 them; it re-applies the anonymisation of the `users` row that could resolve the pseudonym, which
-is what breaks the link. `../../../db/schema/erasure.md` states this limit, and the subject is
+is what breaks the link. `../../../packages/db/schema/erasure.md` states this limit, and the subject is
 told it explicitly.
 
 ## 5. Idempotence and suspension
@@ -98,7 +98,7 @@ told it explicitly.
 `erasure-replay-verify` re-queries **every** target in §4 for residual traces. It does not trust
 the replay's own report.
 
-- Each query is the one registered in `../../../db/schema/erasure.md` for that store, bound with
+- Each query is the one registered in `../../../packages/db/schema/erasure.md` for that store, bound with
   `:tenant_id` plus the subject or document identifier.
 - Each returns a **count**. `erasure_register` refuses to store a verification query that does
   not begin with `select count` (`0004_rights`).
@@ -150,7 +150,7 @@ or print key material; exit non-zero when any target is unverifiable. **[NEEDS-H
 
 - [`runbook.md`](runbook.md) — the ordered restore steps this sits inside
 - [`../README.md`](../README.md) §5 — the erasure replay rule · [`../retention.md`](../retention.md) §4
-- [`../../../db/schema/erasure.md`](../../../db/schema/erasure.md) — the verification queries
-- [`../../../db/schema/retention.md`](../../../db/schema/retention.md) — register retention
+- [`../../../packages/db/schema/erasure.md`](../../../packages/db/schema/erasure.md) — the verification queries
+- [`../../../packages/db/schema/retention.md`](../../../packages/db/schema/retention.md) — register retention
 - [`../../../docs/runbooks/02-restore-from-backup.md`](../../../docs/runbooks/02-restore-from-backup.md)
 - [`../../../docs/runbooks/10-erasure-job-stuck.md`](../../../docs/runbooks/10-erasure-job-stuck.md)

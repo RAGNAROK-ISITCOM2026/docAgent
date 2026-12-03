@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { useWriteKey } from "@/hooks/use-write-key";
 import { translator } from "@/lib/i18n/client";
 import type { Locale } from "@/lib/i18n/config";
 
@@ -24,6 +25,7 @@ export function StartRun({
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [messageKey, setMessageKey] = useState<string | null>(null);
+  const [writeKey, rotateWriteKey] = useWriteKey();
 
   async function start() {
     setPending(true);
@@ -35,8 +37,9 @@ export function StartRun({
       body: JSON.stringify({
         kind,
         document_id: documentId,
-        // A retry must not queue the work twice.
-        idempotency_key: crypto.randomUUID(),
+        // Stable across every attempt at this one start, so a retry cannot queue the work
+        // twice. The BFF turns it into the `Idempotency-Key` header the API deduplicates on.
+        idempotency_key: writeKey(),
       }),
     });
 
@@ -56,6 +59,7 @@ export function StartRun({
       typeof body === "object" && body !== null && "run_id" in body
         ? (body as { run_id: unknown }).run_id
         : null;
+    rotateWriteKey();
     if (typeof runId === "string") router.push(`/runs/${runId}`);
     else router.refresh();
   }

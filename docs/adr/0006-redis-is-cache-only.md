@@ -87,8 +87,8 @@ appears in the retention table with a maximum of one hour and in the erasure tab
 des clés du document, TTL en secours"* — a deliberate ordering, since explicit key deletion is the
 action and TTL is only the fallback. See
 [`../../services/api/app/privacy/retention.py`](../../services/api/app/privacy/retention.py),
-[`../../db/schema/retention.md`](../../db/schema/retention.md) and
-[`../../db/schema/erasure.md`](../../db/schema/erasure.md).
+[`../../packages/db/schema/retention.md`](../../packages/db/schema/retention.md) and
+[`../../packages/db/schema/erasure.md`](../../packages/db/schema/erasure.md).
 
 The one-hour ceiling is what keeps the cache from quietly becoming a second, unerasable copy of the
 corpus. It also bounds the window in which a restriction request under section 08A-H (*"Document

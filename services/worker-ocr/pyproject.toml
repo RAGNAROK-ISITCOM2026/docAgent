@@ -8,13 +8,23 @@ version = "0.1.0"
 description = "DocAgent OCR worker: validation, quarantine, native text, OCR, Document IR"
 requires-python = ">=3.12"
 license = { text = "Proprietary" }
-# Pydantic and the shared types only. No OCR runtime, no PDF library, no broker client and no
-# HTTP client are declared here: each reaches this unit through an injected port, so the package
-# imports and its tests run with no model on disk and no network at all. The OCR engine and the
-# page renderer are baked into the runtime image at build time, never resolved at runtime.
+# Pure-Python only, and every one of these reaches the pipeline through an injected port, so the
+# package still imports and its whole suite still runs with no model on disk and no network.
+#
+# `pypdf` is the native text-layer reader: a PDF already carrying its author's text must never
+# reach the OCR engine (ADR 0003), and that path has to work on a host with no OCR binary at all.
+# `httpx` and `aio-pika` are the storage/callback and broker transports; each is imported inside
+# its adapter rather than at module scope, so importing this package still opens no socket.
+#
+# The OCR recogniser and the page renderer are **system binaries** baked into the runtime image,
+# deliberately not Python dependencies: `worker_ocr.engine` detects their absence and the
+# composition root refuses to start rather than attaching an engine that returns empty pages.
 dependencies = [
+  "aio-pika>=9.4",
   "docagent-shared",
+  "httpx>=0.27",
   "pydantic>=2.7",
+  "pypdf>=5.1",
 ]
 
 [project.optional-dependencies]

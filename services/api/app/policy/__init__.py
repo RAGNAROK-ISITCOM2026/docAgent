@@ -14,13 +14,16 @@ from .service import (
     admit,
     authorize_object,
     consume_quota,
+    consume_usage_quota,
     enforce_run_duration,
     enforce_upload_caps,
     filter_results,
+    read_usage,
     require_permission,
     require_roles,
     require_scoped,
     scope_of,
+    with_privacy_flags,
 )
 
 __all__ = [
@@ -37,11 +40,14 @@ __all__ = [
     "admit",
     "authorize_object",
     "consume_quota",
+    "consume_usage_quota",
     "enforce_run_duration",
     "enforce_upload_caps",
     "filter_results",
+    "read_usage",
     "require_permission",
     "require_roles",
     "require_scoped",
     "scope_of",
+    "with_privacy_flags",
 ]

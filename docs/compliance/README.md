@@ -96,19 +96,76 @@ docs/compliance/
 >   breach register are **empty templates**. An empty register is not an absence of risk.
 > - The annual breach rehearsal has never been run. **[NEEDS-HOST]**
 >
-> **Engineering gaps these documents record rather than fix** — each is an open item in
-> `services/api/app/privacy/README.md` §4, and each is stated plainly in the document it affects:
-> no retention purge job, so nothing is deleted on schedule (`09-retention.md` §4); no erasure
-> execution across stores, and an open erasure or restriction blocks nothing (`10-erasure.md` §8);
-> the legal-basis gate is satisfied by a client-supplied string (`04-legal-basis-register.md` §5);
-> access, portability and objection requests auto-report as completed, so their statutory deadline
-> is never tracked (`11-subject-rights-runbook.md` §8); no art. 19 recipient notification; no
-> legal-hold mechanism; no art. 22 review linkage.
+> **Engineering gaps these documents record rather than fix — updated 2026-12-03 after the privacy
+> implementation wave.** Each remains an open item in `services/api/app/privacy/README.md` §4 and
+> is stated plainly in the document it affects.
 >
-> `db/schema/retention.md` and `db/schema/erasure.md` remain the per-column engineering registers.
+> Four gaps recorded here are now closed *in code*, with tests, and the affected documents have
+> been rewritten to say exactly what changed and what did not:
+> - The retention purge job exists and writes `retention_purge_runs` (`09-retention.md` §4).
+> - Erasure execution across stores exists, with a per-store proof rule and a queue consumer, and
+>   an open erasure or restriction **does** now reach the ACL (`10-erasure.md` §8).
+> - The legal-basis gate is a real register lookup, no longer a client-supplied string
+>   (`04-legal-basis-register.md` §5).
+> - Access, portability and objection requests have real checklists, so their statutory deadline
+>   is tracked for all six rights (`11-subject-rights-runbook.md` §8).
+>
+> **None of that means any of it is in force in a deployed system, and this folder does not claim
+> it is.** What is still missing is precisely the part that touches real data:
+> - **No store adapter exists for any store** — not for erasure, not for the purge. An unwired
+>   store reports `unverifiable` (erasure) or `skipped` (purge), which is fail-closed and correct,
+>   but it means **nothing is deleted and nothing is purged on schedule yet**. Art. 5(1)(e) and
+>   art. 17 remain undemonstrable in a deployed system.
+> - **No repository persists** `rights_requests`, `rights_request_steps` or `erasure_register`.
+> - **Two call sites are still unchanged** (they belong to another unit): the upload path does not
+>   yet call the legal-basis gate, so the weak gate is still the one in force; and the ACL record
+>   assembly does not yet apply the restriction flags.
+> - No art. 15 / art. 20 **export assembler** — the checklist is tracked, nothing produces the copy.
+> - Still absent entirely: art. 19 recipient notification; a legal hold on a *subject erasure
+>   request* (the purge has one); art. 22 review linkage; running-job cancellation; the breach
+>   register implementation; the art. 30 dossier code.
+> - `scripts/erasure-e2e-test.sh` is still in no workflow and has still never run. **[NEEDS-HOST]**
+>
+> `packages/db/schema/retention.md` and `packages/db/schema/erasure.md` remain the per-column engineering registers.
 > They are cited by, not replaced by, `09-retention.md` and `10-erasure.md`. The duration
-> disagreement between `db/schema/retention.md` and `services/api/app/privacy/retention.py` is
+> disagreement between `packages/db/schema/retention.md` and `services/api/app/privacy/retention.py` is
 > recorded in `09-retention.md` §1 and is unresolved.
+>
+> **Register work, 2026-12-03 (second pass). Four changes, two of which correct things this folder
+> previously asserted.**
+>
+> - **The export artefact sink is registered before any sink is wired.** The artefact
+>   (`exports/{tenant_id}/{run_id}/{export_id}/v{export_version}/export.{ext}`) and its
+>   `manifest.json` sidecar each have a retention row and an erasure row, added in the same change.
+>   `ExportManifest.expires_at` now has a decided clock (`exported_at` + 7 days) and a named
+>   populator (the caller of `build_manifest()` in the export consumer). The erasure is a **prefix
+>   LIST**, not a HEAD per stored key: `export_version` is never overwritten and no table records
+>   the keys, so the previous row was unimplementable. **Nothing is written to an object store yet
+>   — this registers the obligation, it does not discharge it.**
+> - **A second duration disagreement, found and closed.** Exports were 7 days in four registers
+>   and 30 in `packages/db/schema/retention.md`. Recorded in `09-retention.md` §1 beside the
+>   `postgres.documents` one, which remains open and still needs a policy decision, not a code
+>   fix. One of the seventeen rows is now covered by a cross-register test; the other sixteen are
+>   not.
+> - **Correction: `scripts/erasure-e2e-test.sh` does not execute the register's verification
+>   queries.** `packages/db/schema/README.md` claimed it ran each one. It never did — it reads the
+>   registers' `Store` column only, and has itself never been executed. So those queries were
+>   executed by nothing until `packages/db/tests/test_erasure_register_queries.py` landed, and that is an
+>   **identifier check, not an erasure proof**: it shows a query can run, never that it returns 0
+>   after a real erasure. Nothing demonstrates the latter, and §6's end-to-end erasure item below
+>   stays unticked for that reason.
+> - **`10-erasure.md` row 11 (LangGraph) lost its proof rather than gaining one.** Its
+>   verification query counted `run_checkpoint_refs`, a table no migration creates. It now states
+>   that it fails closed. Combined with the separate finding that nothing writes a checkpoint at
+>   all, that store is **registered, unprovisioned and unprovable** — the honest position, not a
+>   resolved item.
+>
+> `Governance.verification` is decided and recorded in `07-subprocessors.md` §3a: the verification
+> trail is **tenant-facing**, because §3 of that document already requires the tenant to be shown
+> the source and the date of every provider governance claim. The contract declares no such field,
+> so that disclosure is currently **unrenderable**; the change is requested of the contract owner
+> and is not made here. None of the above makes any provider activatable, and none of it is a
+> claim that DocAgent is GDPR-compliant.
 >
 > Under this project's own fail-closed rule, **no real document may be processed** until the
 > art. 28 agreement is signed, a legal basis and purpose are registered per document type, and the

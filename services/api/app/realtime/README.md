@@ -36,9 +36,11 @@ realtime/
   authorization.py         # per-run check on connect and re-check on every subscribe
   subscriptions.py         # run_id -> connection registry, per-connection limits
   commands.py              # start | approve | reject | cancel: pydantic-validated, exactly-once
+  execution.py             # the Executor behind those commands: what they actually DO
   events.py                # AG-UI envelope, event type enum, sequence numbers
   journal.py               # PostgreSQL run_events: append-only durable source of truth
   fanout.py                # Redis pub/sub consumer; notification transport only
+                           #   (publish side: composition.RedisFanout, best effort by contract)
   resume.py                # replay from last_sequence on reconnect, bounded window
   heartbeat.py             # ping/pong, idle timeout, clock skew tolerance
   backpressure.py          # per-connection queue bounds, slow-consumer disconnect
@@ -66,14 +68,29 @@ realtime/
 - Redis pub/sub channel `rt:{tenant_id}:{run_id}` — notification only, TTL on any key used.
 - RabbitMQ: `start` and `cancel` publish to `docagent.agent.v1` / control queue.
 
-**Events** — AG-UI envelope, for illustration only:
+**Events** — the AG-UI envelope is
+`../../../../packages/contracts/schemas/agui-event.json#/$defs/serverEvent`, and `events.py`
+mirrors it field for field with `extra="forbid"`:
 
 ```
-{ "run_id": "...", "sequence": 128,        # monotonic per run, used for resume
-  "type": "step.completed",                # AG-UI event type from the shared enum
-  "tenant_id": "...", "correlation_id": "...",
-  "payload": { "step": "auditor", "status": "ok" } }   # no document content, ever
+required:  event  run_id  correlation_id  sequence  emitted_at
+optional:  job_id  step_id  agent  progress  state  review_required  review_record_id
+           reason_key  error_code  retryable  metrics{duration_ms, tool_calls_used,
+                                                      steps_done, steps_total}
 ```
+
+`sequence` is the **resume cursor**: monotonic per run, assigned by the journal, and sent as the
+SSE `id:` so a reconnecting client replays the gap after `last_sequence` instead of silently
+missing a step. `tenant_id` is **not** in the envelope — it is a column on the journal row and is
+stripped before any frame reaches a client, on both transports. There is no `payload` field and no
+free-text field of any kind, which is what makes the whole stream journallable.
+
+Eight of the optional fields are **live-only**: `agui_event_journal` (migration 0007) has no
+column for `job_id`, `agent`, `state`, `review_required`, `review_record_id`, `reason_key`,
+`retryable` or `metrics`, so a replayed stream is narrower than the live one. That is the right
+direction for a 7-day transport journal whose job is to fill a reconnection gap — the
+authoritative trail is `audit_log` — but it is a real asymmetry, recorded here rather than
+assumed.
 
 ## 4. Implementation plan
 
@@ -100,18 +117,93 @@ realtime/
 > replaces the undeclared `{"event": "command_accepted"}` the router used to send, which was in no
 > enum; an ack is not a run event, so it stays out of the `AguiEvent` enum.
 >
-> Still open: `ws_router.py` itself is imported by **no test** (needs `httpx`), so the handshake
-> refusal and the SSE generator remain unproven — the command logic it now delegates to *is*
-> proven. The **`AguiEvent` envelope still does not satisfy its schema**: the contract requires
-> `emitted_at` and names the step field `step_id`, while `AguiEvent` has `step`, no `emitted_at`,
-> and `extra="forbid"`. That is the next divergence to close and it is deliberately out of this
-> change. The event-type enum *does* match; the P1 item below listing `run.started` /
-> `finding.created` / `suggestion.created` is stale README prose, not a code gap.
+> **`execution.py` (new, wave 1) — the commands now actually do something.** `ws_router` called
+> `dispatch(...)` **without** `execute=`, so the branch in `commands.dispatch` that runs the
+> command never fired. Every `start`, `approve`, `reject` and `cancel` was validated, authorized,
+> **memoised as executed** and acknowledged with `command_ack` while nothing happened — and
+> because the acknowledgement was remembered, a correct retry replayed the fake answer instead of
+> repairing it. A reviewer's approval was permanently recorded as done and was not done. The
+> `Executor` type alias (`commands.py`) now has an implementation, `ws_router` builds it once per
+> socket and passes it, and each command has one side effect and one AG-UI event:
+> `start` creates an agent job on exactly the path `POST /jobs` takes (same quota, same
+> back-pressure, same row-before-publish) → `run_accepted`; `cancel` records the run state and
+> publishes nothing, because a "stop" on the bus would race the work it is trying to stop →
+> `run_cancelled`; `approve`/`reject` record the decision through `RunRepository.record_review`
+> → `step_finished` with `review.approved` / `review.rejected` in the step key rather than in free
+> text. 11 assertions in `tests/unit/test_realtime_execution.py`.
+>
+> **`emit()` has a production caller.** It previously had none, so `run_events` was never written
+> and the SSE generator (`ws_router.py`) looped on `asyncio.sleep(1.0)` emitting nothing for the
+> life of the connection. It is now called by the command executor and by all three
+> `/internal/v1` worker callbacks, so the journal fills and the stream has something to replay.
+> The generator also gained a 900 s bounded lifetime (the client resumes from `last_sequence`, so
+> recycling costs nothing and a forgotten tab stops pinning a worker) and a `: keepalive` comment
+> frame, which carries no data by construction.
+>
+> **`composition.RedisFanout` is the publish side.** Consistent with "Redis is cache-only":
+> pub/sub stores nothing at all. The journal is written *first*; a fan-out failure logs
+> `realtime.fanout.degraded` and is tolerated, because a reconnecting client replays from
+> PostgreSQL. The channel is `rt:<tenant_id>:<run_id>`, so a subscriber cannot listen to another
+> tenant's run.
+>
+> **`AguiEvent` now satisfies its schema (wave 2).** It did not: the app had `step`, the contract
+> had `step_id` plus nine fields the app lacked, and the contract required `correlation_id`,
+> `sequence` and `emitted_at` where the app defaulted them. The lead ruled that the contract wins
+> and the app moves, for three reasons worth keeping: `agui-event.json` is what the generated
+> TypeScript derives from, so `apps/web/lib/agui.ts` already validated against that shape;
+> `step_id` matches the repository's `*_id` convention; and `emitted_at`, `review_required` and
+> `review_record_id` are what a reviewer's audit trail needs. Measured clean on all five drift
+> axes (field names, both required directions, enum value sets).
+>
+> Three consequences that were not obvious from the rename:
+> * The executor's step keys moved from `review.approved` to `review_approved` — `step_id` is
+>   `^[a-z0-9_-]+$`, so the dotted form the browser would have *refused* was being sent on exactly
+>   the events that tell a reviewer their decision landed.
+> * `correlation_id` becoming required removes a latent stream death: the journal row round-trips
+>   back through `AguiEvent` on resume, so a row written without one was a row the SSE generator
+>   refused mid-stream.
+> * `/internal/v1` now validates the stream-bound callback fields against the envelope's own
+>   types at the boundary. Both callbacks write their domain row *before* they journal, so a value
+>   the route accepted and the envelope then refused would have left the run or the document
+>   updated, no event emitted, and a 500 on the wire.
+>
+> **The WebSocket subscribe branch no longer bypasses the envelope.** It did
+> `send_json(row)` on the raw journal row while the SSE path beside it validated the same row, so
+> the socket shipped `tenant_id` to the browser and would have streamed any column later added to
+> the journal unexamined. Both transports now go through one `_event_of(row)` helper. This also
+> became unavoidable rather than merely desirable: the row carries an aware `datetime` for
+> `emitted_at`, which `json.dumps` cannot serialise.
+>
+> Still open: the handshake refusal and the SSE generator are now covered by
+> `tests/transport/test_realtime_transport.py`, but heartbeat, back-pressure accounting and the
+> Redis *subscriber* are not implemented. The event-type enum matches the contract; the P1 item
+> below listing `run.started` / `finding.created` / `suggestion.created` is stale README prose,
+> not a code gap.
 >
 > Not implemented at all: heartbeat (`REALTIME_PING_INTERVAL` / `REALTIME_IDLE_TIMEOUT` are read
 > into `Settings` and then used by nothing), per-connection back-pressure accounting, the
 > connection caps, the subscription registry with its ACL-version re-check, and the Redis
-> subscriber.
+> *subscriber* (the publisher exists; nothing consumes the channel yet, so the SSE path still
+> polls the journal — which is the documented degraded mode, not a new gap).
+>
+> **`run_access_provider` is now real** (`composition.PostgresRunAccess`): `runs -> jobs ->
+documents` with `document_acl` beside it. Its absence was not a missing feature but a broken
+surface — it returned `documents=()`, `authorization._decide` denies on an empty tuple, and so
+every subscribe was refused `acl_denied` and the SSE route, the WebSocket, `GET /runs/{id}`, the
+review route and the report route were all unreachable.
+
+The counter-intuitive part is worth keeping in mind when extending it: `_decide` denies only on
+the documents it is **given**, so a *partial* document set authorises against a subset and is a
+silent widening. Every join after `runs` is therefore a LEFT JOIN — a document with no grant row
+comes back with no grants and denies, instead of disappearing from the set. The paths the join
+cannot see are listed in `composition.PostgresRunAccess`'s docstring; the one that can over-grant
+today is a run naming more than one document, because `jobs` has a single `document_id` column.
+
+`run_repository` and the rest are registered but provisional: `runs` has no column
+> for a review decision and no join to the documents a run touched, so `default_run_access`
+> returns an empty `documents` tuple — and `authorization._decide` *denies* on an empty set rather
+> than defaulting to allow, which is the fail-closed direction. Real per-run document ACLs need
+> the migrations listed in `../composition.py`.
 
 ### P0
 - [ ] Authenticate the handshake from trusted-proxy identity headers only; reject anonymous
@@ -133,7 +225,11 @@ realtime/
       `test_authorization_is_rechecked_on_the_replay_not_served_from_the_store`. The contract names
       the field `idempotency_key`, not `command_id`.)*
 - [x] Event payloads carry ids, statuses, counts and timings only — no document text, no prompt, no
-      LLM response.
+      LLM response. *(asserted on the journal row the executor writes, not only on the envelope.)*
+- [x] A command has an effect: the `Executor` is implemented and passed, so `command_ack` means
+      the command ran. A replay still runs it zero extra times.
+- [x] Every event the API itself emits is appended to the journal through `emit()` — the command
+      executor and the three `/internal/v1` worker callbacks are its callers.
 
 ### P1
 - [ ] Full AG-UI event set for the agent graph: `run.started`, `plan.selected`, `step.started`,
@@ -155,7 +251,12 @@ realtime/
   `Remote-*` headers is treated as spoofing.
 - Authorization is per run, not per session: holding a connection grants nothing.
 - PostgreSQL is the durable journal; Redis is a transport. If Redis is unavailable the stream
-  degrades to journal polling — it never becomes the source of truth.
+  degrades to journal polling — it never becomes the source of truth. The journal is appended
+  **before** the fan-out, and a fan-out failure is logged and tolerated for exactly that reason.
+- An acknowledgement must never outrun the effect. The idempotency record is written *after* the
+  command has run, so a crash between the two re-runs the command rather than memoising a lie.
+- An SSE connection is bounded (900 s) and resumable; the resume window is 500 events. A client
+  further behind reloads instead of growing API memory.
 - Approval permission is checked at the moment of approval, and a human review imposed by policy
   cannot be bypassed by a command.
 - Events never carry document content, excerpts, prompts, LLM responses or user questions; the
@@ -175,8 +276,11 @@ competing with API request handling.
 
 ## 6. Definition of Done
 
-- [ ] AG-UI event enum and envelope documented and versioned in `../../../../packages/contracts`;
-      the SSE fallback uses the same envelope.
+- [x] AG-UI event enum and envelope documented and versioned in `../../../../packages/contracts`;
+      the SSE fallback uses the same envelope. *(`schemas/agui-event.json#/$defs/serverEvent`;
+      `events.py` mirrors it field for field and the drift gate measures it on five axes. Both
+      transports build their frame from the one `AguiEvent`, so SSE and WebSocket cannot
+      disagree about the same journal row.)*
 - [ ] Tests: unit (sequencing, envelope, command validation), integration (append → fan-out →
       receive → reconnect → resume with no gap and no duplicate), security (cross-run and
       cross-tenant subscribe, unauthenticated upgrade, approval after permission revoked), edge

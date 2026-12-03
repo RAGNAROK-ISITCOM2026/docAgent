@@ -42,6 +42,8 @@ db/
     pool.md                 # connection pool sizing rationale under the VPS budget
   fixtures/
     synthetic/              # synthetic seed data only — never a client document
+  tests/                    # the migration suite: RLS coverage, chain, privacy declarations
+  pyproject.toml            # makes db/ a package the CI Python loop can run pytest in
 ```
 
 ## 3. Interfaces & contracts
@@ -55,11 +57,18 @@ db/
 | Documents | `documents`, `document_versions`, `document_tags`, `document_acl`, `document_sensitivity` |
 | Document IR | `document_ir_refs` (page/block index and pointers; payload in object storage) |
 | Execution | `jobs`, `runs`, `run_events`, `run_checkpoint_refs` |
+| Realtime | `agui_event_journal` (AG-UI resume journal; codes and identifiers only, 7-day retention) |
 | Review | `approvals`, `findings`, `claims`, `evidence_refs` |
-| Output | `exports`, `export_links` |
-| Providers | `provider_registry`, `provider_models`, `provider_activation_log` |
+| Output | `exports`, `export_links`, `reports` (pointer + hash; the rendered report is an object) |
+| Execution input | `run_commands` (agent run input by REFERENCE; the user's question stays in object storage) |
+| Execution lease | `run_claims` (one worker per run, across replicas; `holder` is a service identity, so no personal data) |
+| Run authorisation set | `run_documents` (every document a run touches; a PARTIAL join fails open, so the set must be complete) |
+| Providers | `provider_registry`, `provider_models`, `provider_activations` (the tenant_admin authorisation record an external call requires) |
 | Consent & legal basis | `consent_activation_log`, `legal_basis_per_document_type` |
 | Rights | `rights_requests`, `rights_request_steps`, `erasure_register` |
+| Access control | `document_acl` (principals, roles, corpus, acl_version), `acl_versions` (per-tenant monotonic counter) |
+| Corpus config | `corpus_document_types` (corpus -> document type; resolved server-side so a client cannot pick the basis gating its own upload) |
+| Idempotency | `idempotency_records` (24-hour TTL, keyed tenant+user+route+client_key) |
 | Retention | `retention_policies`, `retention_purge_runs` |
 | Audit | `audit_log` (pseudonymized identities, 12-month retention) |
 | Storage pointers | `s3_object_pointers` (bucket, key, version, hash, size, content type) |
@@ -83,10 +92,36 @@ privilege. `web` has no database credentials.
 
 ### P0
 
-Revisions `0001_tenancy` … `0006_audit_log` exist under `migrations/versions/` and
-`scripts/migrate-check.sh --json --offline` passes. They have **not** been applied to a
-database yet: Alembic is not installed in this environment, so nothing below that needs a live
-instance is ticked. See `schema/overview.md` for what is deployed versus specified.
+Revisions `0001_tenancy` … `0011_run_documents` exist under `migrations/versions/` and
+`scripts/migrate-check.sh --offline` passes (run 2026-12-03).
+
+**ADR 0019 correction (2026-12-03).** The chain typed `document_id`, `version_id`, `job_id`,
+`run_id`, `request_id`, `correlation_id`, `object_ref` and `purge_run_id` as `uuid`, while the API
+mints opaque prefixed ids (`job-<32 hex>`). `job-0a1b…` cannot occupy a `uuid` column and trimming
+the prefix to make it fit is what the ADR forbids, so those columns are now `text` with the
+contract's own shape as a CHECK — `migrations/idshape.py`, enforced by five tests in `tests/`.
+`tenant_id` and the `*_user_id` columns stay `uuid`: they are internal surrogate keys the API
+never mints, and `tenant_id` carries the RLS predicate's `::uuid` cast, so changing it is a
+separate decision with its own blast radius. The migrations had never been applied anywhere, so
+this was corrected **in place** rather than as a type-changing `ALTER`: `migrations/README.md`
+forbids editing an *applied* migration, and none of these is applied. They have **still not been applied
+to a database**: no instance has been migrated, so nothing below that needs a live instance is
+ticked. See `schema/overview.md` for what is deployed versus specified.
+
+`db/` now has its own test suite — `tests/`, 44 tests, run with
+`cd db && python -m pytest`. It had none before, and `tenancy_rls.py` — the **database half of
+tenant isolation** — was entirely unverified. The suite executes each `upgrade()` against a
+recording `op`, so the strongest assertion in it is structural rather than textual: *every table a
+migration creates is put behind row-level security in the same migration*. It also pins that the
+tenant policy guards writes as well as reads (`WITH CHECK`, not only `USING`), that an absent
+`docagent.tenant_id` denies instead of raising, that no role is ever granted `ALL`, that no DDL
+carries a credential, and that a revision declaring `Personal data: YES` is cited in **both**
+`schema/retention.md` and `schema/erasure.md`. See `tests/README.md`.
+
+**`db/` is still not in the CI Python loop.** `.github/workflows/ci-cd.yml` iterates a hardcoded
+package list that does not include `db`; adding it belongs to the infra unit and is requested in
+the wave handoff. Until then the suite runs locally only. `scripts/ci-verify-tenant-scoping.sh`
+also does not scan `db/`.
 
 - [x] Create tenancy and identity: `tenants`, `users`, `memberships` (`0001_tenancy`).
       Divergence from the indicative names above: `users`/`memberships`, not
@@ -97,9 +132,32 @@ instance is ticked. See `schema/overview.md` for what is deployed versus specifi
       (`sensitivity`, `storage_bucket`/`storage_key`/`storage_object_version`,
       `content_sha256`) rather than the separate `document_sensitivity` and
       `s3_object_pointers` tables sketched above: one row per document, one lock, one index.
-- [ ] `document_acl` — not built. Access is currently role-based through `memberships` plus the
-      sensitivity gate in `queries/acl.md`; a per-document ACL table arrives with sharing (P1)
-      and will carry its own isolation proof.
+- [x] Create `document_acl` and `acl_versions` (`0008_acl_and_corpus`). `policy/acl.py` already
+      evaluated `principals`, `roles_allowed`, `acl_version` and `rag_enabled` per object and no
+      relation held any of them, so the Postgres document repository could not be written at all.
+      `acl_versions` makes the per-tenant monotonic counter survive a restart — in memory, a
+      restart silently widened every cached read.
+- [x] Create `corpus_document_types` (`0008_acl_and_corpus`): the corpus -> document-type mapping
+      the legal-basis gate resolves server-side. Without it every upload is refused
+      `corpus_blocked`, which is correct and stays correct; this is the configuration path, not a
+      relaxation. Fixture: `fixtures/synthetic/011_corpus_document_types.sql`, **fixture only**.
+- [x] Create `idempotency_records`, `reports`, `run_commands`, `provider_activations`
+      (`0009_api_plane_tables`). `run_commands` holds `payload_ref`, never the payload: the user's
+      question is personal data and stays in object storage.
+- [x] Create `run_documents` (`0011_run_documents`): every document a run touches. `agent.runs`
+      permits 100 `document_ids` but `jobs` has a single `document_id`, so the
+      `runs -> jobs -> documents` authorisation join could only see one — and a **partial** join
+      fails OPEN, because the decision iterates the documents it is given and authorises against
+      the subset. An empty set denies; a partial set silently widens. Also the only source for
+      "which runs touched this document?", which the erasure sweep needs, hence
+      `run_documents_document_idx` alongside the primary key.
+- [x] Create `run_claims` (`0010_run_claims`): the run lease, moved out of one process's memory.
+      The in-memory ledger is correct and process-local, so a second API replica would grant the
+      same run twice and it would execute twice — unlike the other provisional adapters, which
+      lose durability rather than correctness. The whole check-and-take is one
+      `INSERT … ON CONFLICT … DO UPDATE … WHERE`, evaluated by PostgreSQL under the row lock.
+      `holder` is a worker service identity by constraint, so the table holds no personal data
+      and its retention row is operational cleanup.
 - [x] Create `jobs`, `runs`, `run_events` (`0003_jobs_runs`), with an idempotency key, bounded
       timeout, retry cap and an append-only journal.
 - [ ] `exports`, `export_links` — P1, with the export flow.

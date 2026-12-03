@@ -124,7 +124,10 @@ export interface paths {
         post: {
             parameters: {
                 query?: never;
-                header?: never;
+                header?: {
+                    /** @description A retried upload must not create a second document. */
+                    "Idempotency-Key"?: string;
+                };
                 path?: never;
                 cookie?: never;
             };
@@ -295,7 +298,10 @@ export interface paths {
         post: {
             parameters: {
                 query?: never;
-                header?: never;
+                header: {
+                    /** @description A retried write must not create a second job, export or request. */
+                    "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                };
                 path?: never;
                 cookie?: never;
             };
@@ -328,7 +334,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                job_id: string;
+                job_id: components["schemas"]["ResourceId"];
             };
             cookie?: never;
         };
@@ -338,7 +344,7 @@ export interface paths {
                 query?: never;
                 header?: never;
                 path: {
-                    job_id: string;
+                    job_id: components["schemas"]["ResourceId"];
                 };
                 cookie?: never;
             };
@@ -369,7 +375,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                run_id: string;
+                run_id: components["schemas"]["ResourceId"];
             };
             cookie?: never;
         };
@@ -379,7 +385,7 @@ export interface paths {
                 query?: never;
                 header?: never;
                 path: {
-                    run_id: string;
+                    run_id: components["schemas"]["ResourceId"];
                 };
                 cookie?: never;
             };
@@ -410,7 +416,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                run_id: string;
+                run_id: components["schemas"]["ResourceId"];
             };
             cookie?: never;
         };
@@ -423,7 +429,7 @@ export interface paths {
                 query?: never;
                 header?: never;
                 path: {
-                    run_id: string;
+                    run_id: components["schemas"]["ResourceId"];
                 };
                 cookie?: never;
             };
@@ -435,7 +441,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "text/event-stream": components["schemas"]["AguiEvent"];
+                        "text/event-stream": components["schemas"]["serverEvent"];
                     };
                 };
             };
@@ -453,7 +459,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                run_id: string;
+                run_id: components["schemas"]["ResourceId"];
             };
             cookie?: never;
         };
@@ -469,7 +475,7 @@ export interface paths {
                 query?: never;
                 header?: never;
                 path: {
-                    run_id: string;
+                    run_id: components["schemas"]["ResourceId"];
                 };
                 cookie?: never;
             };
@@ -503,7 +509,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                run_id: string;
+                run_id: components["schemas"]["ResourceId"];
             };
             cookie?: never;
         };
@@ -517,7 +523,7 @@ export interface paths {
                 query?: never;
                 header?: never;
                 path: {
-                    run_id: string;
+                    run_id: components["schemas"]["ResourceId"];
                 };
                 cookie?: never;
             };
@@ -556,7 +562,10 @@ export interface paths {
         post: {
             parameters: {
                 query?: never;
-                header?: never;
+                header: {
+                    /** @description A retried write must not create a second job, export or request. */
+                    "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                };
                 path?: never;
                 cookie?: never;
             };
@@ -587,6 +596,117 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/exports/{export_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                export_id: components["schemas"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Fetch a rendered export artefact
+         * @description `export_id` is the id of the job that `POST /exports` returned: one accepted request is
+         *     one export. A repeat export is a **new version** with its own manifest, never an
+         *     overwrite.
+         *
+         *     The ACL is re-checked **at download time against the artefact's recorded sources**, and
+         *     is never inherited from export time. A document can be frozen under art. 18 or 21, or
+         *     erased, after the artefact was written; an artefact sitting in the store is not evidence
+         *     that fetching it is still allowed. This is the same argument ADR 0013 makes for
+         *     authorising at approval time.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    export_id: components["schemas"]["ResourceId"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The artefact. `Content-Type` is the format's own media type. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/pdf": string;
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document": string;
+                        "application/json": string;
+                        "text/csv": string;
+                    };
+                };
+                403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+                /** @description Still rendering */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/exports/{export_id}/manifest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                export_id: components["schemas"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The export manifest - what was exported, from which sources, and its hash
+         * @description Carries no URL and no token by design: a manifest is a record, not a capability.
+         *     `content_hash` is of the exact stored bytes, so a download is integrity-checkable.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    export_id: components["schemas"]["ResourceId"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The manifest */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["export-manifest"];
+                    };
+                };
+                403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -626,7 +746,10 @@ export interface paths {
         post: {
             parameters: {
                 query?: never;
-                header?: never;
+                header: {
+                    /** @description A retried write must not create a second job, export or request. */
+                    "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                };
                 path?: never;
                 cookie?: never;
             };
@@ -658,7 +781,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                request_id: string;
+                request_id: components["schemas"]["ResourceId"];
             };
             cookie?: never;
         };
@@ -673,7 +796,7 @@ export interface paths {
                 query?: never;
                 header?: never;
                 path: {
-                    request_id: string;
+                    request_id: components["schemas"]["ResourceId"];
                 };
                 cookie?: never;
             };
@@ -699,12 +822,257 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The model registry
+         * @description Read-only. `find()` returns nothing rather than a close-enough substitute.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The registry */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ModelEntry"][];
+                    };
+                };
+                403: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/providers/{provider_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: components["schemas"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Activate a provider for this tenant
+         * @description There is no automatic fallback to another provider, and no silent change of region or
+         *     retention policy. The activation records the audit trail of the instruction: who
+         *     confirmed, when, and a hash of what they were shown.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    provider_id: components["schemas"]["ResourceId"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["Activation"];
+                };
+            };
+            responses: {
+                /** @description Activated */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Activation"];
+                    };
+                };
+                403: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+            };
+        };
+        post?: never;
+        /** Deactivate a provider for this tenant */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    provider_id: components["schemas"]["ResourceId"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Deactivated */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Activation"];
+                    };
+                };
+                403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/corpora": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The corpus to document-type mapping
+         * @description `tenant_admin` only, and the permission is checked as well as the role. `platform_admin`
+         *     cannot reach this: it holds no content action, and an operator must not decide which
+         *     legal basis governs a tenant's corpus on their behalf.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Configured corpora */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CorpusMappingPage"];
+                    };
+                };
+                403: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/corpora/{corpus_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                corpus_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Configure the document type a corpus is governed by
+         * @description `PUT` rather than `POST`: the caller names the resource and the outcome is identical
+         *     however many times the request arrives, so no `Idempotency-Key` is required. An unmapped
+         *     corpus still blocks every upload - configuring one is what lifts the block, and nothing
+         *     here weakens the legal-basis gate.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    corpus_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CorpusMappingRequest"];
+                };
+            };
+            responses: {
+                /** @description Configured */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CorpusMapping"];
+                    };
+                };
+                403: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+            };
+        };
+        post?: never;
+        /**
+         * Withdraw a corpus mapping
+         * @description Sets `active: false`. The mapping is retained so the withdrawal is auditable.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    corpus_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Withdrawn */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CorpusMapping"];
+                    };
+                };
+                403: components["responses"]["Error"];
+                /** @description Never configured */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         Error: components["schemas"]["error"];
         Provenance: components["schemas"]["provenance"];
+        ResourceId: string;
         /** @enum {string} */
         Sensitivity: "public" | "internal" | "confidential" | "sensitive";
         /** @enum {string} */
@@ -713,8 +1081,7 @@ export interface components {
             document_id: string;
             version_id: string;
             state: components["schemas"]["DocumentState"];
-            /** Format: uuid */
-            job_id: string;
+            job_id: components["schemas"]["ResourceId"];
         };
         Document: {
             document_id: string;
@@ -739,9 +1106,101 @@ export interface components {
             items: components["schemas"]["Document"][];
             next_cursor?: string | null;
         };
+        /** @enum {string} */
+        ProviderMode: "A_local" | "B_tenant_provider" | "C_platform_key";
+        Activation: {
+            provider_id: components["schemas"]["ResourceId"];
+            tenant_id: components["schemas"]["ResourceId"];
+            mode: components["schemas"]["ProviderMode"];
+            /** @description HTTPS only. Private, loopback and metadata addresses are refused; redirects and DNS are re-resolved. */
+            endpoint_url?: string | null;
+            /** @default false */
+            active: boolean;
+            confirmed_by?: string | null;
+            /** Format: date-time */
+            confirmed_at?: string | null;
+            /** @description A hash of what the confirming admin was shown - the audit trail of the instruction, not its text. */
+            displayed_text_hash?: string | null;
+            /** @default false */
+            dpa_on_file: boolean;
+            /** @description No silent change of region. Pinned here so a change is a contract change. */
+            region?: string | null;
+            /** @description No silent change of retention policy. */
+            retention_days?: number | null;
+            /**
+             * @description Whether this tenant has authorised Sensitive content leaving for this provider. Default false: unknown sensitivity is treated as Sensitive.
+             * @default false
+             */
+            external_sensitive_authorised: boolean;
+        };
+        ModelEntry: {
+            provider_id: components["schemas"]["ResourceId"];
+            model_id: components["schemas"]["ResourceId"];
+            version: components["schemas"]["ResourceId"];
+            task_classes: string[];
+            capabilities: string[];
+            context_length: number;
+            max_output_tokens: number;
+            /** @default false */
+            is_local: boolean;
+            governance?: components["schemas"]["Governance"];
+        };
+        /**
+         * @description Who checked a provider's governance claims, and when. **Tenant-facing by decision**, not
+         *     internal: `docs/compliance/07-subprocessors.md` section 3 already requires the Privacy
+         *     Center to show the tenant "Source of this statement" and "Date checked" continuously,
+         *     and those two fields are exactly these. The contract's previous silence made a mandated
+         *     disclosure unrenderable.
+         *
+         *     `source` is an identifier, never free text. It is rendered to a tenant, and an
+         *     unconstrained 128-character field rendered to a tenant is where a person's name or
+         *     email address eventually lands - which would turn a governance record into personal
+         *     data and pull it into the retention and erasure tables.
+         */
+        Verification: {
+            /** Format: date */
+            verified_on?: string | null;
+            /** @description A reference to the evidence, not a description of it. */
+            source?: string | null;
+        };
+        Governance: {
+            region?: string | null;
+            retention_days?: number | null;
+            trains_on_data?: boolean | null;
+            dpa_reference?: string | null;
+            /** @description The lawful basis for an international transfer, by reference. */
+            transfer_mechanism?: string | null;
+            verification?: components["schemas"]["Verification"];
+        };
+        CorpusMappingRequest: {
+            document_type: string;
+        };
+        CorpusMapping: {
+            corpus_id: string;
+            document_type: string;
+            active: boolean;
+        };
+        CorpusMappingPage: {
+            items: components["schemas"]["CorpusMapping"][];
+        };
+        /**
+         * @description Only an **agent** run is created here. The other three job kinds exist, and `Job.kind`
+         *     still reports all four, but each is created by the route that owns its inputs:
+         *
+         *     - `ocr`     -> `POST /documents`, which persists the version and enqueues the job.
+         *                    An OCR message requires `version_id` and `object_ref`, which only the
+         *                    upload path knows.
+         *     - `export`  -> `POST /exports`, which carries the format and the reviewed run.
+         *     - `privacy` -> `POST /privacy/rights-requests`, which carries the request and scope.
+         *
+         *     Declaring all four here promised something this endpoint cannot do: the queue contracts
+         *     require references `JobRequest` has no field for, so `create_job` refused after the
+         *     route had already accepted the request. Narrowing the enum makes the refusal happen in
+         *     validation, where a client can act on it, instead of as a 500.
+         */
         JobRequest: {
             /** @enum {string} */
-            kind: "ocr" | "agent" | "export" | "privacy";
+            kind: "agent";
             document_id?: string;
             corpus_id?: string;
             /**
@@ -752,14 +1211,12 @@ export interface components {
             idempotency_key?: string;
         };
         Job: {
-            /** Format: uuid */
-            job_id: string;
+            job_id: components["schemas"]["ResourceId"];
             /** @enum {string} */
             kind: "ocr" | "agent" | "export" | "privacy";
             /** @enum {string} */
-            state: "queued" | "running" | "succeeded" | "failed" | "cancelled" | "dead_lettered";
-            /** Format: uuid */
-            run_id?: string | null;
+            state: "queued" | "held" | "running" | "succeeded" | "failed" | "cancelled" | "dead_lettered";
+            run_id?: components["schemas"]["ResourceId"] | null;
             attempt?: number;
             /** Format: date-time */
             created_at: string;
@@ -770,8 +1227,7 @@ export interface components {
             next_cursor?: string | null;
         };
         Run: {
-            /** Format: uuid */
-            run_id: string;
+            run_id: components["schemas"]["ResourceId"];
             /** @enum {string} */
             state: "accepted" | "planning" | "running" | "awaiting_review" | "completed" | "failed" | "cancelled";
             structure_id?: string | null;
@@ -799,8 +1255,7 @@ export interface components {
             citations: components["schemas"]["provenance"][];
         };
         Report: {
-            /** Format: uuid */
-            run_id: string;
+            run_id: components["schemas"]["ResourceId"];
             structure_id: string;
             template_id?: string;
             /** @description Audit ids explaining every difference from the template. */
@@ -810,8 +1265,7 @@ export interface components {
             generated_at: string;
         };
         ExportRequest: {
-            /** Format: uuid */
-            run_id: string;
+            run_id: components["schemas"]["ResourceId"];
             /** @enum {string} */
             format: "pdf" | "docx" | "json" | "csv";
             /** @default true */
@@ -839,8 +1293,7 @@ export interface components {
             proof_count?: number | null;
         };
         RightsRequestState: {
-            /** Format: uuid */
-            request_id: string;
+            request_id: components["schemas"]["ResourceId"];
             kind: string;
             /** @enum {string} */
             state: "open" | "in_progress" | "completed" | "failed";
@@ -850,16 +1303,7 @@ export interface components {
             /** Format: date-time */
             opened_at?: string;
         };
-        AguiEvent: {
-            /** @enum {string} */
-            event: "run_accepted" | "plan_validated" | "step_started" | "step_progress" | "step_finished" | "step_failed" | "approval_required" | "run_completed" | "run_cancelled";
-            /** Format: uuid */
-            run_id: string;
-            correlation_id?: string;
-            step?: string;
-            progress?: number;
-            error_code?: string;
-        };
+        AguiEvent: components["schemas"]["serverEvent"];
         /**
          * Error envelope
          * @description The single error shape for every API response. `message` is client-safe: it never contains document content, an excerpt, a filename, an email, a prompt, a provider response or a connection string.
@@ -881,6 +1325,39 @@ export interface components {
                 [key: string]: string | number | boolean | null;
             };
         };
+        /** Server event */
+        serverEvent: {
+            /** @enum {string} */
+            event: "run_accepted" | "plan_validated" | "step_started" | "step_progress" | "step_finished" | "step_failed" | "approval_required" | "run_completed" | "run_cancelled";
+            run_id: string;
+            job_id?: string;
+            correlation_id: string;
+            /** @description Monotonic per run. Lets the client detect a gap after a reconnect instead of silently missing a step. */
+            sequence: number;
+            /** Format: date-time */
+            emitted_at: string;
+            step_id?: string;
+            /** @enum {string} */
+            agent?: "structurer" | "analyzer" | "auditor" | "editor" | "verifier" | "evaluator";
+            /** @description Fraction of the step, not of the document. Never a page count that would hint at the content. */
+            progress?: number;
+            /** @enum {string} */
+            state?: "accepted" | "planning" | "running" | "awaiting_review" | "completed" | "failed" | "cancelled";
+            review_required?: boolean;
+            review_record_id?: string;
+            /** @description Catalogue key. A key cannot carry an excerpt; a formatted message could. */
+            reason_key?: string;
+            /** @description Mirrors common/error.json codes. The code only — no provider message, no stack, no detail value. */
+            error_code?: string;
+            retryable?: boolean;
+            /** @description Counters and durations. Allowed because none of them reconstructs content. */
+            metrics?: {
+                duration_ms?: number;
+                tool_calls_used?: number;
+                steps_done?: number;
+                steps_total?: number;
+            };
+        };
         /**
          * Provenance
          * @description Required on every claim, citation and block. One page and one block, deliberately: a reference spanning pages could not answer 'which page is this from'.
@@ -892,6 +1369,86 @@ export interface components {
             source_hash: string;
             page_number: number;
             block_id: string;
+        };
+        /** @description Field NAMES and pointers only. Echoing the offending value here would copy document content into a manifest that travels further than the document. */
+        validationIssue: {
+            code: string;
+            /** @description JSON Pointer into the exported result. */
+            pointer: string;
+            count?: number;
+        };
+        /**
+         * Export manifest
+         * @description What was exported, from which version, validated how, and approved by whom. The manifest describes the artifact; it is not the artifact and never embeds it. `download` describes a short-lived, user-bound, revocable reference — there is no field for a durable or shareable URL, because an export link that outlives its authorisation is an uncontrolled copy. A manifest whose validation failed or whose review is missing is not exportable: the schema requires the evidence of both.
+         */
+        "export-manifest": {
+            manifest_id: string;
+            tenant_id: string;
+            run_id: string;
+            /** @description packages/contracts VERSION the result was validated against, so an old export stays interpretable. */
+            contract_version: string;
+            /** @enum {string} */
+            format: "pdf" | "docx" | "json" | "csv";
+            /** @description Object storage key. Never a presigned URL: a URL stored in a manifest is a credential stored in a manifest. */
+            artifact_ref: string;
+            /** @description Hash of the produced bytes. Lets a recipient prove the file was not altered after approval. */
+            content_hash: string;
+            byte_size: number;
+            locale?: string;
+            /** @description True when sensitive spans were removed for this audience. */
+            redacted?: boolean;
+            /** @description An export without provenance is not a DocAgent export; false is a deliberate, recorded choice. */
+            include_citations?: boolean;
+            /** @description Exact document versions the export rests on. Required: an export that cannot name its sources cannot be re-verified when a document changes. */
+            sources: components["schemas"]["provenance"][];
+            section_count?: number;
+            citation_count?: number;
+            /** @description Sections exported without sufficient evidence. Disclosed, never dropped from the manifest to make an export look clean. */
+            unsupported_section_ids?: string[];
+            validation: {
+                /** @description $id of the schema the result was checked against. */
+                schema_id: string;
+                valid: boolean;
+                error_count: number;
+                issues?: components["schemas"]["validationIssue"][];
+                /** Format: date-time */
+                validated_at: string;
+            };
+            /** @description Proof a human approved. Recorded by reference: the reviewer is a pseudonymous id, never a name or an email. */
+            review: {
+                review_record_id: string;
+                /** @enum {string} */
+                decision: "approve" | "reject" | "request_changes";
+                reviewer_id: string;
+                /** Format: date-time */
+                decided_at: string;
+            };
+            /** @description Reference to a short-lived, user-bound, revocable download. No URL, no token, no bearer value: the API mints one per request against this reference. */
+            download?: {
+                reference: string;
+                /** Format: date-time */
+                expires_at: string;
+                /** @description Only this subject may redeem it. An unbound link is a public link. */
+                bound_user_id: string;
+                revoked: boolean;
+                max_downloads?: number;
+            };
+            /** Format: date-time */
+            exported_at: string;
+            /**
+             * Format: date-time
+             * @description Retention of the artifact itself. Null only for a format the tenant retention table declares permanent.
+             */
+            expires_at?: string | null;
+            $defs: {
+                /** @description Field NAMES and pointers only. Echoing the offending value here would copy document content into a manifest that travels further than the document. */
+                validationIssue: {
+                    code: string;
+                    /** @description JSON Pointer into the exported result. */
+                    pointer: string;
+                    count?: number;
+                };
+            };
         };
     };
     responses: {
@@ -907,6 +1464,8 @@ export interface components {
     };
     parameters: {
         DocumentId: string;
+        /** @description A retried write must not create a second job, export or request. */
+        IdempotencyKey: string;
         Limit: number;
         Cursor: string;
     };

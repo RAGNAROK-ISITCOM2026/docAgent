@@ -10,9 +10,13 @@
 !services/
 
 # --- Workspace manifests and lockfiles (deterministic installs) -------------
+# bun.lock, not pnpm-lock.yaml: the root package.json declares
+# "packageManager": "bun@1.4.2" with "workspaces": ["apps/*","packages/*"], and bun.lock is the
+# only lockfile in the tree. The two pnpm entries that used to sit here re-included files that
+# have never existed, so a `--frozen-lockfile` install had no lockfile to be frozen against --
+# a resolve-from-scratch install wearing the name of a reproducible one.
 !package.json
-!pnpm-lock.yaml
-!pnpm-workspace.yaml
+!bun.lock
 !tsconfig.json
 !tsconfig.base.json
 !pyproject.toml
@@ -28,7 +32,7 @@
 
 # --- Re-exclusions inside the included paths (junk, caches, build output) ---
 **/node_modules/
-**/.pnpm-store/
+**/.bun-cache/
 **/.next/
 **/.turbo/
 **/.venv/
@@ -82,4 +86,17 @@ infra/env/
 infra/observability/
 infra/backup/
 scripts/
+
+# db/ is not a build input EXCEPT the migration chain: compose.yaml's one-shot `migrations`
+# unit runs the api image as `alembic upgrade head`, so db/migrations must reach the context or
+# that container cannot start. Narrowed rather than removed -- the fixtures (synthetic document
+# bytes), queries, schema registers and tests all stay out. `**/fixtures/` above already denies
+# db/fixtures/ independently; this is belt and braces, not a substitute for it.
+# The re-exclusions AFTER the exception are required: last match wins, so without them
+# `!db/migrations/` would pull the caches back in past the `**/__pycache__/` rule above.
 db/
+!db/migrations/
+db/migrations/**/__pycache__/
+db/migrations/**/*.pyc
+db/migrations/rollback/
+db/migrations/README.md

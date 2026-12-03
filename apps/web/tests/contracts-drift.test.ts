@@ -9,6 +9,7 @@ import {
   EXPORT_LOCALE_PATTERN,
   JOB_KIND_VALUES,
   JOB_STATE_VALUES,
+  PROVIDER_MODE_VALUES,
   REASON_KEY_PATTERN,
   REVIEW_DECISION_VALUES,
   RIGHTS_KIND_VALUES,
@@ -73,7 +74,7 @@ describe("enum tuples mirror openapi/api-v1.yaml", () => {
     ["RIGHTS_STATE_VALUES", RIGHTS_STATE_VALUES],
     ["STORE_ACTION_VALUES", STORE_ACTION_VALUES],
     ["STORE_STATE_VALUES", STORE_STATE_VALUES],
-    ["AGUI_EVENT_VALUES", AGUI_EVENT_VALUES],
+    ["PROVIDER_MODE_VALUES", PROVIDER_MODE_VALUES],
   ];
 
   for (const [name, values] of cases) {
@@ -87,6 +88,26 @@ test("ERROR_CODE_VALUES is exactly schemas/common/error.json", () => {
   ) as { properties: { code: { enum: string[] } } };
   const contract = [...schema.properties.code.enum].sort();
   expect([...ERROR_CODE_VALUES].sort()).toEqual(contract);
+});
+
+/**
+ * `AguiEvent` used to be inlined in `api-v1.yaml` and is now
+ * `$ref: "../schemas/agui-event.json#/$defs/serverEvent"`, so the `enum: [...]` literal that
+ * `contractEnums()` scans for is no longer in that document. Following the `$ref` is the fix;
+ * dropping the tuple from the table without this would have left `lib/agui.ts`'s frame
+ * validation — the thing that decides which events reach the run timeline — unguarded.
+ *
+ * Asserted as exact equality rather than "matches some enum in the document", which is stricter
+ * than what it replaces: a ninth event added upstream now fails here instead of silently
+ * matching a same-shaped enum elsewhere.
+ */
+test("AGUI_EVENT_VALUES is exactly schemas/agui-event.json serverEvent", () => {
+  const schema = JSON.parse(
+    readFileSync(new URL("schemas/agui-event.json", CONTRACTS), "utf8"),
+  ) as { $defs: { serverEvent: { properties: { event: { enum: string[] } } } } };
+  const contract = [...schema.$defs.serverEvent.properties.event.enum].sort();
+  expect(contract.length).toBeGreaterThan(0);
+  expect([...AGUI_EVENT_VALUES].sort()).toEqual(contract);
 });
 
 test("the contract patterns are the ones the API enforces", () => {

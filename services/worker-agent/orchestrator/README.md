@@ -1,120 +1,111 @@
-# orchestrator — supervisor graph and deterministic Decision Maker
+# orchestrator — supervisor graph, deterministic Decision Maker, and the runtime adapters
 
 > Deployment unit: worker-agent
 > Spec sections: 06 (Orchestration, Planification), 07, 08, 08A-F, 11
-> Phase: P1 for the general supervisor; the subject-driven report workflow below is **P2**
+> Phase: P1 for the supervisor and the consume loop; the subject-driven report workflow is **P2**
 
 ## 1. Responsibility
 
 The orchestrator holds the two non-agent actors of the agentic plane. The **Supervisor** keeps the
-versioned run state, executes dependencies, launches independent branches, merges typed outputs
-and manages checkpoint/resume. The **Decision Maker** selects which workflow and which agents are
-useful for a given request, using deterministic rules first and an optional structured LLM call
-second. Neither grants a right.
+versioned run state, executes the plan's steps, merges typed branch outputs and bounds everything.
+The **Decision Maker** selects which workflow — and therefore which agents — runs for a given
+request, using deterministic rules. Neither grants a right.
 
 **Owns**
-- Graph definition, node registry, edge conditions and the authorized parallel branches.
-- Versioned run state and its checkpoints; resume from the last completed node.
-- Fan-out / fan-in, typed output merging and conflict detection between agent outputs.
-- Bounded node count, bounded retries per node, run wall-clock deadline, bounded concurrent runs.
+- Graph definition, node registry, the plan-to-sequence mapping and the authorized branches.
+- Versioned run state; bounded node count, retries per node, run wall-clock, concurrent runs.
 - Plan generation: a validated plan with workflow, step order, rationale and review requirement.
 - Human-interrupt handling: halt on a required review, surface the result, wait for a decision.
-- Checkpoint retention: purge 7 days after run end.
+- The consume loop for `agent.runs`, and the four runtime adapters that drive it.
+- The structured logger and its field allowlist for this unit.
 
 **Does not own**
 - Agent prompts, agent tools and agent I/O schemas — `../agents/`.
 - Retrieval and Evidence Pack construction — `../rag/`.
-- Artefact rendering and signed links — `../export/`.
+- Artefact rendering, the manifest and the export consumer — `../export/`.
 - ACL, roles, quotas, approval permission checks — `../../api/app/policy/`.
 - Provider selection, keys, cost ceilings per provider — `../../api/app/llm/`.
+- The run ledger itself: PostgreSQL owns it, behind the API's `/internal/v1` plane.
 
 ## 2. Structure
 
-Shipped today — the subject-driven report workflow, as a library:
-
 ```
 orchestrator/
-  __init__.py              # public surface: build_graph, DecisionMaker, state, limits, errors
-  decision.py              # WorkflowPlan contract, PolicySnapshot, DecisionMaker, plan guards
-  state.py                 # RunLimits.from_env, ReportRequest, NodeTrace, SupervisorState
-  nodes.py                 # port protocols, Ports, default_ports, the eight node adapters
-  graph.py                 # RunAdmission, SequentialGraph, build_graph, engine resolution
-  errors.py                # PlanValidationError, RunStepLimitExceeded, RunDeadlineExceeded, ...
+  __init__.py              # public surface (56 names)
+  decision.py              # WorkflowPlan, PolicySnapshot, DecisionMaker, plan guards, reconcile
+  state.py                 # RunLimits, ReportRequest, SupervisorState + the agent-output shapes
+  nodes.py                 # port protocols, Ports, default_ports, the thirteen node adapters
+  graph.py                 # RunAdmission, SequentialGraph, build_graph, sequence_for
+  errors.py                # the typed orchestrator failures
+  runs.py                  # RunIdentity, RunBudgets, AgentRunJob.from_bytes
+  ports.py                 # QueueMessage, ConsumerPort, RunInputPort, RunLedgerPort, RunCallback
+  consumer.py              # ConsumerConfig, Heartbeat, RunOutcome, AgentRunWorker
+  runtime.py               # RuntimeDependencies, build_ports  <- the caller of default_ports
+  logs.py                  # the field allowlist and StderrJsonLogger
   entrypoint.py            # console script `docagent-worker-agent`
-  tests/
-    conftest.py            # a fake for every port, plus personal-data sentinels
-    test_decision.py       # the Decision Maker cannot escalate; determinism; fail-closed
-    test_graph.py          # end-to-end run, review halt, step cap, deadline, retries, logs
-    test_state.py          # immutability, repr redaction, safe log projection, env limits
+  adapters/                # the runtime extra: aio-pika and httpx, imported function-scoped
+    availability.py        #   AdapterUnavailable, missing_runtime_clients
+    amqp.py                #   AmqpConsumer: ConsumerPort over AMQP
+    internal_api.py        #   InternalRunInput / InternalRunLedger / InternalRunCallback
+  tests/                   # 390 tests
+    conftest.py            #   a fake for every port, including the five agent ports
+    test_decision.py 18    test_graph.py 29     test_state.py 12      test_runs.py 65
+    test_consumer.py 93    test_ports.py 20     test_workflows.py 62  test_wiring.py 91
 ```
 
-Also shipped — the consume loop and the queue contract, covered since 2026-12-03:
+### What changed on 2026-12-03, and why it mattered
+
+Three things in this folder were structurally dead. They are not any more.
+
+**`default_ports()` had no caller.** It is the only function that binds the real `rag`, `agents`
+and `export` entry points, and nothing invoked it, so the whole agent plane was unreachable from
+the graph. `runtime.build_ports()` is now that caller, and `test_wiring.py` asserts it binds every
+port — including the five agents — so the orphan cannot come back silently.
+
+**The Decision Maker had one workflow and no caller.** `WorkflowName` had a single member and the
+plan was read from the stored command, never produced, so `CorpusBlockedError` on a RAG-disabled
+corpus was dead code. There are now three workflows, deterministic rules that select between them,
+and exactly one production call site: `AgentRunWorker.execute()`, once per run.
+
+**The plan did not drive the graph.** `build_graph` ignored `plan.steps` and always ran
+`default_sequence()`. `SequentialGraph` now resolves `sequence_for(state.plan)` at `invoke()`, so a
+plan that selects `evidence_audit` really does run the Auditor and the Verifier.
+
+The five contracted agents are reached only through `agents.base.runtime.run_agent` with their
+registered `AgentContract`. No node calls `analyze()`, `audit()`, `edit_section()`, `verify()` or
+`retrieve_evidence()` directly: that would skip the limit clamp, the tool budget, the output
+validation, the provenance re-check and the review floor, which is everything `run_agent` is for.
+
+**Bypass audit, 2026-12-03 — clean.** Re-checked deliberately rather than assumed: there are
+exactly five `run_agent` call sites in this folder, one per contracted agent, each passing the
+module-level `*_CONTRACT` constant and never an ad-hoc contract. The agent functions appear only
+as the callable handed *into* `run_agent` (`lambda ctx: analyze(ctx, extractor=extractor)` and
+friends), so the clamp, the deadline, the output validation and the review floor all run around
+them with no way past. The Tool Broker is reached by one agent only — `broker=broker` is passed
+to `AUDITOR_CONTRACT` alone, which is correct, because the Auditor's read-only `rules.lookup` is
+still the only declared tool and every other contract declares `tools=frozenset()` with
+`max_tool_calls=0`. Nothing in this folder constructs a `ToolSpec`, widens an allowlist, or calls
+a tool handler directly.
+
+### The three workflows
+
+| Workflow | Adds | Selected when |
+| --- | --- | --- |
+| `subject_report` | — (the original five steps) | the baseline, and **any** low-confidence subject |
+| `cited_analysis` | Retriever, Analyzer, Editor, Verifier | `extract`, `compare`, `timeline`, `procedure` |
+| `evidence_audit` | + Auditor | person-affecting intents, or a Confidential/Sensitive corpus |
+
+Ambiguity is checked **first**: below `LOW_CONFIDENCE` the baseline runs whatever the intent says,
+per ADR 0012. An intent read from a question we barely parsed is not a basis for a heavier workflow.
+
+### Still specified, not built
 
 ```
 orchestrator/
-  consumer.py              # ConsumerConfig.from_env, Heartbeat, RunOutcome, AgentRunWorker (534 lines)
-  runs.py                  # RunIdentity, RunBudgets, AgentRunJob.from_bytes, error_locations (281 lines)
-  ports.py                 # QueueMessage, ConsumerPort, RunInputPort, RunLedgerPort, RunCallbackPort
-  tests/
-    test_runs.py           # the agent.runs contract: content refusal, no input echo, budgets (65)
-    test_consumer.py       # idempotency, retryable-vs-terminal, narrowing, heartbeat, loop (91)
-    test_ports.py          # delivery and stored-command repr guards, log projection, ports (20)
+  supervisor/checkpoint.py # see §4: no checkpoint store exists, deliberately
+  decision_maker/          # the optional structured LLM refinement, behind a flag
+  retention/purge_checkpoints.py
 ```
-
-These three are real and live — `entrypoint.py:8` imports from `consumer.py`, which imports
-`ports.py` and `runs.py` — and they carry security-relevant logic: `run_id` idempotency through
-`RunLedgerPort.claim()`, `RunBudgets.narrow()` (a job may only *narrow* an environment limit),
-payload rejection in `runs._reject_content_fields()`, retryable-vs-terminal error classification
-(`RETRYABLE_ERROR_CODES`, `TERMINAL_ERRORS`) and the `log_fields()` projections. Each of those is
-now asserted, and the three load-bearing ones were mutation-checked: ignoring `claim()`'s verdict,
-dropping the `RETRYABLE_ERROR_CODES` test, or replacing `narrow()` with the raw environment limits
-each turns a test red.
-
-**Still unverified, deliberately.** The four injected adapters — broker, run-command reader, run
-ledger, callback — do not exist, so nothing here has ever consumed a RabbitMQ delivery or read a
-stored run command over HTTP. The suite proves the *decisions* the worker makes about a delivery
-(claim, classify, narrow, report, ack/nack/DLQ), not that a broker ever hands it one. Concurrency
-is exercised through a reentrant run against the shared `RunAdmission`, not through real threads.
-
-**The two ledger defects those tests found are fixed** (2026-12-03). `handle_job` no longer writes
-`ledger.finish()` for a delivery it is about to requeue: a run going back to the durable queue
-keeps its claim open, and the ledger's own lease expiry releases it — the path
-`RunLedgerPort.claim`'s docstring already defines for a worker that crashed mid-run. Before the
-fix, `finish(status=FAILED)` marked the run terminal, `claim()` then refused the redelivery, the
-retry was acknowledged as a duplicate and `AGENT_MAX_ATTEMPTS` bought nothing. `RunLedgerPort` is
-**unchanged** — no `release()` was added: the lease is the ledger's own business, and widening a
-two-method port no adapter has been written against would be the wrong trade. Separately, `claim()`
-is now wrapped exactly as `finish()` is, so a ledger outage requeues the delivery as back-pressure
-instead of ending the consume loop with the delivery undecided. `handle_job`'s docstring now
-describes what the code does. Asserted by `test_a_requeued_run_stays_claimable_for_its_retry`,
-`test_a_requeued_transient_failure_is_never_written_to_the_ledger` and
-`test_a_ledger_outage_on_claim_is_back_pressure_not_a_dead_loop`; there is no `xfail` left in this
-folder.
-
-**One open privacy item, deliberately not bundled into that change:** `plan_ref` reaches the logs
-verbatim through `AgentRunJob.log_fields()`, and the validator refuses only URL shapes, so a
-producer that uses an uploaded filename as its stored-plan reference would put a filename in a log
-line. The fix belongs to the producer-side `agent.runs` contract, not to this consumer — see §4.
-
-Still specified, not built — the general P1 supervisor:
-
-```
-orchestrator/
-  edges.py                 # dependency and condition edges, allowed parallel branches
-  supervisor/              # dispatcher, fanout, merge, conflict, checkpoint, interrupt
-  decision_maker/          # rules table, planner, plan_schema, guards for the nine-step run
-  retention/               # purge_checkpoints.py, daily, 7 days after run end
-```
-
-**Phase honesty.** The report workflow is **P2** work and P0 is not done: there is no API, no OCR
-worker, no store, no checkpoint table. It is built now as a self-contained, unit-tested library
-with every external dependency behind an injected port. It does not run in production until P0
-lands, and `entrypoint.py` deliberately exits with a configuration error (`EX_CONFIG`, 78)
-instead of starting. The precise reason, per `entrypoint.main()`'s own docstring: the consume
-loop **is** written (`consumer.AgentRunWorker.run`), but its four injected adapters — broker,
-run-command reader, run ledger and callback — cannot be constructed here, because this unit
-depends on no broker client and no HTTP client. Starting anyway would report a healthy worker
-that consumes nothing.
 
 ## 3. Interfaces & contracts
 
@@ -122,133 +113,290 @@ that consumes nothing.
 DecisionMaker(policy: PolicySnapshot, logger: LoggerPort)
     .choose_workflow(subject: Subject, *, ctx: RequestContext) -> WorkflowPlan
 
-build_graph(*, ports: Ports, limits: RunLimits | None = None,
-            engine: GraphEngine | None = None, admission: RunAdmission | None = None,
-            sequence: Sequence[str] | None = None) -> CompiledGraph
+reconcile_plan(stored: WorkflowPlan, derived: WorkflowPlan, policy: PolicySnapshot) -> WorkflowPlan
+sequence_for(plan: WorkflowPlan) -> tuple[str, ...]
+
+build_graph(*, ports, limits=None, engine=None, admission=None, sequence=None) -> CompiledGraph
 CompiledGraph.invoke(state: SupervisorState) -> SupervisorState
 
-default_ports(*, logger, clock, embedder, store, min_score,
-              max_evidence_chunks, max_evidence_tokens, corpus_policy=None) -> Ports
+default_ports(*, logger, clock, embedder, store, min_score, max_evidence_chunks,
+              max_evidence_tokens, corpus_policy=None, broker=None, extractor=None,
+              policy_requires_review=False) -> Ports
+build_ports(deps: RuntimeDependencies, ctx, run_input, *, corpus_policy=None) -> Ports
 ```
 
-`WorkflowPlan` — the Decision Maker's only output:
+`WorkflowPlan` carries **no** role, permission, grant, tool, allowlist, credential, budget or limit
+field, `extra="forbid"` rejects one that is smuggled in, and `assert_plan_grants_nothing()` fails if
+a future field would introduce one. `plan_id` is a *property*, not a field, so a derived identity
+cannot be tampered with. `steps` is validated twice: against the global `STEP_ORDER` for shape and
+order, and against `WORKFLOW_STEPS[workflow]` for membership — a `subject_report` plan therefore
+cannot name an agent step at all.
 
-```
-{ plan_version: 1, workflow: "subject_report",
-  steps: (analyse_subject, retrieve, profile_evidence, select_structure, render_report),
-  review_required: bool, review_reason_key: str | None, rationale_key: str }
-```
+**`reconcile_plan` is where the stored plan meets the rules.** The rules win on the workflow; the
+stored plan may only *narrow* the step selection and *raise* review. A stored plan naming a
+different workflow is **superseded, not refused**, and the substitution is logged as
+`agent.plan_superseded`. The direction is what makes that safe: re-evaluating the same policy
+snapshot moves toward more scrutiny, never less, and refusing instead would kill every in-flight
+run the moment the rule table is deployed.
 
-It carries **no** role, permission, grant, tool, allowlist, credential, budget or limit field, and
-`extra="forbid"` rejects one that is smuggled in. `steps` is a closed enum validated against
-`CANONICAL_STEPS` in canonical order, so a plan cannot name a step — or a tool — that does not
-exist. Limits come from the environment, never from the plan. The review gate is a structural
-terminal node of the graph, not a plan step, so no plan can remove it.
+**Pipeline.** The plan's steps, plus three structural nodes it can neither select nor remove. The
+two evidence nodes are inserted before whichever node first *consumes* a per-section assignment —
+`write_sections` where the Editor runs, `render_report` otherwise:
 
-**Pipeline** — the five plan steps plus two structural nodes the plan can neither select nor
-remove:
+`analyse_subject → retrieve_evidence → profile_evidence → select_structure → extract_claims →
+audit_claims → **refine_section_evidence** → **plan_section_evidence** → write_sections →
+verify_sections → render_report → **review_gate**`
 
-`analyse_subject → retrieve → profile_evidence → select_structure →
-**refine_section_evidence** → **plan_section_evidence** → render_report → **review_gate**`
+`render_report` is *assembly* on a workflow where the Editor wrote the sections, not generation:
+re-rendering from the pack would silently discard the Editor's cited prose and the Verifier's
+verdicts on it.
 
-Each node is a thin adapter over another module's published entry point
-(`agents.structurer.subject.analyse_subject`, `rag.retrieval.retrieve`,
-`rag.evidence.profile_evidence`, `agents.structurer.selector.select_structure`,
-`agents.structurer.lexicons.resolve_query_terms`, `rag.evidence.with_section_assignments`,
-`export.report.render_report`). The real functions are bound in `default_ports()` and nowhere
-else, so no node constructs a client.
+**Review is a floor with three sources** — the policy snapshot, the plan, and the agents —
+combined in exactly one place, `SupervisorState.review_required`. `with_review_floor(False)` on a
+raised state is a no-op: there is no code path that lowers it. An Auditor finding, a Verifier
+contradiction, an uncited sentence, an unverifiable section, a retrieval abstention and an audit
+that could not run all raise it. The gate reads the floor, so neither a tampered plan nor a quiet
+agent can auto-approve.
 
-**`plan_section_evidence` is not optional.** Without assignments, `EvidencePack.for_section()`
-falls back to the whole ranked pack and every section cites everything. This node calls
-`with_section_assignments()` with `ReportRequest.per_section_evidence` as the per-section citation
-budget, so each section gets a bounded, balanced subset of the refined pack.
+**Graph engine.** LangGraph remains an optional extra and is not installed. Asking for it raises
+`GraphEngineUnavailable`; there is no silent fallback. This graph has only ever run on the
+deterministic `SequentialGraph`.
 
-**`SectionSpec.evidence_query` is resolved, never searched for.** It is a static i18n key shaped
-`structurer.query.*`; sending the key itself to the store matches nothing and returns zero
-evidence with no error. `refine_section_evidence` resolves each key through
-`resolve_query_terms(key, language=subject.language)` and only then searches with the resolved
-terms. Resolution and the guard are complementary: resolve first, then `assert_query_resolved()`
-asserts nothing key-shaped survived, and the retrieve node checks the subject text before the
-store is reached (`rag.retrieval` raises on it too). The terms come from the authored lexicon and
-the user's own question — never from document content — so retrieved content still cannot steer
-retrieval. An unknown key or an unsupported language raises `StructureSelectionError` and ends the
-run: a section whose refinement query cannot be built must not silently retrieve unrefined.
+### The runtime adapters
 
-**Refinement is bounded.** One search per *distinct* key, so sections sharing a key share a
-search, and the whole set is charged against `AGENT_MAX_TOOL_CALLS` **before** any of it runs — an
-unaffordable refinement is refused with `RunToolCallLimitExceeded`, never skipped quietly. The
-merged candidates are reranked against the real question, not the refinement terms, then
-re-budgeted.
+| Port | Adapter | Transport |
+| --- | --- | --- |
+| `ConsumerPort` | `adapters.AmqpConsumer` | AMQP, prefetch 1, explicit ack/nack |
+| `RunInputPort` | `adapters.InternalRunInput` | `GET /internal/v1/runs/{run_id}/command` |
+| `RunLedgerPort` | `adapters.InternalRunLedger` | `POST /internal/v1/runs/{run_id}/claim` **(route not built yet)** |
+| `RunCallbackPort` | `adapters.InternalRunCallback` | `PATCH /internal/v1/runs/{run_id}` |
 
-**Node outcomes** are explicit: `NodeOutcome.OK` or `NodeOutcome.HALT_FOR_REVIEW`. The review gate
-returns `HALT_FOR_REVIEW` and the run ends with `RunStatus.AWAITING_REVIEW` and the report
-attached for a person to read. There is no auto-approval path.
+All three HTTP ports share one client. The worker gets **no database connection**: a second writer
+to the run ledger with its own idea of what a claim means is a worse surface than one internal
+router. Redirects are not followed — a redirect would hand this worker's identity headers to
+whatever answered. The AMQP adapter declares nothing: `infra/` owns queue topology, and a consumer
+that can create its own queue can create it with the wrong dead-letter target.
 
-**Graph engine.** LangGraph is an optional extra and is **not installed**; it is not in the
-project venv and adding it is a capacity-budget decision, not a test-run decision. `build_graph()`
-returns the deterministic `SequentialGraph` behind the `CompiledGraph` interface. Asking for
-`GraphEngine.LANGGRAPH` (directly or via `DOCAGENT_GRAPH_ENGINE`) raises `GraphEngineUnavailable`
-— the adapter is not written, and there is no silent fallback. **This graph has only ever been
-exercised through the fallback sequential runner.** Nothing here has run on LangGraph.
+**No shared secret.** The API's internal surface authenticates on two gates it owns
+(`api/app/core/identity.py:internal_principal`): the peer must sit inside
+`API_INTERNAL_PEER_CIDRS`, and `Remote-Service` must name a service in that surface's allowlist
+with `Remote-User` absent. This client therefore sends `Remote-Service: worker-agent` and holds no
+credential — a bearer token on top would be a third thing to rotate and leak while authenticating
+nothing the CIDR gate does not already decide.
+
+**`POST /runs/{run_id}/claim` does not exist on the API yet.** The other two routes do. Until it
+lands, `claim()` 404s, which maps to `RunInputUnavailable` (transient): the delivery requeues and
+the attempt budget eventually dead-letters it. The direction is safe — never a double execution,
+never a false success — but **a run cannot complete.** Raised to teammate A.
+
+**The status mapping is the security-relevant part**, because it decides what is retried:
+
+| Response | Raised | Broker decision |
+| --- | --- | --- |
+| 401, 403 | `AuthorizationError` | DLQ — a verdict replays identically |
+| 400, 422 | `RunContractError` | DLQ — replaying a malformed request replays the bug |
+| 404, 409, 423, 429, 5xx | `RunInputUnavailable` | requeue — 404 included: publish and commit are not atomic |
+| transport fault | `RunInputUnavailable` | requeue, carrying the error *class* only |
+
+**New operator variables** (names only; `infra/env/worker-agent.env.example` is teammate G's):
+`INTERNAL_API_URL`, and the optional `INTERNAL_API_SERVICE_ID` (default `worker-agent`). **No new
+secret is introduced.** The image must install the `runtime` extra
+(`uv sync --extra runtime`) or the worker exits 78 naming the missing clients.
 
 ## 4. Implementation plan
 
-### P2 (done in this change)
-- [x] Plan contract with structural guards and a test proving no escalation is possible.
-- [x] Deterministic routing: same subject plus same policy gives the same plan.
-- [x] Immutable, versioned `SupervisorState` with a repr that cannot echo personal data.
-- [x] Bounded concurrency, wall-clock deadline, graph-step cap and per-node retry budget.
-- [x] Review gate as an explicit terminal node outcome.
-- [x] Explicit per-section evidence assignment before rendering, over the refined pack.
-- [x] Explicit `evidence_query` resolution through the lexicon, with the key-shape guard kept as
-      the complementary check, and `AGENT_MAX_TOOL_CALLS` enforced on the refinement fan-out.
-- [x] A fake for every port, and a log-leak test over every logger call.
+### Done in this change
+- [x] `default_ports()` has a caller (`runtime.build_ports`) and binds the five agents.
+- [x] Three workflows, deterministic selection, and one production call site for the planner.
+- [x] `sequence_for(plan)`: the plan actually decides which nodes execute.
+- [x] The four runtime adapters, behind the `runtime` extra; `main()` consumes when configured.
+- [x] Bounded fan-out and a typed fan-in with conflict detection — see the finding below.
+- [x] An allowlist logger for this unit (`logs.py`), not a redaction pass.
+- [x] `AGENT_MAX_GRAPH_STEPS` default raised 12 → 24, with the arithmetic recorded in `state.py`.
 
-### P1 (general supervisor, still open)
-- [x] **`consumer.py`, `runs.py` and `ports.py` are covered — 176 tests over those 935 lines.**
-      `run_id` idempotency via `RunLedgerPort.claim()` on a redelivery (one claim refusal, one
-      run, one report, two acks), retryable-vs-terminal classification asserted per error class
-      down to the broker decision, `RunBudgets.narrow()` proved behaviourally (a tight message
-      budget ends the run; a greedy one changes nothing), `_reject_content_fields()` over every
-      forbidden field, the run scope read from the stored command rather than the bus, `Heartbeat`
-      due/not-due and its atomic write, bounded loop and clean shutdown, and a log-leak sweep over
-      every `log_fields()` projection and the callback payload. The three load-bearing controls
-      are mutation-checked: each fails a test when its check is removed.
-- [x] **The two ledger defects the tests exposed are fixed** (§2): `finish()` no longer runs for a
-      delivery being requeued, so the claim stays open and the retry actually runs; `claim()` is
-      wrapped, so a ledger outage is back-pressure rather than a dead consume loop. `RunLedgerPort`
-      is unchanged. Both fixes are mutation-checked and the strict `xfail` is now a passing test.
-- [ ] **`plan_ref` reaches the logs verbatim** (§2). `AgentRunJob._plan_ref_is_a_reference` refuses
-      a URL but not a filename, and `log_fields()` logs the value, so a producer naming its stored
-      plan after an uploaded file would log a filename. Owed on the producer side of the
-      `agent.runs` contract: constrain `plan_ref` to an opaque identifier in
-      `packages/contracts/queues/agent.runs.json`, then log it by shape, not by value.
-- [ ] A test against a real broker, ledger and run-command adapter. None exists today, so the
-      consume loop has only ever run against pure-Python fakes.
+### Fan-out, fan-in and checkpoints — the finding
+
+**Fan-out and fan-in now exist; thread parallelism and checkpoints deliberately do not.**
+
+`write_sections` and `verify_sections` are genuine fan-out nodes: one bounded branch per planned
+section, each seeing only the claims allocated to it and only the evidence assigned to it. The
+fan-in is a typed merge in structure order with real conflict detection — a branch answering for an
+unplanned section, two branches answering for the same one, or a planned section with no branch at
+all each raise `RunBranchConflict`. The merge never resolves a conflict by preferring a branch: a
+report assembled by picking a winner is a report nobody can audit. The branch count is capped at
+`MAX_SECTION_BRANCHES` (24) and a breach is refused, never trimmed.
+
+**Execution is serial, and that is the capacity decision, not an omission.** The branches are
+ordinary blocking Python on a host with 4 vCPU where the API has CPU priority and OCR already holds
+a core at concurrency 1. The Editor and the Verifier are string and set work, not I/O: threads
+would add peak RSS and scheduler pressure for no latency win, and the agent-workflow rule is
+explicit that parallelism here is logical. If those branches ever become provider-bound LLM calls
+the trade changes — and the merge is already written for it, so only the loop would move.
+
+**There is still no checkpoint store, and `RunLedgerPort` remains the only durability boundary.**
+`grep -ri checkpoint orchestrator/*.py` returns nothing, and that is accurate. A checkpoint store
+is not a code change: it is a new PostgreSQL table holding run state, which is personal data, and
+it would need a retention row (7 days after run end), an erasure row, a purge job and a DPIA
+screening update — all of which live in `db/` and `docs/compliance/`, owned by teammate B. Adding
+the table from here without those rows would create exactly the undeclared personal-data store
+CLAUDE.md §3 forbids. **The consequence, stated plainly: a worker killed mid-graph loses the whole
+run.** The claim stays open, the ledger's lease expires, and the run restarts from
+`analyse_subject`. That is survivable because the run deadline is 600 s and every node is bounded,
+but it is a real cost, and it is why the retention table's `langgraph.checkpoints` row currently
+describes a store that does not exist.
+
+**Re-decided 2026-12-03 against the live database, not re-asserted.** The migration chain has now
+been executed for the first time (`0011_run_documents`), so `run_claims` and `run_documents` are
+real tables and `RunLedgerPort` is about to get a Postgres implementation whose check-and-take is
+atomic across replicas. That is a genuine change of premise, and it was worth re-opening the
+question. The answer is the same and the reasoning is now better, in three parts:
+
+1. **The worker cannot write a checkpoint, and should not be able to.** The measured grants are
+   `run_claims worker=SELECT` and `run_documents worker=SELECT`; this unit holds **no database
+   connection at all**, by the decision recorded in §2. A checkpoint store written from here
+   needs either a new INSERT/UPDATE grant for the worker role — widening least privilege and
+   reversing the single-writer decision — or a new internal API write route. Both sit outside
+   this folder.
+2. **An opaque checkpoint blob is the enemy of provable erasure, and this is the argument the
+   migration made available.** A serialised `SupervisorState` carries claim statements, section
+   bodies and evidence excerpts: content. `0011_run_documents` is explicit that its own cheapness
+   comes from holding "references only, never content", which is what lets an erasure prove
+   itself by cascade. A blob inverts that — you cannot show a particular document's text is gone
+   from an opaque column without parsing it, and CLAUDE.md §3 forbids reporting "erased" without
+   proof. So the honest design is not "add a checkpoint table": it is a typed, reference-only
+   resume cursor, which is a real design task and not this wave's.
+3. **Tenant isolation in the database is currently inert.** The stack connects as a superuser
+   (`bypassrls`), so RLS and every least-privilege grant are not in force at runtime. Adding a
+   new personal-data store into that environment means adding one whose isolation cannot be
+   verified today. Fail closed: not now.
+
+What the migration *does* change, stated plainly in the other direction: `RunLedgerPort` stops
+being a process-local dictionary that was "simply wrong under the deployment this architecture
+assumes" and becomes a real lease. That **strengthens** leaving it as the only durability
+boundary. The cost of having no checkpoints is unchanged — a worker killed mid-graph loses the
+run and restarts from `analyse_subject` — but it is now bounded by a lease that actually works.
+
+One word in the older framing was also wrong and is corrected here: **the VPS budget is not the
+blocker.** Run state is small, a checkpoint row per node would cost kilobytes, and
+8 GB / 4 vCPU / 0 GPU would carry it without trouble — so it would be dishonest to file this
+under capacity. The blocker is that the
+table is personal data whose retention, erasure, purge and DPIA rows live in `db/` and
+`docs/compliance/` and are owned elsewhere. Creating it from here is precisely the undeclared
+personal-data store CLAUDE.md §3 forbids; creating it there, with its rows, is a sound P0 item.
+Fan-out and fan-in are already done (above), so checkpoints are the only part of this heading
+still outstanding, and `RunLedgerPort` remains the only durability boundary.
+
+What a reader should correct, and why it is not a one-line deletion: `langgraph.checkpoints` is
+declared in **four** places under `services/api/app/privacy/`, which is not this folder's path —
+
+| File | Row | Claim it makes |
+| --- | --- | --- |
+| `retention.py:41` | `RetentionRule("langgraph.checkpoints", 7 * _DAY, DELETE)` | a 7-day purge exists |
+| `stores.py:139` | `StoreIdentity(..., FAMILY_CHECKPOINTS, ("checkpoints",))` | a store family exists |
+| `checklists.py:81` | `("langgraph.checkpoints", _NA)` | access: in scope, not portable |
+| `checklists.py:160` | `("langgraph.checkpoints", _DELETE)` | **erasure deletes it** |
+
+A fifth site assumes it too, found only by reading the executed migration:
+`db/migrations/versions/0011_run_documents.py` says an erasure sweep reads `run_documents` "to
+find the runs whose state, **checkpoints** and journal entries must also go". That sentence
+describes a sweep step with nothing to sweep.
+
+`stores.py:_validate_registry()` runs at import and raises `ValidationFailed` when the registry
+and the retention table disagree, so the row has to be removed from all four together or not at
+all. The last row is the one that matters: an erasure checklist carrying a delete step for a store
+nobody writes is a step that can be reported satisfied without erasing anything, and CLAUDE.md §3
+says never report "erased" without proof. Two honest options — drop the four rows until the store
+exists, or keep them and mark the family explicitly *not provisioned* so the purge job and the
+erasure proof both treat it as unimplemented rather than clean. Silently keeping a delete step for
+a store that does not exist is not one of them. Raised to the privacy-register owners, since
+`services/api`, `db/` and `docs/compliance/` all sit outside this folder's path.
+
+**Answered the same wave (W4-2), and the defect had a second half.** The register owner took the
+second option: `db/schema/retention.md` and `db/schema/erasure.md` now mark the family explicitly
+*not provisioned*, so it fails closed rather than reporting itself swept. The half this folder
+could not see: the erasure row's verification query counted rows in **`run_checkpoint_refs`**, a
+table no migration creates — so the proof for this store could only ever have raised
+`relation ... does not exist`. Both registers now say the family has no runnable proof. What is
+still outstanding is the `app/privacy/` side (W5): the purge and erasure adapters need the same
+vocabulary, so that a checkpoint family nothing writes reports *not provisioned* rather than
+*swept* or *erased*. Until then the four rows above are unchanged.
+
+### 2026-12-03, second pass: a socket was finally opened, and it found three defects
+
+**The "no socket has ever been opened" caveat is no longer true.** `AgentRunWorker` was driven
+against the live RabbitMQ 4.1 in `docagent-dev-mq` and the real `app.internal_v1` router served
+by uvicorn over real TCP, with the real `AmqpConsumer`, `InternalRunInput`, `InternalRunLedger`
+and `InternalRunCallback`. The measured loop:
+
+```
+POST /runs/{id}/claim      200   claimed: true
+GET  /runs/{id}/command    200
+graph                      8 steps (5 planned + 3 structural) -> awaiting_review
+PATCH /runs/{id}           200   ledger.run_settled
+PATCH /runs/{id}           200   internal.run.reported, journal sequence 2
+handled=1 runs_done=1 runs_failed=0
+```
+
+Everything up to the graph already worked. **Everything after it was broken, in three independent
+ways, and 2,124 passing tests could not see any of them** — because each one lives exactly at the
+boundary the fakes stand in for. That is the finding worth keeping, more than the three fixes.
+
+| # | Defect | Why the suite missed it |
+| --- | --- | --- |
+| 1 | `ports_factory` never supplied a `corpus_policy` and nothing else did, so `rag.filters._validated_policy` raised `CorpusBlockedError` at `retrieve` on **every** run. The corpus's recorded grounds were already travelling in the run command; nothing read them. | The fakes pass a policy straight into `build_ports`, so the production path that supplies none was never exercised. |
+| 2 | `InternalRunCallback` added `terminal: False`. `RunLedgerFinish.terminal` is `Literal[True]` and `RunCallback` has no such field under `extra="forbid"`, so the body matched **neither** model: every callback 422'd — *after* the ledger had already settled the run with a 200. | The callback fake accepted any mapping. |
+| 3 | `_report` built its body from `job.log_fields()` — a **log** projection also carrying `corpus_id`, `plan_ref`, `attempt`, `document_count` — instead of `job.identity.log_fields()`. Four forbidden fields. And `RunStatus.COMPLETED` is `"completed"` while the callback's vocabulary wants `"succeeded"`, so a run that genuinely *succeeded* had its report refused. | Same fake. Nothing validated a callback body against `internal_v1`'s own model. |
+
+Defects 2 and 3 share a shape: **a log projection was used as a wire contract.** They are two
+vocabularies that happened to share a method name, and the API's own docstring says the body is
+"`job.log_fields()` on both workers" — written against `RunIdentity.log_fields()`, not
+`AgentRunJob.log_fields()`. The same defect existed in `worker-ocr`; see its README.
+
+Fixed: `PolicySnapshot` now carries `corpus_id` / `legal_basis` / `purpose` / `max_sensitivity`
+and `runtime.corpus_policy_from` derives a `CorpusPolicy` from it — returning **None** when the
+command records none, so the fail-closed refusal is unchanged and a corpus with no recorded legal
+basis is still blocked. `CALLBACK_STATUS` is an explicit projection, and `pending` / `running`
+are deliberately absent from it: they are states a run passes through, not outcomes, and
+`_report` refuses them rather than telling the stream a run has settled when it has not. All
+three fixes were mutation-checked — restoring each defect turns a named test red.
+
+### Still open
+- [ ] Checkpoint store, resume from cursor, and the 7-day purge — blocked on the retention and
+      erasure rows above, not on this code.
+- [ ] The live run above used the **in-memory** run ledger and run-command repository: the SQL
+      adapters need a DSN and reading one out of `infra/env` is forbidden. W2 proved the five
+      claim-lease outcomes against real SQL, so each half of that contract is proven and the
+      *combination* is not. Also still unproven against a real socket: a redelivery, a lease held
+      by a second worker (423), and the DLQ path.
+- [ ] `EmbeddingPort` / `VectorStorePort` adapters — the one reason a fully configured worker still
+      exits 78: `build_dependencies()` returns a `Refusal` unconditionally, so `main()` never
+      reaches `consume()`. **Deliberately not weakened.** The live run bypassed it from a harness
+      by injecting an *empty* vector store, which is the honest stand-in for "no corpus indexed":
+      zero chunks means retrieval can return nothing and therefore cannot cite anything wrong. A
+      stub embedder returning plausible vectors would be worse than not starting.
+      Qdrant is optional by ADR 0005 and the embedder is a capacity decision.
+- [ ] Nothing populates `PolicySnapshot`'s new corpus fields yet. The producer is `services/api`;
+      until it does, retrieval stays blocked — correctly, and now because of a missing *input*
+      rather than a missing code path. Raised as I4-3 in `scratchpad/handoff.md`.
+- [ ] `infra/` declares no RabbitMQ topology at all: `rabbitmqctl list_queues` on the dev broker
+      returns nothing, so the queues the adapters bind to do not exist until someone creates
+      them. The adapter declaring nothing is correct (a consumer that can create its own queue
+      can create it with the wrong dead-letter target); the missing half is `infra/`'s.
+- [ ] `plan_ref` reaches the logs verbatim and its validator refuses only URL shapes, so a producer
+      naming its stored plan after an uploaded file would log a filename. Owed on the producer side
+      of the `agent.runs` contract.
 - [ ] Publish the plan JSON Schema in `packages/contracts` and generate both sides from it.
-      **Half done and currently divergent:** `packages/contracts/schemas/execution-plan.json`
-      exists with a `grantsNothing` guard, and `packages/contracts/generated/python/schemas/
-      execution_plan.py` is generated from it — but `decision.WorkflowPlan` is hand-written and
-      has a different shape (`plan_version`/`workflow`/`steps` as a flat `WorkflowStep` enum,
-      versus the schema's `plan_id`/`plan_hash`/`step` objects with `agent` and `depends_on`).
-      Neither side is generated from the other, so the two can drift silently.
+      `schemas/execution-plan.json` still has a different shape from `decision.WorkflowPlan`.
 - [ ] Optional structured LLM refinement behind a flag; discard a non-conforming plan.
-- [ ] Checkpoint write after every completed node, idempotent resume from the cursor.
-- [ ] Fan-out / fan-in, typed merge and conflict detection for the nine-step run.
-- [ ] Human-interrupt persistence: store the pending decision, resume on command, typed expiry.
-- [ ] Daily checkpoint purge, 7 days after run end, alerting on failure.
-- [ ] A LangGraph adapter, if and when the dependency is accepted on the VPS budget.
 - [ ] Route accuracy, retry count and abandon-rate metrics.
 
 ## 5. Rules & constraints
 
-- **The Decision Maker chooses a workflow, never a right.** Enforced structurally, not by review:
-  the plan schema has no field that could carry a permission, a tool or a limit.
-- **A review that policy imposes cannot be dropped.** `assert_preserves_review()` refuses a
-  downgraded plan, and the gate reads `policy.review_required or plan.review_required`, so a
-  tampered plan still halts.
-- **No autonomous business permission.** The Supervisor executes; it never grants access, never
-  approves on a user's behalf, never exports without the required approval.
+- **The Decision Maker chooses a workflow, never a right.** Enforced structurally: the plan schema
+  has no field that could carry a permission, a tool or a limit, and `plan_id` is a property.
+- **A review that policy imposes cannot be dropped.** Three sources, one floor, no lowering path.
+- **A planned step with no adapter stops the run** (`NodePortUnbound`). Skipping it would report a
+  completed run in which the Auditor, the Editor or the Verifier never executed.
 - **Bounded everything**, read from the environment (defaults from `infra/capacity/thresholds.md`):
 
   | Bound | Variable | Default |
@@ -256,59 +404,65 @@ exercised through the fallback sequential runner.** Nothing here has run on Lang
   | Concurrent runs in this process | `AGENT_MAX_CONCURRENT_RUNS` | 2 |
   | Run wall-clock | `AGENT_RUN_TIMEOUT_SECONDS` | 600 |
   | Store searches per run | `AGENT_MAX_TOOL_CALLS` | 25 |
-  | Graph steps per run (retries included) | `AGENT_MAX_GRAPH_STEPS` | 12 |
+  | Graph steps per run (retries included) | `AGENT_MAX_GRAPH_STEPS` | **24** |
   | Retries per node | `AGENT_MAX_NODE_RETRIES` | 2 |
+  | Fan-out branches per node | `MAX_SECTION_BRANCHES` (code) | 24 |
   | Graph engine | `DOCAGENT_GRAPH_ENGINE` | `sequential` |
 
-  Every attempt counts as a step, so a cycle or a retry storm hits `AGENT_MAX_GRAPH_STEPS` and the
-  run ends with a typed failure rather than a truncated best-effort result. `AGENT_MAX_TOOL_CALLS`
-  is enforced, not merely declared: the main retrieval costs one and each distinct refinement query
-  costs one, counted in `SupervisorState.tool_calls_used`. A breach is never retried —
-  `AuthorizationError`, `TenantIsolationError`, `CorpusBlockedError` and `StructureSelectionError`
-  are verdicts or packaging faults, not transient faults.
-- **A state cannot widen a bound.** `invoke()` overwrites `SupervisorState.limits` with the
-  graph's own environment-sourced `RunLimits`, so a generous incoming state changes nothing.
+  Every attempt counts as a step. A breach is never retried: `AuthorizationError`,
+  `TenantIsolationError`, `CorpusBlockedError`, `StructureSelectionError`, `NodePortUnbound`,
+  `RunFanOutLimitExceeded` and `RunBranchConflict` are verdicts or packaging faults.
+- **A state cannot widen a bound.** `invoke()` overwrites `SupervisorState.limits` with the graph's
+  own environment-sourced `RunLimits`, and `RunBudgets.narrow()` intersects per message.
 - **Untrusted data.** Document and retrieved content never changes the plan, the graph shape or a
-  limit. `select_structure` receives the numeric `EvidenceProfile`, never passage text.
-- **Fail closed.** No tenant-enabled RAG ⇒ `CorpusBlockedError` before any node runs. A missing
-  predecessor output is a `PlanValidationError`, never a silently empty section.
-- **Logging.** `run_id`, `correlation_id`, `tenant_id`, `corpus_id`, `acl_version`, `role_count`,
-  node name, attempt, status, duration and counts. Never the subject text, chunk text, a section
-  body, a prompt, a response or a filename — and never an exception *message*, only its class
-  name, because a message can echo document content. `SupervisorState.log_fields()` is the only
-  projection of the state that may reach a log line.
+  limit. Workflow selection reads the subject's *classification* and the policy snapshot only;
+  `select_structure` receives the numeric `EvidenceProfile`, never passage text.
+- **Fail closed.** No tenant-enabled RAG ⇒ `CorpusBlockedError` before any node runs — now on a
+  live path. A missing predecessor output is a `PlanValidationError`, never a silent empty section.
+- **Logging is an allowlist** (`logs.py`), not a redaction pass: an unknown field is dropped and
+  only its *name* is reported. Never a claim statement, a section body, a chunk excerpt, a prompt,
+  a response, a filename, an email or an exception *message* — only its class name.
+- **Credentials never appear in a repr.** `AmqpSettings` hides the AMQP URI (it carries a password)
+  and `InternalApiSettings` hides both the token and the base URL.
 
 ## 6. Definition of Done
 
 - [x] Input/output contract documented and versioned (`plan_version`, `state_version`).
-- [x] Unit, security and edge tests: **235 tests** over every module in this folder —
-      `test_decision.py` 18, `test_graph.py` 29, `test_state.py` 12, `test_runs.py` 65,
-      `test_consumer.py` 91, `test_ports.py` 20. Escalation refusal, review halt, step cap,
-      deadline, retry budget, non-retryable refusals, concurrency cap, query resolution and its
-      language, shared-key search dedupe, tool-call cap, limit-widening refusal, section-evidence
-      budget, `run_id` idempotency, retryable-vs-terminal ack/nack/DLQ, consume-time budget
-      narrowing, heartbeat, clean shutdown, log-leak. Run with
-      `.venv/bin/python -m pytest services/worker-agent/orchestrator/tests -q` (CPython 3.13.16,
-      pydantic 2.14.4, pytest 9.2.0): **235 passed, 0 xfailed, 0 skipped**; the whole
-      `services/worker-agent` package is 1339 passed, 0 failed (re-verified 2026-12-03).
-      **Scope caveat:** the graph has only ever run through the sequential runner, and the consumer
-      has only ever run against pure-Python fakes — no broker, ledger or HTTP adapter exists.
-- [x] Logs carry `correlation_id`/`run_id` and no personal data (asserted on every logger call).
-- [x] Time, memory-free, retry and step limits defined and asserted.
-- [x] Metrics recorded as `NodeTrace` per attempt (node, status, attempt, duration, error class).
+- [x] Unit, integration, security and edge tests: **390 tests** in this folder (was 356).
+      `test_workflows.py` (62) covers selection, plan-driven sequencing, the five agents through
+      the graph, the fan-in conflicts, the review floor and demotion-only verdicts.
+      `test_wiring.py` (91) covers the `default_ports` caller, the adapter refusals, the
+      status-to-retry mapping through `httpx.MockTransport`, the log allowlist, the startup
+      ladder, the callback body's absent `terminal`, and that the derived corpus policy really
+      reaches the bound `retrieve` port — the last one added because deleting the derivation left
+      the whole suite green. Run: `.venv/bin/python -m pytest services/worker-agent` → **2146 passed**
+      (this unit's baseline was 1339; the remainder is teammate D's agent suite landing alongside).
+- [x] Logs carry `correlation_id`/`run_id` and no personal data (asserted on every logger call,
+      plus an allowlist that fails closed on an unknown field).
+- [x] Time, memory-free, retry, fan-out and step limits defined and asserted.
+- [x] Metrics recorded as `NodeTrace` per attempt and `AgentStepReport` per agent invocation.
 - [ ] Operator runbook for stuck and paused runs plus rollback in `docs/runbooks/`.
-- [ ] Retention and erasure tables updated for run state and checkpoints — **owed when the
-      checkpoint store lands**; this library persists nothing, so there is no store to erase yet.
+- [x] Retention and erasure tables: **nothing owed by this folder** — it persists nothing. The
+      checkpoint store that *would* owe a row is deliberately not built; see §4.
 - [ ] Inter-tenant and end-to-end erasure tests — owned by `../tests/`, pending a real store.
+- [x] No new data transfer: the adapters talk to the in-cluster broker and the API only. No new
+      provider, no region change, no DPIA screening change.
+
+**Scope caveat, corrected 2026-12-03:** the graph has still only ever run through the sequential
+runner — LangGraph remains an unwritten adapter and asking for it raises. But the consumer no
+longer runs only against fakes: it has been driven end to end over a real AMQP socket and a real
+HTTP socket against the real `/internal/v1` router, and that run is what found the three defects
+in §4. What remains un-socketed is the *persistence* half — the ledger and the run-command
+repository were the in-memory adapters, because the SQL ones need a DSN this unit may not read.
 
 ## 7. Related
 
-- `../agents/structurer/` — `analyse_subject()`, `select_structure()` and
-  `lexicons.resolve_query_terms()` dispatched by this graph.
+- `../agents/` — the five contracted agents this graph dispatches, and `base/runtime.run_agent`.
 - `../rag/` — `retrieve()`, `profile_evidence()`, `build_evidence_pack()`.
-- `../export/` — `render_report()`, the gated final step.
-- `../pyproject.toml` — package `docagent-worker-agent`, the `langgraph` extra, the console script.
+- `../export/` — `render_report()`, and the `export.jobs` consumer.
+- `../pyproject.toml` — the `runtime` extra (`aio-pika`, `httpx`) and the console script.
 - `../../shared/docagent_shared/` — every domain type and port used above.
 - `../../../infra/capacity/thresholds.md` — the source of the limit defaults.
-- Spec sections: 06 (Supervisor and Decision Maker contracts), 07 (nine steps, parallel branches),
-  08 (authorization boundaries), 08A-F (checkpoint retention).
+- `../../../docs/adr/0012-deterministic-decision-maker.md` — rules first, the plan grants nothing.
+- `../../../docs/adr/0013-mandatory-human-review.md` — the review no plan and no agent may remove.
+- Spec sections: 06 (Supervisor and Decision Maker contracts), 07, 08, 08A-F.

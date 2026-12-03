@@ -1,22 +1,33 @@
-"""Rights requests and the erasure checklist.
+"""Rights requests and the per-store checklist that governs them.
 
-The rule this module exists to enforce: **a request stays open and access stays blocked until every
-store reports done with proof.** "Done" alone is not proof — a store must also carry a verification
-timestamp and a residual match count of zero. A failed or unverifiable store can never produce a
-`completed` request, whatever the operator does next.
+The rule this module exists to enforce: **a request stays open, and access stays blocked, until
+every store on its checklist reports a result with proof.** "Done" alone is not proof - a store
+must also carry a verification timestamp, and for a mutating right a residual match count of zero.
+A failed or unverifiable store can never produce a `completed` request, whatever the operator does
+next.
+
+What each kind owes is in `checklists.py`, one list per right. There is no kind without a list: an
+empty checklist leaves the request OPEN instead of completing it, because nothing was verified.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from ..errors import ErasureIncomplete, ValidationFailed
-from .retention import ALL_STORES, rule_for
+from .checklists import (
+    ACCESS_BLOCKING_KINDS,
+    FREEZING_KINDS,
+    READ_SIDE_KINDS,
+    checklist_for,
+)
 from .schemas import (
     RequestState,
     RightsKind,
     RightsRequest,
     RightsRequestState,
+    StoreAction,
     StoreErasureState,
     StoreState,
 )
@@ -25,20 +36,50 @@ from .schemas import (
 RESPONSE_DEADLINE = timedelta(days=30)
 EXTENDED_DEADLINE = timedelta(days=90)
 
-# Kinds that must erase or freeze data across the stores; the others are read-side workflows.
-_CHECKLIST_KINDS = frozenset({RightsKind.ERASURE, RightsKind.RECTIFICATION, RightsKind.RESTRICTION})
-
 
 def initial_checklist(kind: RightsKind) -> tuple[StoreErasureState, ...]:
-    """Every store in the retention table, pending. A store nobody listed cannot be proven."""
-    if kind not in _CHECKLIST_KINDS:
-        return ()
+    """Every store this right reaches, pending. A store nobody listed cannot be proven."""
     return tuple(
-        StoreErasureState(
-            store=store, action=rule_for(store).erasure_action, state=StoreState.PENDING
-        )
-        for store in ALL_STORES
+        StoreErasureState(store=store, action=action, state=StoreState.PENDING)
+        for store, action in checklist_for(kind)
     )
+
+
+def store_proven(kind: RightsKind, entry: StoreErasureState) -> bool:
+    """Has this store discharged what this right owes it?
+
+    The bar differs by right, and conflating the two was how a read-side request used to close
+    with nothing behind it:
+
+    * read-side (art. 15, 20) - no store is mutated, so a residual count of zero would be
+      meaningless. The proof is a *timed search that states how much it returned*; a count of 0 is
+      a legitimate answer ("nothing here"), a missing count is not an answer at all.
+    * mutating (art. 16, 17, 18, 21) - the store must report zero residual matches at a known
+      time. `not-applicable` means the store is not mutated by this right (a document frozen in
+      place, an untouched journal), so `done` is the whole obligation.
+    """
+    if entry.state is not StoreState.DONE:
+        return False
+    if kind in READ_SIDE_KINDS:
+        return entry.verified_at is not None and entry.proof_count is not None
+    if entry.action is StoreAction.NOT_APPLICABLE:
+        return True
+    return entry.verified_at is not None and entry.proof_count == 0
+
+
+@dataclass(frozen=True, slots=True)
+class RestrictionEffects:
+    """The two ACL flags an open request imposes, read by `policy.acl.with_privacy_flags`."""
+
+    access_blocked: bool
+    frozen: bool
+
+    @property
+    def any(self) -> bool:
+        return self.access_blocked or self.frozen
+
+
+NO_RESTRICTION = RestrictionEffects(access_blocked=False, frozen=False)
 
 
 def open_request(
@@ -55,14 +96,14 @@ def open_request(
             "a subject-scoped request needs a subject reference", field="subject_ref"
         )
 
-    stores = initial_checklist(request.kind)
     return RightsRequestState(
         request_id=request_id,
         kind=request.kind,
         state=RequestState.OPEN,
-        # Access is blocked from the moment the request is opened, not when erasure starts.
-        access_blocked=bool(stores),
-        stores=stores,
+        # Access is blocked from the moment the request is opened, not when erasure starts. An
+        # art. 15 or art. 20 request never blocks the subject's own access: it only reads.
+        access_blocked=request.kind in ACCESS_BLOCKING_KINDS,
+        stores=initial_checklist(request.kind),
         opened_at=now,
         deadline_at=now + (EXTENDED_DEADLINE if extended else RESPONSE_DEADLINE),
     )
@@ -72,9 +113,16 @@ def recompute(state: RightsRequestState) -> RightsRequestState:
     """Derive `state` and `access_blocked` from the per-store proofs. Never the other way round."""
     stores = state.stores
     if not stores:
-        return state.model_copy(update={"state": RequestState.COMPLETED, "access_blocked": False})
+        # No checklist means nothing was verified. Reporting `completed` here is how three of the
+        # six rights used to be fulfilled instantly; an empty request stays open instead.
+        return state.model_copy(
+            update={
+                "state": RequestState.OPEN,
+                "access_blocked": state.kind in ACCESS_BLOCKING_KINDS,
+            }
+        )
 
-    if all(store.proven for store in stores):
+    if all(store_proven(state.kind, store) for store in stores):
         return state.model_copy(update={"state": RequestState.COMPLETED, "access_blocked": False})
 
     any_progress = any(store.state is not StoreState.PENDING for store in stores)
@@ -83,7 +131,7 @@ def recompute(state: RightsRequestState) -> RightsRequestState:
     return state.model_copy(
         update={
             "state": RequestState.IN_PROGRESS if any_progress else RequestState.OPEN,
-            "access_blocked": True,
+            "access_blocked": state.kind in ACCESS_BLOCKING_KINDS,
         }
     )
 
@@ -110,11 +158,15 @@ def apply_store_result(
     return recompute(state.model_copy(update={"stores": updated}))
 
 
+def unproven_stores(state: RightsRequestState) -> tuple[str, ...]:
+    return tuple(entry.store for entry in state.stores if not store_proven(state.kind, entry))
+
+
 def assert_complete(state: RightsRequestState) -> RightsRequestState:
     """Called before any "erased" claim leaves the process."""
     recomputed = recompute(state)
     if recomputed.state is not RequestState.COMPLETED:
-        unproven = tuple(entry.store for entry in recomputed.stores if not entry.proven)
+        unproven = unproven_stores(recomputed)
         raise ErasureIncomplete(
             "erasure cannot be reported complete without per-store proof",
             request_id=recomputed.request_id,
@@ -129,6 +181,20 @@ def access_blocked_for(states: tuple[RightsRequestState, ...]) -> bool:
     return any(state.access_blocked for state in states)
 
 
+def restriction_effects(states: tuple[RightsRequestState, ...]) -> RestrictionEffects:
+    """The ACL overlay an object's open requests impose.
+
+    This is what makes `policy/acl.py` steps 3a and 3b reachable: an open art. 17 request blocks
+    reads, an open art. 18 or art. 21 request freezes the object (no LLM, no RAG, no export). A
+    `completed` request imposes nothing - `recompute` has already cleared its flag.
+    """
+    open_states = tuple(state for state in states if state.state is not RequestState.COMPLETED)
+    return RestrictionEffects(
+        access_blocked=any(state.access_blocked for state in open_states),
+        frozen=any(state.kind in FREEZING_KINDS for state in open_states),
+    )
+
+
 def is_overdue(state: RightsRequestState, *, now: datetime) -> bool:
     return (
         state.deadline_at is not None
@@ -139,7 +205,9 @@ def is_overdue(state: RightsRequestState, *, now: datetime) -> bool:
 
 __all__ = [
     "EXTENDED_DEADLINE",
+    "NO_RESTRICTION",
     "RESPONSE_DEADLINE",
+    "RestrictionEffects",
     "access_blocked_for",
     "apply_store_result",
     "assert_complete",
@@ -147,4 +215,7 @@ __all__ = [
     "is_overdue",
     "open_request",
     "recompute",
+    "restriction_effects",
+    "store_proven",
+    "unproven_stores",
 ]

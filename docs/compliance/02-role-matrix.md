@@ -56,8 +56,8 @@ retention period for those records — see [`01-records-of-processing.md`](01-re
 
 This split is visible in the code: the audit journal stores a pseudonymous actor reference and a
 keyed hash of a truncated network prefix rather than an identity, and the retention horizon is
-enforced in-row. See `db/schema/retention.md` rows for `audit_log` (introduced by
-`db/migrations/versions/0006_audit_log.py`).
+enforced in-row. See `packages/db/schema/retention.md` rows for `audit_log` (introduced by
+`packages/db/migrations/versions/0006_audit_log.py`).
 
 ## 4. Sub-processors
 

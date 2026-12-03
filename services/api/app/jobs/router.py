@@ -6,12 +6,14 @@ job. Nothing long happens here — the handler validates, authorizes, records an
 
 from __future__ import annotations
 
+import time
 import uuid
 from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, status
 
+from ..core.context import DEFAULT_CORPUS
 from ..core.deps import (
     ContextDep,
     IdempotencyKeyDep,
@@ -21,16 +23,26 @@ from ..core.deps import (
     get_publisher,
     get_queue_depth,
     get_settings,
+    get_usage_counter,
 )
 from ..core.settings import Settings
 from ..errors import NotFound
-from ..policy import Action, require_permission
+from ..policy import Action, QuotaKind, consume_usage_quota, require_permission
 from . import service
 from .idempotency import remember, replay_or_reserve
 from .routing import JobKind
 from .schemas import ExportRequest, Job, JobPage, JobRequest
 
+# `POST /jobs` creates agent runs only, so this route spends one quota. Kept as a mapping rather
+# than inlined because `service.create_job` meters by kind and the route is where the counter is
+# consulted; if the request enum ever widens, this is the line that has to widen with it.
+_QUOTA_FOR: dict[JobKind, QuotaKind] = {JobKind.AGENT: QuotaKind.JOBS_PER_HOUR}
+
 router = APIRouter(tags=["jobs"])
+
+# One constant per route, so the same client key on two different routes derives two keys.
+_JOB_ROUTE = "POST /jobs"
+_EXPORT_ROUTE = "POST /exports"
 
 
 @router.post(
@@ -46,12 +58,13 @@ async def create_job(
     publisher: Annotated[object, Depends(get_publisher)],
     store: Annotated[object, Depends(get_idempotency_store)],
     queue_depth: Annotated[int, Depends(get_queue_depth)],
+    counter: Annotated[object, Depends(get_usage_counter)],
 ) -> Job:
     # `subject` is the user's question: it is part of the idempotency hash but never of a log line.
     payload = body.model_dump(exclude_none=True)
     replay = await replay_or_reserve(
         context,
-        route="POST /jobs",
+        route=_JOB_ROUTE,
         client_key=idempotency_key,
         payload=payload,
         store=store,  # type: ignore[arg-type]
@@ -60,18 +73,28 @@ async def create_job(
         return Job.model_validate_json(replay.response_json)
 
     now = datetime.now(UTC)
+    # Always minted: this route creates agent runs, and an agent run has a run id by definition.
+    run_id = f"run-{uuid.uuid4().hex}"
+    # The quota is reserved atomically here, not merely read: `consume_usage_quota` increments,
+    # compares, releases on refusal and raises `quota_exceeded` with a `Retry-After` itself. This
+    # replaces `used=0`, which made `consume_quota` compare 0 against the limit so that no
+    # per-period quota could ever trip. The verdict's `used` is then handed to `create_job`, whose
+    # own `consume_quota` re-checks the same authoritative number rather than a zero.
+    verdict = await consume_usage_quota(
+        context,
+        _QUOTA_FOR.get(body.kind, QuotaKind.JOBS_PER_HOUR),
+        policy=quota_policy,
+        counter=counter,  # type: ignore[arg-type]
+        now_epoch_seconds=int(time.time()),
+    )
     record = await service.create_job(
         context,
         kind=body.kind,
         job_id=f"job-{uuid.uuid4().hex}",
-        run_id=f"run-{uuid.uuid4().hex}" if body.kind is JobKind.AGENT else None,
-        references={
-            key: value
-            for key, value in {"document_id": body.document_id, "corpus_id": body.corpus_id}.items()
-            if value
-        },
+        run_id=run_id,
+        references=_references_for(body, run_id=run_id),
         policy=quota_policy,
-        used=0,
+        used=verdict.used,
         queue_depth=queue_depth,
         backpressure_threshold=settings.queue_backpressure_threshold,
         repository=repository,  # type: ignore[arg-type]
@@ -88,7 +111,7 @@ async def create_job(
     )
     await remember(
         context,
-        route="POST /jobs",
+        route=_JOB_ROUTE,
         client_key=idempotency_key,
         payload=payload,
         response_json=job.model_dump_json(),
@@ -97,6 +120,23 @@ async def create_job(
         store=store,  # type: ignore[arg-type]
     )
     return job
+
+
+def _references_for(body: JobRequest, *, run_id: str | None) -> dict[str, object]:
+    """The references `agent.runs` requires, from what the request actually carries.
+
+    Only an agent run reaches here — `JobRequest.kind` is narrowed to that one member — so there
+    is no per-kind branch to write. The other three kinds are created by the routes that own
+    their inputs and build their own references.
+
+    `subject` is deliberately absent: the user's question is stored with the run and read back
+    over `GET /internal/v1/runs/{run_id}/command`. It never rides the bus.
+    """
+    return {
+        "plan_ref": f"plan:{run_id}",
+        "corpus_id": body.corpus_id or DEFAULT_CORPUS,
+        "document_ids": [body.document_id] if body.document_id else [],
+    }
 
 
 @router.get("/jobs", response_model=JobPage, summary="List jobs")
@@ -143,24 +183,53 @@ async def create_export(
     settings: Annotated[Settings, Depends(get_settings)],
     repository: Annotated[object, Depends(get_job_repository)],
     publisher: Annotated[object, Depends(get_publisher)],
+    store: Annotated[object, Depends(get_idempotency_store)],
     queue_depth: Annotated[int, Depends(get_queue_depth)],
+    counter: Annotated[object, Depends(get_usage_counter)],
 ) -> Job:
     require_permission(context, Action.EXPORT_CREATE)
+    # The key was required here but never recorded, so the header was a gate rather than
+    # deduplication and a retried export queued a second render. Reported by teammate F.
+    payload = body.model_dump(exclude_none=True)
+    replay = await replay_or_reserve(
+        context,
+        route=_EXPORT_ROUTE,
+        client_key=idempotency_key,
+        payload=payload,
+        store=store,  # type: ignore[arg-type]
+    )
+    if replay is not None:
+        return Job.model_validate_json(replay.response_json)
+
+    now = datetime.now(UTC)
+    verdict = await consume_usage_quota(
+        context,
+        QuotaKind.EXPORTS_PER_DAY,
+        policy=quota_policy,
+        counter=counter,  # type: ignore[arg-type]
+        now_epoch_seconds=int(time.time()),
+    )
     record = await service.create_job(
         context,
         kind=JobKind.EXPORT,
         job_id=f"job-{uuid.uuid4().hex}",
         run_id=body.run_id,
-        references={"format": body.format.value, "locale": body.locale or "en"},
+        references={
+            # A reference to the reviewed result, not the result. The worker fetches it under ACL.
+            "result_ref": f"run:{body.run_id}",
+            "format": body.format.value,
+            "locale": body.locale or "en",
+            "include_citations": body.include_citations,
+        },
         policy=quota_policy,
-        used=0,
+        used=verdict.used,
         queue_depth=queue_depth,
         backpressure_threshold=settings.queue_backpressure_threshold,
         repository=repository,  # type: ignore[arg-type]
         publisher=publisher,  # type: ignore[arg-type]
-        now=datetime.now(UTC),
+        now=now,
     )
-    return Job(
+    job = Job(
         job_id=record.job_id,
         kind=record.kind,
         state=record.state,
@@ -168,3 +237,14 @@ async def create_export(
         attempt=record.attempt,
         created_at=record.created_at,
     )
+    await remember(
+        context,
+        route=_EXPORT_ROUTE,
+        client_key=idempotency_key,
+        payload=payload,
+        response_json=job.model_dump_json(),
+        status_code=status.HTTP_202_ACCEPTED,
+        now=now,
+        store=store,  # type: ignore[arg-type]
+    )
+    return job

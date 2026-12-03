@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 from enum import StrEnum
-from uuid import UUID
 
 from pydantic import (
     AwareDatetime,
@@ -171,7 +170,9 @@ class EvidencePack(BaseModel):
     pack_id: constr(min_length=1, max_length=128)
     tenant_id: constr(pattern=r"^[A-Za-z0-9_-]+$", min_length=1, max_length=64)
     corpus_id: constr(min_length=1, max_length=64)
-    run_id: UUID | None = None
+    run_id: constr(pattern=r"^[A-Za-z0-9_-]+$", min_length=1, max_length=64) | None = (
+        None
+    )
     retrieved_at: AwareDatetime
     chunks: list[ScoredChunk] = Field(..., max_length=200)
     assignments: list[SectionAssignment] | None = Field(None, max_length=64)

@@ -28,13 +28,26 @@ RETENTION_TABLE: Final[tuple[RetentionRule, ...]] = (
     RetentionRule("postgres.upload_sessions", 7 * _DAY, StoreAction.DELETE),
     RetentionRule("postgres.run_events", 30 * _DAY, StoreAction.DELETE),
     RetentionRule("postgres.audit_journal", 365 * _DAY, StoreAction.PSEUDONYMISE),
+    # AG-UI resume journal (0007_agui_event_journal). 7 days because a client more than
+    # MAX_RESUME_EVENTS behind reloads rather than replays, so a longer duration would hold
+    # personal data no feature reads.
+    RetentionRule("postgres.agui_event_journal", 7 * _DAY, StoreAction.DELETE),
     RetentionRule("postgres.idempotency_keys", _DAY, StoreAction.DELETE),
     RetentionRule("objects.versity_gw", 30 * _DAY, StoreAction.DELETE),
     RetentionRule("objects.exports", 7 * _DAY, StoreAction.DELETE),
     RetentionRule("qdrant.chunks", 30 * _DAY, StoreAction.DELETE),
     RetentionRule("redis.cache", 3_600, StoreAction.DELETE),
     RetentionRule("rabbitmq.queues", 7 * _DAY, StoreAction.DELETE),
-    RetentionRule("langgraph.checkpoints", 7 * _DAY, StoreAction.DELETE),
+    # `langgraph.checkpoints` was here and is removed deliberately. No migration creates a
+    # checkpoint relation, nothing writes one, and the erasure proof counted
+    # `run_checkpoint_refs`, a table that does not exist - so the row described a 7-day purge and
+    # a delete that could never run. A checklist row for a store that does not exist is not a
+    # safeguard: it is a step no sweep can discharge, which left every subject right permanently
+    # incompletable, arts. 15 and 16 deadlines included.
+    #
+    # It comes back only with the store: a retention row, an erasure row with a *runnable* proof,
+    # a purger and a DPIA screening update, in the same change - and holding references, never
+    # content, because an opaque state blob cannot support provable erasure.
     RetentionRule("worker.tempfs", 3_600, StoreAction.DELETE),
     RetentionRule("logs.technical", 30 * _DAY, StoreAction.DELETE),
     RetentionRule("identity.tinyauth", 30 * _DAY, StoreAction.DELETE),

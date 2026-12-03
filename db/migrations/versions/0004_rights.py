@@ -70,6 +70,7 @@ from __future__ import annotations
 
 import sqlalchemy as sa
 from alembic import op
+from idshape import enforce_correlation_ids, enforce_ids
 from tenancy_rls import (
     ROLE_API,
     ROLE_AUDITOR,
@@ -120,9 +121,8 @@ def upgrade() -> None:
         "rights_requests",
         sa.Column(
             "request_id",
-            sa.Uuid(),
+            sa.Text(),
             primary_key=True,
-            server_default=sa.text("gen_random_uuid()"),
         ),
         sa.Column("tenant_id", sa.Uuid(), nullable=False),
         sa.Column("request_type", sa.Text(), nullable=False),
@@ -158,7 +158,7 @@ def upgrade() -> None:
         ),
         sa.Column("closed_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("refusal_code", sa.Text(), nullable=True),
-        sa.Column("correlation_id", sa.Uuid(), nullable=False),
+        sa.Column("correlation_id", sa.Text(), nullable=False),
         sa.Column("created_by_role", sa.Text(), nullable=False),
         sa.Column("notes_code", sa.Text(), nullable=True),
         sa.ForeignKeyConstraint(
@@ -260,7 +260,7 @@ def upgrade() -> None:
             server_default=sa.text("gen_random_uuid()"),
         ),
         sa.Column("tenant_id", sa.Uuid(), nullable=False),
-        sa.Column("request_id", sa.Uuid(), nullable=False),
+        sa.Column("request_id", sa.Text(), nullable=False),
         sa.Column("seq", sa.Integer(), nullable=False),
         sa.Column("store", sa.Text(), nullable=False),
         sa.Column("target_table", sa.Text(), nullable=True),
@@ -364,7 +364,7 @@ def upgrade() -> None:
             server_default=sa.text("gen_random_uuid()"),
         ),
         sa.Column("tenant_id", sa.Uuid(), nullable=False),
-        sa.Column("request_id", sa.Uuid(), nullable=True),
+        sa.Column("request_id", sa.Text(), nullable=True),
         sa.Column("store", sa.Text(), nullable=False),
         sa.Column("target_table", sa.Text(), nullable=False),
         sa.Column("target_column", sa.Text(), nullable=True),
@@ -392,7 +392,7 @@ def upgrade() -> None:
             nullable=False,
             server_default=sa.text("true"),
         ),
-        sa.Column("correlation_id", sa.Uuid(), nullable=False),
+        sa.Column("correlation_id", sa.Text(), nullable=False),
         sa.ForeignKeyConstraint(
             ["tenant_id"],
             ["tenants.tenant_id"],
@@ -459,6 +459,15 @@ def upgrade() -> None:
         ["tenant_id", "request_id"],
         postgresql_where=sa.text("request_id is not null"),
     )
+
+
+    # ADR 0019: these columns hold opaque prefixed ids, so their shape is a CHECK
+    # rather than a uuid type. See db/migrations/idshape.py.
+    enforce_ids("rights_requests", "request_id")
+    enforce_correlation_ids("rights_requests", "correlation_id")
+    enforce_ids("rights_request_steps", "request_id")
+    enforce_ids("erasure_register", "request_id")
+    enforce_correlation_ids("erasure_register", "correlation_id")
 
     for table in ("rights_requests", "rights_request_steps", "erasure_register"):
         enable_tenant_rls(table)

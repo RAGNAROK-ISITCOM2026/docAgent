@@ -29,9 +29,14 @@ exists.
 
 ## 2. Structure
 
-Shipped today: the cited in-memory report **and** the four renderers plus the manifest. What is
-still absent is the *service* around them — no queue consumer, no storage write, no signed link.
-Nothing here opens a socket, reads a database or installs a dependency.
+Shipped today: the cited in-memory report, the four renderers, the manifest **and the
+`export.jobs` consumer that joins them**. What is still absent is the storage write and the signed
+link. Nothing here opens a socket, reads a database or installs a dependency: the consumer reaches
+the stored result and the artifact store through injected ports.
+
+> **Note for anyone reading `docs/architecture/03-logical-services.md`:** that document has this
+> folder exactly inverted. It claims the renderers do not exist. They do, and they are tested; what
+> was missing was the consumer, which is what this change adds.
 
 ```
 export/
@@ -54,15 +59,19 @@ export/
     docx.py                # OOXML written with zipfile + stdlib; fixed ZIP timestamps
     pdf.py                 # PdfEnginePort + LatinPdfEngine (real PDF 1.4, base-14 Helvetica)
                            # + EmbeddedFontPdfEngine (unimplemented, raises)
+  jobs.py                  # the export.jobs consumer: ExportJob, ExportJobWorker, renderer_for,
+                           # ExportResultPort / ArtifactSinkPort / ExportLedgerPort
   tests/
     factories.py           # shared builders and the ACL / clock / logger doubles
     test_report.py         # 30 tests   test_citations.py   # 27 tests
     test_model.py          # 18 tests   test_json_export.py # 12 tests
     test_csv_export.py     # 16 tests   test_docx.py        # 15 tests
     test_pdf.py            # 17 tests   test_manifest.py    # 21 tests
+    test_jobs.py           # 64 tests -- the consumer: the gates, the consume loop, Arabic
+                           #              PDF, idempotency, the artifact key version, logs
 ```
 
-156 tests, all passing (`.venv/bin/python -m pytest services/worker-agent/export -q`).
+220 tests, all passing (`.venv/bin/python -m pytest services/worker-agent/export`).
 
 **PDF is deliberately split.** This unit declares `pydantic` and `docagent-shared` only — there
 is no reportlab, fpdf or weasyprint available, and installing one is a VPS capacity decision, not
@@ -77,25 +86,130 @@ Still specified, not built:
 
 ```
 export/
-  jobs.py                  # RabbitMQ consumer for export.jobs, idempotent on export_id
-  gate.py                  # refuses to render without validation + required approval
   validation/              # final schema check against packages/contracts, typed failure
-  versioning/              # export_id allocation, history rows, overwrite refusal
+  versioning/              # history rows; the store-side overwrite refusal
   links/                   # signed URL issuance (15 min, user-bound), revocation, retention
   notifications/art19.py   # notify known recipients when an exported document is erased
 ```
 
+`gate.py` is deliberately **not** a separate module. The gate is the order inside
+`ExportJobWorker.execute()`, and putting it in its own file would make it a thing a caller could
+forget to call. There is exactly one path from a delivery to an artifact, and every gate is on it.
+
 ## 3. Interfaces & contracts
 
-**Inbound**
-- RabbitMQ `export.jobs` — `{tenant_id, user_id, document_id, version_id, run_id, export_id,
-  format, schema_ref, approval_ref, correlation_id}`. References only.
+**Inbound** — `export.jobs`, per `packages/contracts/queues/export.jobs.json`:
+`{identity, result_ref, format, settings{include_citations, locale, redact_sensitive},
+review_record_id, attempt}`. References only, and the `noContentFields` guard is re-enforced
+consumer-side in `jobs.FORBIDDEN_FIELDS`: a delivery carrying a body or an excerpt is refused by
+field *name* before pydantic sees the value, because a ValidationError message quotes its input.
+
+```python
+ExportJobWorker(results=ExportResultPort, acl=ExportAclPort, sink=ArtifactSinkPort,
+                ledger=ExportLedgerPort, logger=..., clock=..., limits=None, max_attempts=3,
+                poll_timeout_seconds=5.0)
+    .handle_message(body: bytes, *, redelivered=False) -> ExportOutcome
+    .run(consumer: ConsumerPort, *, max_messages: int | None = None) -> int
+    .stop() -> None
+```
+
+**`run()` is new, and until it existed this was not a consumer.** There was `handle_message(body:
+bytes)` and nothing that read a broker, so the module docstring called itself the `export.jobs`
+consumer while no entry point could drive it. The classification is `AgentRunWorker.run`'s,
+deliberately identical — requeue a transient failure, dead-letter a verdict or a contract breach,
+ack a decided outcome — because the two queues have the same durability contract and two
+different answers to "is this worth retrying" would be a bug waiting in whichever one was wrong.
+
+`ConsumerPort` and `QueueMessage` are declared **in `jobs.py`**, not imported from
+`orchestrator.ports`: `orchestrator.nodes.default_ports` imports `export.report`, so a
+module-level import the other way would close a package cycle. They are the same three methods,
+and `orchestrator.adapters.AmqpConsumer` satisfies both without knowing either exists — which is
+what a structural Protocol is for, and this module already declares its own result, sink and
+ledger ports rather than reaching across the unit.
+
+**The order is the gate**, and every arrow refuses rather than degrades:
+
+`assert_export_allowed(pre)` → `build_export_document` → `renderer_for` → `build_manifest` → sink
+
+1. the caller may export every source version the result rests on — denied, frozen (art. 18/21)
+   and *unanswered* all refuse; `build_export_document` asks again about what it actually
+   assembled, so the ACL is checked before and after;
+2. every claim resolves to a complete citation and the whole fits inside `ExportLimits`;
+3. `build_manifest` cannot exist without a passing validation record and an **approving** review
+   record — that is ADR 0013 on this path: no approval, no manifest, therefore no export;
+4. the bytes leave **last**. Writing before the manifest exists would put an artifact in the store
+   that no audit record describes.
+
+`settings.include_citations=false` is refused by the contract itself, not just by the renderer: an
+export without provenance is not a DocAgent export, and there is no flag to turn the product
+invariant off.
+
+**Idempotency** is `ExportLedgerPort.claim(export_id)`, where `export_id` is the export *job* id —
+one accepted `POST /exports` is one export. A redelivery of a settled export is acknowledged, not
+rendered again. A delivery that is about to be requeued is never written to the ledger, for the
+reason `orchestrator/consumer.py` documents: a terminal row would make `claim()` refuse the retry
+the attempt budget paid for.
+
+- RabbitMQ `export.revoke` — from the Privacy Service on erasure, limitation or opposition.
 - RabbitMQ `export.revoke` — from the Privacy Service on erasure, limitation or opposition.
 - Internal read of validated results and the Structurer payload for the run.
 
-**Outbound**
-- VersityGW write: `exports/<tenant_id>/<document_id>/<export_id>/<version>/<artifact>` plus
-  `manifest.json`. Keys are immutable.
+**Outbound — what the consumer actually produces.** Measured, not asserted: all four formats
+rendered through `ExportJobWorker` and the manifest printed. The download route the API still
+owes (`GET /exports/{job_id}`) resolves against exactly these.
+
+Object key, from `manifest.artifact_key()` — immutable and versioned:
+
+```
+exports/{tenant_id}/{run_id}/{export_id}/v{export_version}/export.{pdf|docx|json|csv}
+exports/tenant-a/run-0001/job-0001/v1/export.json
+```
+
+`export_id` **is the export job id**: one accepted `POST /exports` is one export, and reusing the
+run id would make a repeat export collide with the first. `export_version` is 1-based and
+`artifact_key` refuses 0 — a repeat export is a **new version with its own manifest, never an
+overwrite**. Every segment is an ADR 0019 opaque id; nothing parses anything out of one.
+
+**That last guarantee was aspirational until 2026-12-03, and the gap was a deadlock.** Nothing
+supplied `export_version`: `ExportJobWorker.execute` never passed one, so `build_manifest`'s own
+`export_version: int = 1` default pinned **every artefact of every export at `v1`**. A sink
+obeying the no-silent-overwrite rule then had to refuse the second export of an `export_id` — and
+that refusal is `ExportSinkUnavailable`, a **retryable** code, so a legitimate re-export requeued
+until its attempt budget dead-lettered it, logging what reads like a flaky object store. Measured
+against a real broker and a real on-disk sink, not inferred.
+
+`ExportJob` now carries `export_version` (1-based, `le=10_000`, default 1) and `execute` passes it
+to `build_manifest`. The **producer owns the counter**: only the party that records exports knows
+how many an `export_id` already has, and this worker holds no durable store to count them in —
+raised as I4-5. It is deliberately not the same field as `attempt`: `attempt` is how many times
+this delivery has been tried, `export_version` is how many distinct artefacts exist. Verified
+live — `v1` and `v2` of one `export_id` coexist on disk, and replaying `v1` is refused with
+nothing overwritten.
+
+| format | `media_type` | `page_count` |
+| --- | --- | --- |
+| pdf | `application/pdf` | real |
+| docx | `application/vnd.openxmlformats-officedocument.wordprocessingml.document` | 0 — not paginated |
+| json | `application/json` | 0 |
+| csv | `text/csv; charset=utf-8` | 0 |
+
+`manifest.json` sits beside the artifact as canonical sorted-key JSON. `manifest_of` is the
+primary artifact's full key; `manifest_id` is a deterministic 32-char sha256 prefix over (tenant,
+run, export, version, artifact hashes); `ArtifactRecord.content_hash` is `sha256:<64 hex>` of the
+**exact** bytes stored, so a download is integrity-checkable. The manifest **carries no URL and no
+token by design** — a link stored in a manifest is a credential stored in a manifest.
+
+**A download must re-check the ACL; it may not inherit the export-time decision.** The consumer
+checks `assert_export_allowed` three times while rendering, but a document can be frozen under an
+art. 18/21 restriction, or erased, *after* the artifact is written. An artifact in the store is
+not evidence that fetching it is still allowed — the same argument ADR 0013 makes for
+approval-time authorisation. `assert_export_allowed(sources, ctx=, acl=, stage="download")` is
+reusable as-is for that, and `manifest.sources` is already the right input shape.
+
+**Two honest gaps.** `expires_at` exists on the manifest and nothing populates it; and
+`artifact_key()` is called only for the artifact, so the manifest's own object key is not computed
+anywhere (`MANIFEST_NAME` is the bare filename). A sink adapter should place it at the same
+`v{n}/` prefix as `manifest_of` rather than inventing a second key shape.
 - PostgreSQL: export rows, history, manifest pointer, link issuance and revocation audit.
 - REST response to the API with the artifact ref and the signed link.
 
@@ -183,8 +297,21 @@ This is the work that actually exists in this folder. It was unrecorded here unt
       `packages/contracts/generated/python/schemas/export_manifest.py` and
       `.../queues/export_jobs.py`. Nothing in this folder reads, validates against or is
       generated from either, so the contract and the code are unconnected.
-- [ ] Implement `gate.py`: an export job without a validation record and, where policy requires
-      it, without an approval reference, fails with a typed error and renders nothing.
+- [x] **The gate is implemented**, as the order inside `ExportJobWorker.execute()` rather than a
+      separate module a caller could forget to invoke (§2). An export job whose stored result has
+      a failing validation record, or a review that is not `approve`, renders nothing and writes
+      nothing: `build_manifest` refuses, and the sink is only reached after it returns. A job
+      naming a `review_record_id` the stored result does not carry is refused outright rather than
+      resolved in either direction. Tests `test_a_failed_validation_produces_no_artifact_in_the_store`,
+      `test_a_non_approving_review_produces_no_artifact_in_the_store`,
+      `test_a_job_naming_another_review_record_is_refused`,
+      `test_nothing_is_written_to_the_store_before_the_manifest_exists`.
+- [x] **The `export.jobs` consumer exists** (`jobs.py`, 682 lines, 55 tests). Contract refusal by
+      field name, the three gates in order, the Arabic-PDF refusal naming DOCX as the alternative,
+      `export_id` idempotency, retryable-versus-terminal classification, and a log-leak sweep over
+      a successful *and* a refused export. Still injected, still socket-free: `ExportResultPort`,
+      `ArtifactSinkPort` and `ExportLedgerPort` have no adapter yet, so the consumer has never read
+      a real delivery — the same honest caveat the orchestrator's consume loop carries.
 - [ ] Implement final schema validation; on inconsistency, fail explicitly and emit no artifact.
 - [x] Implement the shared intermediate export model and the four renderers on top of it.
       `model.py` adds `ExportDocument`/`ExportSection`/`ExportCitation` and
@@ -291,15 +418,30 @@ This is the work that actually exists in this folder. It was unrecorded here unt
 
 ## 6. Definition of Done
 
-- [ ] Export request, manifest and link contracts documented and versioned.
-- [ ] Unit, integration, security and edge tests: missing approval, inconsistent schema, repeat
-      export, expired link, cross-user link use, revoked link, RTL rendering, article 19 path.
-- [ ] Logs carry `correlation_id` and `run_id`, with no personal data and no signed URLs.
-- [ ] Time, memory, retry and size budgets configured per render format and asserted.
+- [~] Export request, manifest and link contracts documented and versioned. The **request**
+      contract is now consumed and enforced (`jobs.ExportJob` against
+      `packages/contracts/queues/export.jobs.json`). The manifest contract delta in §4 is still
+      unpublished, and there is no link contract because there are no links.
+- [~] Unit, integration, security and edge tests: **missing approval, inconsistent schema, repeat
+      export (idempotency), RTL rendering and the cross-tenant result are covered** — 211 tests,
+      55 of them on the consumer. Still missing, because the feature is: expired link, cross-user
+      link use, revoked link, article 19 path.
+- [x] Logs carry `correlation_id` and `run_id`, with no personal data and no signed URLs.
+      `test_no_log_line_of_a_successful_export_carries_content`,
+      `test_no_log_line_of_a_refused_export_carries_content`,
+      `test_every_log_line_carries_the_correlation_id`, and `manifest_carries_no_url_and_no_token`.
+- [~] Time, memory, retry and size budgets configured per render format and asserted.
+      `ExportLimits` bounds sections, citations, body characters, bytes, pages and line width, and
+      `max_attempts` bounds the retries. **Not done:** a wall-clock guard — `ExportLimits.timeout_ms`
+      is declared and nothing enforces it, because the renderers are synchronous and bounded by
+      the size limits instead. Named here rather than left to be discovered.
 - [ ] Metrics (render duration, failure rate, link issuance and revocation counts) with
       acceptance evidence.
 - [ ] Operator doc and rollback in `docs/runbooks/`; link-revocation procedure included.
-- [ ] Retention and erasure tables updated for artifacts, manifests, history and links.
+- [ ] Retention and erasure tables updated for artifacts, manifests, history and links. **Not
+      owed by this folder yet:** the consumer writes through `ArtifactSinkPort` and owns no store,
+      so the row becomes due with the first real sink adapter, together with the object keys
+      `manifest.artifact_key()` already produces.
 - [ ] End-to-end erasure test: no artifact, manifest or usable link survives for the test
       document, and known recipients appear in the report.
 

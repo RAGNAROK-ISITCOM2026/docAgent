@@ -26,6 +26,7 @@ tags:
   - name: reports
   - name: exports
   - name: privacy
+  - name: admin
 
 paths:
   /healthz:
@@ -48,6 +49,16 @@ paths:
   /documents:
     post:
       tags: [documents]
+      parameters:
+        # Optional ONLY until the web upload path sends it. The upload is multipart, so it did
+        # not inherit the BFF's JSON-POST default; a double-submitted upload therefore creates a
+        # second document, which for a GDPR system means a second copy of personal data. Flip to
+        # the shared `IdempotencyKey` parameter once the surface sends it.
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: A retried upload must not create a second document.
+          schema: { type: string, minLength: 1, maxLength: 128 }
       summary: Accept an upload into quarantine
       description: |
         The document enters **quarantine** and is not processed until the antivirus returns a
@@ -110,6 +121,7 @@ paths:
     post:
       tags: [jobs]
       summary: Create a job (OCR, agent run, export)
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
       description: |
         Refused with `back_pressure_active` once the queue exceeds
         `QUEUE_BACKPRESSURE_THRESHOLD`. The queue is never allowed to grow silently.
@@ -127,7 +139,7 @@ paths:
         "200": { description: A page of jobs, content: { application/json: { schema: { $ref: "#/components/schemas/JobPage" } } } }
 
   /jobs/{job_id}:
-    parameters: [ { name: job_id, in: path, required: true, schema: { type: string, format: uuid } } ]
+    parameters: [ { name: job_id, in: path, required: true, schema: { $ref: "#/components/schemas/ResourceId" } } ]
     get:
       tags: [jobs]
       summary: Job state
@@ -136,7 +148,7 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
 
   /runs/{run_id}:
-    parameters: [ { name: run_id, in: path, required: true, schema: { type: string, format: uuid } } ]
+    parameters: [ { name: run_id, in: path, required: true, schema: { $ref: "#/components/schemas/ResourceId" } } ]
     get:
       tags: [runs]
       summary: Run state, including whether it is awaiting human review
@@ -145,7 +157,7 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
 
   /runs/{run_id}/events:
-    parameters: [ { name: run_id, in: path, required: true, schema: { type: string, format: uuid } } ]
+    parameters: [ { name: run_id, in: path, required: true, schema: { $ref: "#/components/schemas/ResourceId" } } ]
     get:
       tags: [runs]
       summary: AG-UI event stream (SSE; the WebSocket route carries the same vocabulary)
@@ -156,7 +168,7 @@ paths:
           content: { text/event-stream: { schema: { $ref: "#/components/schemas/AguiEvent" } } }
 
   /runs/{run_id}/review:
-    parameters: [ { name: run_id, in: path, required: true, schema: { type: string, format: uuid } } ]
+    parameters: [ { name: run_id, in: path, required: true, schema: { $ref: "#/components/schemas/ResourceId" } } ]
     post:
       tags: [runs]
       summary: Record a human review decision
@@ -172,7 +184,7 @@ paths:
         "409": { $ref: "#/components/responses/Error" }
 
   /reports/{run_id}:
-    parameters: [ { name: run_id, in: path, required: true, schema: { type: string, format: uuid } } ]
+    parameters: [ { name: run_id, in: path, required: true, schema: { $ref: "#/components/schemas/ResourceId" } } ]
     get:
       tags: [reports]
       summary: The generated report with its citations
@@ -186,6 +198,7 @@ paths:
   /exports:
     post:
       tags: [exports]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
       summary: Request an export of a reviewed result
       requestBody:
         required: true
@@ -195,9 +208,50 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "409": { description: Result not reviewed, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
 
+  /exports/{export_id}:
+    parameters: [ { name: export_id, in: path, required: true, schema: { $ref: "#/components/schemas/ResourceId" } } ]
+    get:
+      tags: [exports]
+      summary: Fetch a rendered export artefact
+      description: |
+        `export_id` is the id of the job that `POST /exports` returned: one accepted request is
+        one export. A repeat export is a **new version** with its own manifest, never an
+        overwrite.
+
+        The ACL is re-checked **at download time against the artefact's recorded sources**, and
+        is never inherited from export time. A document can be frozen under art. 18 or 21, or
+        erased, after the artefact was written; an artefact sitting in the store is not evidence
+        that fetching it is still allowed. This is the same argument ADR 0013 makes for
+        authorising at approval time.
+      responses:
+        "200":
+          description: The artefact. `Content-Type` is the format's own media type.
+          content:
+            application/pdf: { schema: { type: string, format: binary } }
+            application/vnd.openxmlformats-officedocument.wordprocessingml.document: { schema: { type: string, format: binary } }
+            application/json: { schema: { type: string, format: binary } }
+            text/csv: { schema: { type: string, format: binary } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { description: Still rendering, or the renderer refused this format for this locale, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /exports/{export_id}/manifest:
+    parameters: [ { name: export_id, in: path, required: true, schema: { $ref: "#/components/schemas/ResourceId" } } ]
+    get:
+      tags: [exports]
+      summary: The export manifest - what was exported, from which sources, and its hash
+      description: |
+        Carries no URL and no token by design: a manifest is a record, not a capability.
+        `content_hash` is of the exact stored bytes, so a download is integrity-checkable.
+      responses:
+        "200": { description: The manifest, content: { application/json: { schema: { $ref: "../schemas/export-manifest.json" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
   /privacy/rights-requests:
     post:
       tags: [privacy]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
       summary: Open a data-subject rights request
       requestBody:
         required: true
@@ -211,7 +265,7 @@ paths:
         "200": { description: Requests, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/RightsRequestState" } } } } }
 
   /privacy/rights-requests/{request_id}:
-    parameters: [ { name: request_id, in: path, required: true, schema: { type: string, format: uuid } } ]
+    parameters: [ { name: request_id, in: path, required: true, schema: { $ref: "#/components/schemas/ResourceId" } } ]
     get:
       tags: [privacy]
       summary: One request, with the per-store erasure checklist
@@ -222,6 +276,77 @@ paths:
       responses:
         "200": { description: The request, content: { application/json: { schema: { $ref: "#/components/schemas/RightsRequestState" } } } }
         "404": { $ref: "#/components/responses/Error" }
+
+  /admin/models:
+    get:
+      tags: [admin]
+      summary: The model registry
+      description: Read-only. `find()` returns nothing rather than a close-enough substitute.
+      responses:
+        "200": { description: The registry, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/ModelEntry" } } } } }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /admin/providers/{provider_id}:
+    parameters: [ { name: provider_id, in: path, required: true, schema: { $ref: "#/components/schemas/ResourceId" } } ]
+    put:
+      tags: [admin]
+      summary: Activate a provider for this tenant
+      description: |
+        There is no automatic fallback to another provider, and no silent change of region or
+        retention policy. The activation records the audit trail of the instruction: who
+        confirmed, when, and a hash of what they were shown.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/Activation" } } }
+      responses:
+        "200": { description: Activated, content: { application/json: { schema: { $ref: "#/components/schemas/Activation" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [admin]
+      summary: Deactivate a provider for this tenant
+      responses:
+        "200": { description: Deactivated, content: { application/json: { schema: { $ref: "#/components/schemas/Activation" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /admin/corpora:
+    get:
+      tags: [admin]
+      summary: The corpus to document-type mapping
+      description: |
+        `tenant_admin` only, and the permission is checked as well as the role. `platform_admin`
+        cannot reach this: it holds no content action, and an operator must not decide which
+        legal basis governs a tenant's corpus on their behalf.
+      responses:
+        "200": { description: Configured corpora, content: { application/json: { schema: { $ref: "#/components/schemas/CorpusMappingPage" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /admin/corpora/{corpus_id}:
+    parameters: [ { name: corpus_id, in: path, required: true, schema: { type: string, maxLength: 64 } } ]
+    put:
+      tags: [admin]
+      summary: Configure the document type a corpus is governed by
+      description: |
+        `PUT` rather than `POST`: the caller names the resource and the outcome is identical
+        however many times the request arrives, so no `Idempotency-Key` is required. An unmapped
+        corpus still blocks every upload - configuring one is what lifts the block, and nothing
+        here weakens the legal-basis gate.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/CorpusMappingRequest" } } }
+      responses:
+        "200": { description: Configured, content: { application/json: { schema: { $ref: "#/components/schemas/CorpusMapping" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [admin]
+      summary: Withdraw a corpus mapping
+      description: "Sets `active: false`. The mapping is retained so the withdrawal is auditable."
+      responses:
+        "200": { description: Withdrawn, content: { application/json: { schema: { $ref: "#/components/schemas/CorpusMapping" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { description: Never configured, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
 
 components:
   securitySchemes:
@@ -236,6 +361,15 @@ components:
 
   parameters:
     DocumentId: { name: document_id, in: path, required: true, schema: { type: string, maxLength: 64 } }
+    # Required by `core/deps.py: require_idempotency_key` on every route that creates a job,
+    # run, export or privacy request. It was enforced in code and declared nowhere here, so a
+    # generated client had no way to know it was mandatory and every request was refused.
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: A retried write must not create a second job, export or request.
+      schema: { type: string, minLength: 1, maxLength: 128 }
     Limit:  { name: limit,  in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
     Cursor: { name: cursor, in: query, schema: { type: string, maxLength: 512 } }
 
@@ -248,6 +382,12 @@ components:
     Error: { $ref: "../schemas/common/error.json" }
     Provenance: { $ref: "../schemas/common/provenance.json" }
 
+    # ADR 0019: a job, run or rights-request id is an opaque prefixed string, never a UUID. The
+    # API mints `job-<32 hex>` and `run-<32 hex>`; a client must parse nothing out of an id and
+    # must never derive a second value from one. This is the shape `tenant_id` already uses
+    # across the JSON Schemas, so the whole contract now agrees on one id shape.
+    ResourceId: { type: string, minLength: 1, maxLength: 64, pattern: "^[A-Za-z0-9_-]+$" }
+
     Sensitivity: { type: string, enum: [public, internal, confidential, sensitive] }
     DocumentState: { type: string, enum: [quarantined, scanning, accepted, extracting, ready, needs_review, rejected, erased] }
 
@@ -259,7 +399,7 @@ components:
         document_id: { type: string }
         version_id:  { type: string }
         state:       { $ref: "#/components/schemas/DocumentState" }
-        job_id:      { type: string, format: uuid }
+        job_id:      { $ref: "#/components/schemas/ResourceId" }
 
     Document:
       type: object
@@ -293,12 +433,113 @@ components:
         items: { type: array, items: { $ref: "#/components/schemas/Document" } }
         next_cursor: { type: [string, "null"] }
 
+    ProviderMode: { type: string, enum: [A_local, B_tenant_provider, C_platform_key] }
+
+    Activation:
+      type: object
+      additionalProperties: false
+      required: [provider_id, tenant_id, mode]
+      properties:
+        provider_id: { $ref: "#/components/schemas/ResourceId" }
+        tenant_id:   { $ref: "#/components/schemas/ResourceId" }
+        mode:        { $ref: "#/components/schemas/ProviderMode" }
+        endpoint_url: { type: [string, "null"], maxLength: 2048, description: "HTTPS only. Private, loopback and metadata addresses are refused; redirects and DNS are re-resolved." }
+        active: { type: boolean, default: false }
+        confirmed_by: { type: [string, "null"], maxLength: 64 }
+        confirmed_at: { type: [string, "null"], format: date-time }
+        displayed_text_hash: { type: [string, "null"], maxLength: 128, description: "A hash of what the confirming admin was shown - the audit trail of the instruction, not its text." }
+        dpa_on_file: { type: boolean, default: false }
+        region: { type: [string, "null"], maxLength: 64, description: "No silent change of region. Pinned here so a change is a contract change." }
+        retention_days: { type: [integer, "null"], minimum: 0, description: "No silent change of retention policy." }
+        external_sensitive_authorised: { type: boolean, default: false, description: "Whether this tenant has authorised Sensitive content leaving for this provider. Default false: unknown sensitivity is treated as Sensitive." }
+
+    ModelEntry:
+      type: object
+      additionalProperties: false
+      required: [provider_id, model_id, version, task_classes, capabilities, context_length, max_output_tokens]
+      properties:
+        provider_id: { $ref: "#/components/schemas/ResourceId" }
+        model_id:    { $ref: "#/components/schemas/ResourceId" }
+        version:     { $ref: "#/components/schemas/ResourceId" }
+        task_classes:  { type: array, items: { type: string, maxLength: 64 }, uniqueItems: true }
+        capabilities:  { type: array, items: { type: string, maxLength: 64 }, uniqueItems: true }
+        context_length:    { type: integer, minimum: 1 }
+        max_output_tokens: { type: integer, minimum: 1 }
+        is_local: { type: boolean, default: false }
+        governance: { $ref: "#/components/schemas/Governance" }
+
+    Verification:
+      type: object
+      additionalProperties: false
+      description: |
+        Who checked a provider's governance claims, and when. **Tenant-facing by decision**, not
+        internal: `docs/compliance/07-subprocessors.md` section 3 already requires the Privacy
+        Center to show the tenant "Source of this statement" and "Date checked" continuously,
+        and those two fields are exactly these. The contract's previous silence made a mandated
+        disclosure unrenderable.
+
+        `source` is an identifier, never free text. It is rendered to a tenant, and an
+        unconstrained 128-character field rendered to a tenant is where a person's name or
+        email address eventually lands - which would turn a governance record into personal
+        data and pull it into the retention and erasure tables.
+      properties:
+        verified_on: { type: [string, "null"], format: date }
+        source: { type: [string, "null"], maxLength: 64, pattern: "^[A-Za-z0-9_.-]+$", description: "A reference to the evidence, not a description of it." }
+
+    Governance:
+      type: object
+      additionalProperties: false
+      properties:
+        region: { type: [string, "null"], maxLength: 64 }
+        retention_days: { type: [integer, "null"], minimum: 0 }
+        trains_on_data: { type: [boolean, "null"] }
+        dpa_reference: { type: [string, "null"], maxLength: 64 }
+        transfer_mechanism: { type: [string, "null"], maxLength: 64, description: "The lawful basis for an international transfer, by reference." }
+        verification: { $ref: "#/components/schemas/Verification" }
+
+    CorpusMappingRequest:
+      type: object
+      additionalProperties: false
+      required: [document_type]
+      properties:
+        document_type: { type: string, pattern: "^[a-z0-9_]{1,64}$" }
+
+    CorpusMapping:
+      type: object
+      additionalProperties: false
+      required: [corpus_id, document_type, active]
+      properties:
+        corpus_id:     { type: string, maxLength: 64 }
+        document_type: { type: string, pattern: "^[a-z0-9_]{1,64}$" }
+        active:        { type: boolean }
+
+    CorpusMappingPage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/CorpusMapping" } }
+
     JobRequest:
       type: object
       additionalProperties: false
       required: [kind]
+      description: |
+        Only an **agent** run is created here. The other three job kinds exist, and `Job.kind`
+        still reports all four, but each is created by the route that owns its inputs:
+
+        - `ocr`     -> `POST /documents`, which persists the version and enqueues the job.
+                       An OCR message requires `version_id` and `object_ref`, which only the
+                       upload path knows.
+        - `export`  -> `POST /exports`, which carries the format and the reviewed run.
+        - `privacy` -> `POST /privacy/rights-requests`, which carries the request and scope.
+
+        Declaring all four here promised something this endpoint cannot do: the queue contracts
+        require references `JobRequest` has no field for, so `create_job` refused after the
+        route had already accepted the request. Narrowing the enum makes the refusal happen in
+        validation, where a client can act on it, instead of as a 500.
       properties:
-        kind: { type: string, enum: [ocr, agent, export, privacy] }
+        kind: { type: string, enum: [agent] }
         document_id: { type: string, maxLength: 64 }
         corpus_id:   { type: string, maxLength: 64 }
         subject:
@@ -314,10 +555,10 @@ components:
       additionalProperties: false
       required: [job_id, kind, state, created_at]
       properties:
-        job_id: { type: string, format: uuid }
+        job_id: { $ref: "#/components/schemas/ResourceId" }
         kind:   { type: string, enum: [ocr, agent, export, privacy] }
-        state:  { type: string, enum: [queued, running, succeeded, failed, cancelled, dead_lettered] }
-        run_id: { type: [string, "null"], format: uuid }
+        state:  { type: string, enum: [queued, held, running, succeeded, failed, cancelled, dead_lettered] }
+        run_id: { oneOf: [ { $ref: "#/components/schemas/ResourceId" }, { type: "null" } ] }
         attempt: { type: integer, minimum: 1 }
         created_at: { type: string, format: date-time }
         error: { oneOf: [ { $ref: "#/components/schemas/Error" }, { type: "null" } ] }
@@ -335,7 +576,7 @@ components:
       additionalProperties: false
       required: [run_id, state]
       properties:
-        run_id: { type: string, format: uuid }
+        run_id: { $ref: "#/components/schemas/ResourceId" }
         state:  { type: string, enum: [accepted, planning, running, awaiting_review, completed, failed, cancelled] }
         structure_id: { type: [string, "null"] }
         template_id:  { type: [string, "null"] }
@@ -371,7 +612,7 @@ components:
       additionalProperties: false
       required: [run_id, structure_id, sections, generated_at]
       properties:
-        run_id: { type: string, format: uuid }
+        run_id: { $ref: "#/components/schemas/ResourceId" }
         structure_id: { type: string }
         template_id: { type: string }
         adapted: { type: array, items: { type: string }, description: "Audit ids explaining every difference from the template." }
@@ -383,7 +624,7 @@ components:
       additionalProperties: false
       required: [run_id, format]
       properties:
-        run_id: { type: string, format: uuid }
+        run_id: { $ref: "#/components/schemas/ResourceId" }
         format: { type: string, enum: [pdf, docx, json, csv] }
         include_citations: { type: boolean, default: true }
         locale: { type: string, pattern: "^[a-z]{2}(-[A-Z]{2})?$" }
@@ -414,24 +655,14 @@ components:
       additionalProperties: false
       required: [request_id, kind, state, stores]
       properties:
-        request_id: { type: string, format: uuid }
+        request_id: { $ref: "#/components/schemas/ResourceId" }
         kind:  { type: string }
         state: { type: string, enum: [open, in_progress, completed, failed] }
         access_blocked: { type: boolean, description: "True while any store is unverified - a failed store leaves access blocked." }
         stores: { type: array, items: { $ref: "#/components/schemas/StoreErasureState" } }
         opened_at: { type: string, format: date-time }
 
-    AguiEvent:
-      type: object
-      additionalProperties: false
-      required: [event, run_id]
-      properties:
-        event: { type: string, enum: [run_accepted, plan_validated, step_started, step_progress, step_finished, step_failed, approval_required, run_completed, run_cancelled] }
-        run_id: { type: string, format: uuid }
-        correlation_id: { type: string }
-        step: { type: string }
-        progress: { type: number, minimum: 0, maximum: 1 }
-        error_code: { type: string }
+    AguiEvent: { $ref: "../schemas/agui-event.json#/$defs/serverEvent" }
 
 security:
   - forwardedIdentity: []

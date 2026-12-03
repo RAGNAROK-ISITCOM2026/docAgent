@@ -38,6 +38,35 @@ class ObjectHead(BaseModel):
         }
 
 
+class StoredObject(BaseModel):
+    """What a write returns: the logical ref, and the digest of the bytes that were written.
+
+    The digest exists because `document_versions_ready_needs_ir` requires `ir_sha256` alongside
+    `ir_storage_key`, and nothing downstream of the writer can honestly produce it. Only the
+    party that serialised the payload knows the exact bytes; re-serialising the IR later in order
+    to hash it would attest to a *reconstruction*, and a digest that does not cover the stored
+    body proves nothing about the stored object.
+
+    `sha256` is lower-case hex over the stored body, prefixed `sha256:` to match the wire type the
+    internal callback already declares for `source_hash`. There is no default and the field is
+    required: a zero hash would turn a missing input into a false claim of integrity.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    object_ref: str = Field(min_length=1, max_length=512)
+    sha256: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+
+    @property
+    def digest_hex(self) -> str:
+        """The 64 hex characters without the algorithm prefix, for a caller storing raw bytes."""
+        return self.sha256.split(":", 1)[1]
+
+    def log_fields(self) -> dict[str, object]:
+        # The ref is a derived key (`ir/{document_id}/{version_id}.json`), never a filename.
+        return {"object_ref": self.object_ref}
+
+
 @runtime_checkable
 class ObjectStorePort(Protocol):
     """Reads the quarantine prefix with scoped service credentials; writes IR and artefacts."""
@@ -48,7 +77,7 @@ class ObjectStorePort(Protocol):
 
     def put_json(
         self, object_ref: str, payload: Mapping[str, object], *, tenant_id: TenantId
-    ) -> str: ...
+    ) -> StoredObject: ...
 
 
 class QueueMessage(BaseModel):
@@ -84,4 +113,5 @@ __all__ = [
     "ObjectStorePort",
     "OcrCallbackPort",
     "QueueMessage",
+    "StoredObject",
 ]

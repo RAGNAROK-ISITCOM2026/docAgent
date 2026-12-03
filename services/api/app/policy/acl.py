@@ -102,6 +102,25 @@ def evaluate(context: RequestContext, record: AclRecord, action: Action) -> Deci
     return deny(context, action, Reason.ACL_DENIED)
 
 
+def with_privacy_flags(record: AclRecord, *, access_blocked: bool, frozen: bool) -> AclRecord:
+    """Stamp an open rights request's effects onto the record *before* it is evaluated.
+
+    `evaluate` steps 3a and 3b already refuse a blocked or a frozen object, but nothing used to
+    set either flag, so both branches were unreachable and an art. 18 restriction blocked nothing.
+    The values come from `privacy.rights.restriction_effects`.
+
+    The overlay is monotonic: it only ever adds a restriction. A record that is already blocked
+    stays blocked whatever the overlay says, because two independent sources of a denial must
+    never be able to cancel each other out.
+    """
+    return record.model_copy(
+        update={
+            "access_blocked": record.access_blocked or access_blocked,
+            "frozen": record.frozen or frozen,
+        }
+    )
+
+
 def may(context: RequestContext, record: AclRecord, action: Action) -> bool:
     return evaluate(context, record, action).allow
 
@@ -144,4 +163,5 @@ __all__ = [
     "may",
     "postfilter",
     "postfilter_ids",
+    "with_privacy_flags",
 ]

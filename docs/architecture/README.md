@@ -58,7 +58,7 @@ docs/architecture/
 **Outbound**
 - `04-deployment-units.md` is the reference for `../../infra/compose/` unit names:
   `web`, `edge-auth`, `api`, `worker-ocr`, `worker-agent`, `data`, `observability`.
-- `05-data-boundaries.md` is the reference for `db/migrations/` ownership and for Redis key design.
+- `05-data-boundaries.md` is the reference for `packages/db/migrations/` ownership and for Redis key design.
 - `06-interservice-rules.md` is the reference for the correlation fields carried by every call.
 
 **Events**

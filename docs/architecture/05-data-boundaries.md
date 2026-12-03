@@ -43,7 +43,7 @@ Never report "erased" without proof. A failed store leaves the request open and 
 
 ## Migration ownership
 
-`db/migrations/` owns the PostgreSQL schema. This document is the reference for which store owns
+`packages/db/migrations/` owns the PostgreSQL schema. This document is the reference for which store owns
 what; the migration files are the reference for how the owned schema is shaped. They must agree,
 and the agreement is checked in the same change.
 

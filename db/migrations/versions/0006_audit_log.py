@@ -74,6 +74,7 @@ from __future__ import annotations
 
 import sqlalchemy as sa
 from alembic import op
+from idshape import enforce_correlation_ids, enforce_ids
 from tenancy_rls import (
     ROLE_API,
     ROLE_AUDITOR,
@@ -153,11 +154,11 @@ def upgrade() -> None:
         sa.Column("outcome", sa.Text(), nullable=False),
         sa.Column("decision_code", sa.Text(), nullable=True),
         sa.Column("object_type", sa.Text(), nullable=False),
-        sa.Column("object_ref", sa.Uuid(), nullable=True),
+        sa.Column("object_ref", sa.Text(), nullable=True),
         sa.Column("object_version_no", sa.Integer(), nullable=True),
-        sa.Column("correlation_id", sa.Uuid(), nullable=False),
-        sa.Column("job_id", sa.Uuid(), nullable=True),
-        sa.Column("run_id", sa.Uuid(), nullable=True),
+        sa.Column("correlation_id", sa.Text(), nullable=False),
+        sa.Column("job_id", sa.Text(), nullable=True),
+        sa.Column("run_id", sa.Text(), nullable=True),
         # Keyed hash of the truncated network prefix. The raw origin is never stored.
         sa.Column("source_ip_prefix_hmac", sa.LargeBinary(), nullable=True),
         sa.Column("client_class", sa.Text(), nullable=True),
@@ -253,6 +254,12 @@ def upgrade() -> None:
         ["tenant_id", "actor_pseudonym", sa.text("occurred_at desc")],
         postgresql_where=sa.text("actor_pseudonym is not null"),
     )
+
+
+    # ADR 0019: these columns hold opaque prefixed ids, so their shape is a CHECK
+    # rather than a uuid type. See db/migrations/idshape.py.
+    enforce_ids("audit_log", "object_ref", "job_id", "run_id")
+    enforce_correlation_ids("audit_log", "correlation_id")
 
     enable_tenant_rls("audit_log")
 

@@ -39,6 +39,16 @@ class OcrEngineUnavailableError(OcrWorkerError):
     code: ClassVar[str] = "ocr_engine_unavailable"
 
 
+class OcrLanguageUnavailableError(OcrWorkerError):
+    # The job named a language this image holds no model for. Distinct from
+    # `ocr_engine_unavailable` because the remedy differs and an operator must be able to tell
+    # them apart: one means "add a language pack", the other "the engine is missing".
+    # There is no fallback to another language. A French page recognised with an English model
+    # returns fluent, high-confidence, wrongly-accented text, and no confidence threshold
+    # catches it — the two share a script. So the page fails loudly instead.
+    code: ClassVar[str] = "ocr_language_unavailable"
+
+
 class ModelRefNotLocalError(OcrWorkerError):
     # Zero egress: weights are baked at build time. A remote model reference is a configuration
     # bug, and fetching it at runtime is the exact behaviour this worker must never have.
@@ -64,6 +74,7 @@ __all__ = [
     "JobContractError",
     "ModelRefNotLocalError",
     "OcrEngineUnavailableError",
+    "OcrLanguageUnavailableError",
     "OcrWorkerError",
     "PageBudgetExceededError",
     "ProvenanceMismatchError",

@@ -24,6 +24,7 @@ from .core.logging import StructuredLogger, configure_logging
 from .core.middleware import RequestContextMiddleware
 from .core.settings import Settings, load_settings
 from .errors import ValidationFailed, error_envelope, http_status_for
+from .internal_v1 import router as internal_v1_router
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -109,6 +110,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return JSONResponse(body, status_code=200 if result.ready else 503)
 
     app.include_router(api_v1_router)
+    # The worker surface is mounted beside the public one, not inside it: it is a different trust
+    # domain with a different identity rule, and its routes are `include_in_schema=False` so the
+    # browser-facing OpenAPI document does not describe them. `core.middleware` gates every path
+    # under its prefix through `identity.internal_principal`.
+    app.include_router(internal_v1_router)
     # The tenant is resolved from the authenticated principal, never from a forwarded header, so
     # the middleware needs the account source. Both adapters are read off `app.state` like every
     # other one (see `core.deps.get_adapter`); when they are absent the middleware refuses every
@@ -119,6 +125,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         memberships=getattr(app.state, "tenant_memberships", None),
         acl_versions=getattr(app.state, "acl_version_registry", None),
         logger=log,
+        internal_peer_cidrs=resolved.internal_peer_cidrs,
+        # The union of both surfaces' allowlists: the middleware proves the caller is *a* worker,
+        # and each route then proves it is the worker allowed on *that* surface. Empty by default,
+        # which refuses the whole internal surface.
+        internal_service_ids=(
+            resolved.internal_ocr_service_ids + resolved.internal_agent_service_ids
+        ),
     )
     return app
 

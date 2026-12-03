@@ -2,39 +2,17 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://docagent.local/queues/privacy.erasure.json",
   "title": "docagent.privacy erasure message",
-  "description": "Per-store checklist. A store absent from `stores` is an incomplete erasure, never an implied success.",
+  "description": "A reference to an erasure request, never the checklist itself. The authoritative per-store checklist lives in the erasure register in PostgreSQL (db/schema/erasure.md); a store absent from THAT register is an incomplete erasure, never an implied success. The bus carries references only (CLAUDE.md section 5), so the consumer reads the checklist from the register rather than trusting a message.",
   "allOf": [{ "$ref": "./_queue-envelope.json#/$defs/noContentFields" }],
   "type": "object",
   "additionalProperties": false,
   "properties": {
     "identity": { "$ref": "../schemas/common/identity.json" },
-    "request_id": { "type": "string", "format": "uuid" },
+    "request_id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_-]+$" },
     "scope": { "type": "string", "enum": ["document", "subject", "corpus"] },
     "document_id": { "type": "string", "maxLength": 64 },
     "subject_ref": { "type": "string", "maxLength": 64, "description": "Pseudonymous reference, never an email or a name." },
-    "stores": {
-      "type": "array",
-      "minItems": 1,
-      "maxItems": 32,
-      "description": "Must enumerate every store in db/schema/erasure.md. Each needs its own verdict and proof.",
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "store": { "type": "string", "enum": [
-            "postgres", "postgres-audit", "objects-documents", "objects-quarantine",
-            "objects-exports", "qdrant", "redis", "rabbitmq", "checkpoints",
-            "worker-temp", "logs-traces", "identity", "backups", "provider", "exported-copies"
-          ]},
-          "action": { "type": "string", "enum": ["delete", "anonymise", "pseudonymise", "replay-on-restore", "not-applicable"] },
-          "state":  { "type": "string", "enum": ["pending", "done", "failed", "unverifiable"] },
-          "verified_at": { "type": ["string", "null"], "format": "date-time" },
-          "proof_count": { "type": ["integer", "null"], "minimum": 0, "description": "Rows/objects/points still matching after erasure. Anything but 0 is a failure." }
-        },
-        "required": ["store", "action", "state"]
-      }
-    },
     "attempt": { "type": "integer", "minimum": 1 }
   },
-  "required": ["identity", "request_id", "scope", "stores", "attempt"]
+  "required": ["identity", "request_id", "scope", "attempt"]
 }

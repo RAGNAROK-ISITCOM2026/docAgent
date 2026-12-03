@@ -95,6 +95,22 @@ it inserts nothing — the same failure mode the API would have.
 - [ ] Seed-purity check in CI.
 - [x] Reset procedure: drop the throwaway database; fixtures are never applied to production.
 
+
+### `011_corpus_document_types.sql` — fixture only, never a default
+
+`privacy/legal_basis.resolve_document_type` resolves a corpus to the document type whose art. 6
+basis governs it. With `corpus_document_types` (`0008_acl_and_corpus`) empty, **every upload is
+correctly refused `corpus_blocked`** — the fail-closed rule working as intended. This seed gives
+the local stack and the integration suite one configured corpus per tenant so the path can be
+exercised at all. It must never be shipped, seeded into a deployed environment, or treated as a
+sensible starting configuration: a real mapping is a tenant decision taken alongside its
+legal-basis register, and registering a document type here does **not** register a legal basis
+for it — an upload still blocks until one exists.
+
+It deliberately includes an **inactive** corpus, so that "configured" and "permitted" cannot
+collapse into the same test, and maps the same `corpus-main` id to a different document type in
+tenant BETA, so the inter-tenant test has something real to distinguish.
+
 ## 7. Related
 
 - [`synthetic/README.md`](synthetic/README.md) — per-file detail

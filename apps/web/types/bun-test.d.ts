@@ -21,6 +21,15 @@ declare module "bun:test" {
     toContain(expected: unknown): void;
     toBeGreaterThan(expected: number | bigint): void;
     toBeGreaterThanOrEqual(expected: number | bigint): void;
+    toBeLessThanOrEqual(expected: number | bigint): void;
+    toBeNull(): void;
+    /** `tests/admin-routes.test.ts`: a field the BFF declines to forward is *absent* from the
+     *  outbound body, which is a different assertion from it being present and null. */
+    toBeUndefined(): void;
+    /** `tests/evaluation-baselines.test.ts`: a named prose section of a baseline file was found
+     *  at all. A `.find()` returning `undefined` there means the parser lost the section that
+     *  carries the no-threshold reasoning, which is the defect those tests exist to catch. */
+    toBeDefined(): void;
     toThrow(expected?: string | RegExp | Error): void;
     toMatch(expected: string | RegExp): void;
     toHaveLength(expected: number): void;

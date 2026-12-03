@@ -96,6 +96,13 @@ def test_log_fields_are_identifiers_counts_and_status(
         "review_required",
         "chunk_count",
         "section_count",
+        # The agent plane adds counters only. The set stays exact so a field carrying a claim
+        # statement, a section body or a finding message cannot be added without failing here.
+        "workflow",
+        "claim_count",
+        "finding_count",
+        "written_section_count",
+        "agent_step_count",
     }
     rendered = repr(fields)
     for sentinel in PERSONAL_DATA_SENTINELS:

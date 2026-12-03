@@ -137,7 +137,7 @@ with back-pressure engaged, and never during an active OCR drain.
 One real irreversible mistake exists here: **TTL expiry is not erasure.** If an erasure request is
 in flight, cache entries must be **deleted by key prefix**, and waiting for a TTL is not a proof.
 See [`10-erasure-job-stuck.md`](10-erasure-job-stuck.md) and store `redis` in
-[`../../db/schema/erasure.md`](../../db/schema/erasure.md).
+[`../../packages/db/schema/erasure.md`](../../packages/db/schema/erasure.md).
 
 ## Escalation
 

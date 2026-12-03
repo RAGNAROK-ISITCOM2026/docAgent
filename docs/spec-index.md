@@ -30,7 +30,7 @@ headers and compare.
 | `07` | `#workflow` | Flux agentique complet | The full agentic flow | `services/worker-agent/orchestrator/`, `services/api/app/realtime/`, `services/api/app/jobs/` |
 | `08` | `#security` | Sécurité, identité et autorisation | Security, identity, authorization | `services/api/app/policy/`, `services/api/tests/security/`, `apps/edge-auth/` |
 | `08A` | `#privacy` | Protection des données personnelles | Personal-data protection (GDPR) | `services/api/app/privacy/`, `docs/compliance/`, `services/api/app/core/logging/` |
-| `09` | `#data` | Rôle de chaque stockage | The role of each store | `db/`, `db/schema/`, `infra/backup/` |
+| `09` | `#data` | Rôle de chaque stockage | The role of each store | `db/`, `packages/db/schema/`, `infra/backup/` |
 | `10` | `#observability` | Logs, métriques et traces | Logs, metrics, traces | `infra/observability/`, `services/api/app/core/logging/` |
 | `11` | `#vps` | Dimensionnement et comportement VPS | VPS sizing and behaviour | `infra/`, `infra/capacity/`, `infra/compose/` |
 | `12` | `#api` | Fonctionnalités exposées au frontend | Capabilities exposed to the frontend | `apps/web/`, `packages/contracts/`, `packages/ui/` |
@@ -52,8 +52,8 @@ Folders cite these individually, so they are listed in full. The letters are the
 | `08A-C` | Information des personnes | Informing data subjects | `services/worker-agent/github_docs/` |
 | `08A-D` | Choix du fournisseur et transferts | Provider choice and transfers | `services/worker-agent/rag/` |
 | `08A-E` | Données sensibles | Sensitive data | `services/worker-ocr/`, `services/worker-agent/agents/` |
-| `08A-F` | Conservation | Retention | `db/migrations/`, `infra/backup/`, `services/worker-agent/export/`, `services/worker-agent/orchestrator/` |
-| `08A-G` | Effacement dans tous les stockages | Erasure across every store | `db/migrations/`, `infra/backup/` |
+| `08A-F` | Conservation | Retention | `packages/db/migrations/`, `infra/backup/`, `services/worker-agent/export/`, `services/worker-agent/orchestrator/` |
+| `08A-G` | Effacement dans tous les stockages | Erasure across every store | `packages/db/migrations/`, `infra/backup/` |
 | `08A-H` | Droits des personnes | Subject rights | `services/worker-agent/agents/`, `services/worker-agent/export/` |
 | `08A-I` | Activité des utilisateurs | User activity | — not cited by any folder README |
 | `08A-J` | Violation de données | Data breach | `docs/runbooks/11-data-breach-response.md` |

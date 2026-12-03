@@ -36,7 +36,10 @@ core/
   settings.py              # typed Settings, validated at startup, fail fast on missing value
   secrets.py               # load by reference (file/env name), never log or echo a value
   context.py               # RequestContext + contextvars; propagated into tasks and publishes
-  middleware.py            # correlation id, identity trust, context binding, timing
+  identity.py              # the trust boundary: forwarded_principal (browser plane) and
+                           #   internal_principal (worker plane); neither invents a tenant
+  middleware.py            # correlation id, identity trust, context binding, timing;
+                           #   /internal/v1 takes the worker branch and binds no tenant
   logging/
     config.py              # JSON formatter, levels, sampling, one handler
     allowlist.py           # the only log fields permitted; everything else is dropped
@@ -48,7 +51,8 @@ core/
   deps.py                  # FastAPI dependency providers (db, redis, broker, context)
   db.py                    # engine, reduced pool, session scope, statement timeout
   cache.py                 # Redis client; refuses a key without tenant scope or without TTL
-  broker.py                # RabbitMQ publisher with confirms; references only
+  broker.py                # Publisher port + the bus guard, validated against the generated
+                           #   queue model for the routing key; no content at any depth
   health.py                # /healthz liveness, /readyz dependency readiness
   tests/
     test_log_allowlist.py  # unknown field dropped, allowed field kept
@@ -91,8 +95,46 @@ Env var **names** only: `API_ENV`, `API_LOG_LEVEL`, `API_LOG_SAMPLING_RATE`,
 > `/readyz`), `deps.py` (the only fastapi file), and `StructuredLogger`/`configure_logging` in
 > `logging/config.py` (the sampling policy and the one-handler rule).
 >
-> Not implemented at all: `db.py`, `tracing/`, the span-side leak test, publisher confirms and the
-> bounded publish retry, and the Redis quota counter that `../policy/quotas.py` assumes.
+> **`broker.py` could not publish anything, on any queue.** The guard held a hand-written
+> `ALLOWED_PAYLOAD_KEYS` and rejected every nested value, while all four queue contracts nest the
+> audit identifiers under `identity` — so `guard_payload` raised `payload_not_a_reference` for
+> every contract-shaped message. 13 declared keys were refused and 12 allowed keys appeared in no
+> contract. It was invisible only because `LoggingPublisher` discarded the message before the
+> guard ran; the real AMQP publisher would have been the first thing to expose it. The guard now
+> **validates against `docagent_contracts.queues.*` for the routing key**, so the bus guard and
+> the contract cannot drift again — and this is the first consumer of the generated Python models
+> anywhere in the repo, which closes the P1 "generated models actually used by a service" item.
+> The three properties a model does not give are kept on top: no content field *at any depth*
+> (recursive, mirroring `_queue-envelope.json#/$defs/noContentFields`, with a test asserting the
+> mirror is exact), a per-value reference cap on the no-contract path, and a bounded message.
+> `jobs/messages.py` is the other half: it builds each queue's shape, so `identity` is assembled
+> once and `plan_ref`/`result_ref`/`object_ref` are references rather than inlined content.
+>
+> **Corrections for wave 1.** The broker publisher, the quota counter and the readiness probes
+> are no longer missing — but they live in `../composition.py`, not here, because `core` owns the
+> *rules* and the composition root owns the *clients*: `core/broker.py` keeps the `Publisher`
+> Protocol and `guard_payload`, and `composition.AmqpPublisher` implements it with publisher
+> confirms, persistence and a bounded 3-attempt retry. Likewise the Redis quota counter
+> `../policy/quotas.py` assumed now exists as `composition.RedisUsageCounter` behind
+> `../policy/usage.py`'s port. `core/deps.py` gained the providers that read them
+> (`get_usage_counter`, `get_scanner`, `get_fanout`, `get_run_repository`,
+> `get_legal_basis_registry`), and `get_queue_depth` became a coroutine so it can await a real
+> broker probe per request instead of reading a constant.
+>
+> `identity.py` gained `internal_principal` for the `/internal/v1` surface — a second trust rule,
+> deliberately not a relaxation of the first: it requires the peer inside
+> `API_INTERNAL_PEER_CIDRS`, a `Remote-Service` in that surface's allowlist, and the *absence* of
+> `Remote-User`. `Settings` refuses to start if that network overlaps `API_TRUSTED_PROXY_CIDRS`,
+> so the browser plane cannot reach the worker routes even with a missing proxy rule. The
+> browser-plane rule is untouched: `Remote-Tenant` and `Remote-Acl-Version` remain in
+> `DROPPED_HEADERS`, and the tenant is still resolved server-side through `TenantMembershipPort`.
+> 35 assertions in `../../tests/unit/test_internal_surface.py`.
+>
+> Still not implemented: `db.py` (the pool is opened by `../composition.py:open_pool`; there is no
+> per-request session scope because this plane uses asyncpg directly, not a session), `tracing/`,
+> the span-side leak test, and the dead-letter path. `middleware.py` and `health.py` are still
+> imported by no test — including the new internal branch, whose *rule*
+> (`identity.internal_principal`) is proven but whose ASGI wiring is not.
 
 ### P0
 - [x] `Settings` validated at import time; a missing or malformed required value aborts startup
@@ -101,7 +143,10 @@ Env var **names** only: `API_ENV`, `API_LOG_LEVEL`, `API_LOG_SAMPLING_RATE`,
       and `str` are redacted, so an accidental format string cannot print one.
 - [ ] `RequestContext` built in middleware from the correlation id header (generated if absent) and
       the trusted identity headers; stored in a contextvar and copied into background tasks and
-      RabbitMQ message headers.
+      RabbitMQ message headers. *(written, and `message_headers` carries it onto the bus; the
+      middleware itself is still untested. On `/internal/v1` **no** context is built from a
+      header — the tenant comes from the job row the worker names, re-read under a tenant-scoped
+      query, because a worker holds no membership and no role.)*
 - [x] JSON logging with exactly one handler; every record passes the allowlist filter first, then
       the redaction filter. A field not on the allowlist is dropped, not truncated.
 - [x] Redaction patterns for API keys and bearer tokens, cookies, emails, filenames, document
@@ -115,9 +160,15 @@ Env var **names** only: `API_ENV`, `API_LOG_LEVEL`, `API_LOG_SAMPLING_RATE`,
 - [ ] DB session scope per request with a statement timeout and a reduced pool sized for the VPS;
       assert pool size against `API_WEB_CONCURRENCY` at startup.
 - [x] Redis client that raises when a key lacks a tenant scope or when no TTL is given.
-- [ ] RabbitMQ publisher with publisher confirms, bounded retry and a payload-size guard that
-      rejects anything that looks like content rather than a reference.
-- [ ] `/healthz` and `/readyz`; readiness checks DB, Redis and broker with short timeouts.
+- [x] RabbitMQ publisher with publisher confirms, bounded retry and a payload guard that rejects
+      anything that looks like content rather than a reference. *(the guard is
+      `broker.guard_payload`, now derived from the queue contracts; the confirms and the retry are
+      `../composition.AmqpPublisher`.)*
+- [~] `/healthz` and `/readyz`; readiness checks DB, Redis and broker with short timeouts.
+      *(both routes exist and `readiness` is bounded by `API_READINESS_TIMEOUT_MS`; the probe set
+      is `database` + `broker` — a passive queue declare, so an instance whose broker is
+      unreachable is correctly unready. There is no Redis probe yet, and `health.py` is still
+      imported by no test.)*
 - [ ] **The leak test**: a test injects a fake personal dataset (name, email, filename, excerpt,
       national id pattern) through upload, run, event and error paths, captures all log records and
       exported spans, and fails if any injected value appears. Runs in CI on every commit.

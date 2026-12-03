@@ -37,6 +37,32 @@ class RunToolCallLimitExceeded(DocAgentError):
     code: ClassVar[str] = "run_tool_call_limit_exceeded"
 
 
+class RunFanOutLimitExceeded(DocAgentError):
+    """A fan-out node was asked for more branches than the envelope allows.
+
+    Refused, not trimmed: silently writing a subset of the planned sections would ship a report
+    that looks complete and is not.
+    """
+
+    code: ClassVar[str] = "run_fanout_limit_exceeded"
+
+
+class NodePortUnbound(DocAgentError):
+    """A planned step has no adapter bound to it, so the run stops instead of skipping it.
+
+    Fail closed. A skipped step is the worst outcome available here: the run would report success
+    while the Auditor, the Verifier or the Editor never ran.
+    """
+
+    code: ClassVar[str] = "node_port_unbound"
+
+
+class RunBranchConflict(DocAgentError):
+    """Fan-in found two branch outputs that cannot both be true. Never merged by preference."""
+
+    code: ClassVar[str] = "run_branch_conflict"
+
+
 class NodeFailed(DocAgentError):
     """A node exhausted its retry budget. Carries the error class name, never its message."""
 

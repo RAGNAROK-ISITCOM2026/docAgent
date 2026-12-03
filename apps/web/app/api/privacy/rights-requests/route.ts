@@ -63,6 +63,12 @@ export const POST = withSession(async (session, request) => {
       path: "/privacy/rights-requests",
       method: "POST",
       json: payload,
+      // `RightsRequest` has no key field (`additionalProperties: false`), so the surface's key
+      // is read off the raw input and travels in the header only.
+      clientKey: input["idempotency_key"],
+      // A duplicate erasure request is not a second right to erasure; a replay is the correct
+      // answer and the API gives it.
+      idempotent: true,
     }),
     session.correlationId,
   );

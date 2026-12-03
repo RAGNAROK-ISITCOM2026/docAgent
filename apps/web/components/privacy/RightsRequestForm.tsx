@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { useWriteKey } from "@/hooks/use-write-key";
 import { translator } from "@/lib/i18n/client";
 import type { Locale } from "@/lib/i18n/config";
 import { RIGHTS_KIND_VALUES as KINDS, RIGHTS_SCOPE_VALUES as SCOPES } from "@/lib/contracts";
@@ -20,6 +21,7 @@ export function RightsRequestForm({ locale }: { locale: Locale }) {
   const [documentId, setDocumentId] = useState("");
   const [subjectRef, setSubjectRef] = useState("");
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
+  const [writeKey, rotateWriteKey] = useWriteKey();
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -33,6 +35,9 @@ export function RightsRequestForm({ locale }: { locale: Locale }) {
         scope,
         ...(scope === "document" && documentId.length > 0 ? { document_id: documentId } : {}),
         ...(scope === "subject" && subjectRef.length > 0 ? { subject_ref: subjectRef } : {}),
+        // Carried in the header by the BFF, not in the body: `RightsRequest` declares no such
+        // field. A double submit must not open a second request for the same right.
+        idempotency_key: writeKey(),
       }),
     });
 
@@ -49,6 +54,7 @@ export function RightsRequestForm({ locale }: { locale: Locale }) {
     setPhase({ kind: "done" });
     setDocumentId("");
     setSubjectRef("");
+    rotateWriteKey();
     router.refresh();
   }
 

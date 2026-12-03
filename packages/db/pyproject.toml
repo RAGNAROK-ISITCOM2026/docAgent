@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "docagent-db"
+version = "0.1.0"
+description = "DocAgent database: Alembic migrations, tenant RLS helpers, schema registers"
+requires-python = ">=3.12"
+license = { text = "Proprietary" }
+# The migrations are DDL, not an importable library: alembic and sqlalchemy are all they need.
+dependencies = [
+  "alembic>=1.13",
+  "sqlalchemy>=2.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[dependency-groups]
+dev = ["pytest>=8.0"]
+
+# Nothing here ships as a package. The migration scripts are loaded by Alembic from
+# db/migrations/versions by path, and `tenancy_rls` is imported by them through the
+# prepend_sys_path in alembic.ini - never as `import docagent_db.something`.
+[tool.setuptools]
+py-modules = []
+
+[tool.pytest.ini_options]
+# `migrations` is on the path because that is exactly how Alembic loads these modules
+# (alembic.ini prepend_sys_path), so the tests exercise them the way production does.
+pythonpath = [".", "migrations", "migrations/versions", "tests"]
+testpaths = ["tests"]
+addopts = "-q --import-mode=importlib"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.mypy]
+python_version = "3.12"
+strict = true

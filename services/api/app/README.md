@@ -26,6 +26,12 @@ app/
   main.py          # ASGI entrypoint and lifespan
   factory.py       # create_app(): middleware order, dependency wiring
   api_v1.py        # /api/v1 router aggregation
+  internal_v1.py   # /internal/v1: worker callbacks, worker network + service allowlist only
+                   #   GET  /runs/{id}/command      -> the stored run command
+                   #   POST /runs/{id}/claim        -> {claimed}; 423 for a live lease
+                   #   PATCH /runs/{id}             -> ledger finish OR callback report
+                   #   PATCH /documents/{id}/versions/{vid}/ocr -> the OCR outcome
+  composition.py   # the composition root: constructs every adapter, flags the provisional ones
   errors.py        # error envelope and exception handlers
   core/            # settings, context, logging, telemetry, clients
   policy/          # roles, ACL, quotas                      (logical service 3)
@@ -45,6 +51,22 @@ into another's repository layer or tables.
 **Dependency direction** — `core` ← everything. `jobs` ← `policy`, `documents`, `privacy`.
 Nothing imports `policy` in reverse to re-derive a permission. No cycles.
 
+`internal_v1.py` is contracted **in its own module docstring**, not in
+`../../../packages/contracts/openapi/api-v1.yaml`. That document describes the surface served
+behind `edge-auth`; these four routes are a different trust domain and are excluded from it, so
+publishing them there would create a second source of truth able to drift from the worker ports.
+The authority is the `typing.Protocol` in each worker whose docstring names the route
+(`worker-agent/orchestrator/ports.py`, `worker-ocr/worker_ocr/ports.py`), and the proof is that
+the worker's client and this router agree. The four shapes are written out beside the code that
+has to honour them.
+
+`composition.py` is the one module allowed to import every other one, because constructing the
+adapters is exactly what it is for. It is also the only module that imports a client library
+(asyncpg, aio-pika, redis), and each of those imports sits inside the function that builds its
+adapter — so `create_app()` builds, the OpenAPI document generates and the whole domain suite runs
+with none of them installed, while `wire()` fails closed with `missing_driver` if a deployment
+forgets them.
+
 **Outbound** — PostgreSQL and Redis through `core` clients, RabbitMQ through `jobs`, object storage
 and domain types through `../../shared/`.
 
@@ -52,10 +74,30 @@ and domain types through `../../shared/`.
 
 ### P0
 - [ ] `factory.py` with a fixed middleware order: request context → identity → logging → errors
+      *(written and building; `app/factory.py` is still imported by no test, so the order is
+      unproven at the transport seam.)*
 - [ ] `api_v1.py` aggregation with the version pinned in one place
 - [x] `errors.py` envelope, with no traceback or internal detail in the response
 - [ ] Import-direction lint rule, failing CI on a cycle or a cross-module internal import
-- [ ] `jobs/` with idempotency keys and the RabbitMQ publisher
+- [x] `jobs/` with idempotency keys and the RabbitMQ publisher *(`AmqpPublisher` with confirms;
+      the idempotency key is derived from `(tenant_id, user_id, route, client_key)`.)*
+- [x] `composition.py` wires all twenty adapters and records which are still provisional;
+      production refuses to start while any of them is.
+- [x] SQL repositories for `document_repository`, `job_repository`, `event_journal`,
+      `idempotency_store`, `run_ledger` (`run_claims`), `run_documents` and
+      `acl_version_registry` (`acl_versions`), selected by `settings.sql_repositories`.
+      Default `False` so the suites run without a server; the stand-ins stay registered
+      `provisional=True`, so production refuses to boot with the flag off rather than running on
+      dicts. Every statement binds `tenant_id` in the statement and sets the RLS GUC per
+      transaction — measured: as a non-superuser role with no GUC, every tenant table reads
+      **zero rows**, so arming it is a correctness requirement, not a precaution. Arming it is
+      half a paired change; connecting as a role RLS applies to is the other half and is a
+      deployment concern.
+- [ ] Two `jobs` values cannot be stored: `JobState.HELD` has no value in `jobs_state_known`
+      (and it is the state that makes a withheld job auditable) and `JobKind.PRIVACY` has none
+      either (the table splits it into `rights_request`/`retention_purge`). Refused by name at
+      the boundary; needs a decision between the enum and the CHECK.
+- [x] `internal_v1.py` for the three worker callbacks the worker ports already named.
 
 ### P1
 - [ ] `llm/` wired as the only outbound language path

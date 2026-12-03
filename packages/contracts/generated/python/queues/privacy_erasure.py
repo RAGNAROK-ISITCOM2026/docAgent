@@ -6,9 +6,8 @@
 from __future__ import annotations
 
 from enum import StrEnum
-from uuid import UUID
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, conint, constr
+from pydantic import BaseModel, ConfigDict, Field, conint, constr
 
 from . import agent_runs
 
@@ -19,68 +18,15 @@ class Scope(StrEnum):
     corpus = "corpus"
 
 
-class Store1(StrEnum):
-    postgres = "postgres"
-    postgres_audit = "postgres-audit"
-    objects_documents = "objects-documents"
-    objects_quarantine = "objects-quarantine"
-    objects_exports = "objects-exports"
-    qdrant = "qdrant"
-    redis = "redis"
-    rabbitmq = "rabbitmq"
-    checkpoints = "checkpoints"
-    worker_temp = "worker-temp"
-    logs_traces = "logs-traces"
-    identity = "identity"
-    backups = "backups"
-    provider = "provider"
-    exported_copies = "exported-copies"
-
-
-class Action(StrEnum):
-    delete = "delete"
-    anonymise = "anonymise"
-    pseudonymise = "pseudonymise"
-    replay_on_restore = "replay-on-restore"
-    not_applicable = "not-applicable"
-
-
-class State(StrEnum):
-    pending = "pending"
-    done = "done"
-    failed = "failed"
-    unverifiable = "unverifiable"
-
-
-class Store(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    store: Store1
-    action: Action
-    state: State
-    verified_at: AwareDatetime | None = None
-    proof_count: conint(ge=0) | None = Field(
-        None,
-        description="Rows/objects/points still matching after erasure. Anything but 0 is a failure.",
-    )
-
-
 class DocagentPrivacyErasureMessage(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
     identity: agent_runs.Identity
-    request_id: UUID
+    request_id: constr(pattern=r"^[A-Za-z0-9_-]+$", min_length=1, max_length=64)
     scope: Scope
     document_id: constr(max_length=64) | None = None
     subject_ref: constr(max_length=64) | None = Field(
         None, description="Pseudonymous reference, never an email or a name."
-    )
-    stores: list[Store] = Field(
-        ...,
-        description="Must enumerate every store in db/schema/erasure.md. Each needs its own verdict and proof.",
-        max_length=32,
-        min_length=1,
     )
     attempt: conint(ge=1)

@@ -13,11 +13,11 @@
 # Every `@sha256:` literal below is registered in ../pins.lock. CI fails the build if a digest
 # in this file is absent from pins.lock or is a floating tag.
 
-# pins.lock: python-toolchain -- TODO(pin)
+# pins.lock: python-toolchain
 FROM python:3.12.8-bookworm@sha256:68ca65265c466f4b64f8ddab669e13bcba8d4ba77ec4c26658d36f2b9d1b1cad AS toolchain
 
 # uv is copied as a static binary instead of pip-installed: no index access, no resolver run.
-# pins.lock: uv -- TODO(pin)
+# pins.lock: uv
 COPY --from=ghcr.io/astral-sh/uv:0.5.14@sha256:f0786ad49e2e684c18d38697facb229f538a6f5e374c56f54125aabe7d14b3f7 /uv /usr/local/bin/uv
 
 # UV_NO_CACHE: a cache directory in a layer is dead weight and defeats reproducibility.
@@ -36,7 +36,7 @@ ENV UV_LINK_MODE=copy \
 #   RUN --mount=type=secret,id=uv_index_url,env=UV_INDEX_URL uv sync --frozen
 # The secret is a mount, so it appears in no layer and in no image history.
 
-# pins.lock: python-runtime -- TODO(pin)
+# pins.lock: python-runtime
 FROM python:3.12.8-slim-bookworm@sha256:2199a62885a12290dc9c5be3ca0681d367576ab7bf037da120e564723292a2f0 AS runtime
 
 ARG GIT_SHA

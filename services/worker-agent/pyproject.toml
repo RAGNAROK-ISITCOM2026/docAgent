@@ -19,6 +19,12 @@ dependencies = [
 # LangGraph is an extra, never a hard requirement: the supervisor ships a deterministic
 # sequential runner behind the same interface so the unit works without it.
 langgraph = ["langgraph>=0.2"]
+# The two clients the runtime adapters need (`orchestrator/adapters/`). An extra rather than a
+# dependency, so the library and its tests still import and run with no broker and no network:
+# every import of these inside `adapters/` is function-scoped, the same idiom the API uses. The
+# runtime image must install this extra (`uv sync --extra runtime`); a worker built without it
+# exits EX_CONFIG at startup instead of consuming nothing.
+runtime = ["aio-pika>=9.4", "httpx>=0.27"]
 dev = ["pytest>=8.0"]
 
 [project.scripts]

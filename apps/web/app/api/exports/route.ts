@@ -1,5 +1,5 @@
 import { call } from "@/lib/bff/client";
-import { badRequest, respond, withSession } from "@/lib/bff/route";
+import { badRequest, isId, respond, withSession } from "@/lib/bff/route";
 import {
   EXPORT_FORMAT_VALUES,
   EXPORT_LOCALE_PATTERN,
@@ -9,8 +9,6 @@ import {
 } from "@/lib/contracts";
 
 export const dynamic = "force-dynamic";
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Queues an export and returns the job. Rendering happens in a worker; the API refuses with
@@ -28,7 +26,11 @@ export const POST = withSession(async (session, request) => {
 
   const runId = input["run_id"];
   const format = input["format"];
-  if (typeof runId !== "string" || !UUID.test(runId)) return badRequest(session.correlationId);
+  // Opaque id, per ADR 0019: the API mints `run-<32hex>`, so a uuid-shaped check here refused
+  // every real run. `isId` still validates — a malformed id never reaches the upstream call.
+  if (!isId(typeof runId === "string" ? runId : undefined)) {
+    return badRequest(session.correlationId);
+  }
   if (!isOneOf(EXPORT_FORMAT_VALUES, format)) return badRequest(session.correlationId);
 
   const includeCitations = input["include_citations"];
@@ -43,7 +45,16 @@ export const POST = withSession(async (session, request) => {
   } as ExportRequest;
 
   return respond(
-    await call<Job>({ session, path: "/exports", method: "POST", json: payload }),
+    await call<Job>({
+      session,
+      path: "/exports",
+      method: "POST",
+      json: payload,
+      clientKey: input["idempotency_key"],
+      // The API requires the key and `call` always sets it, so a bounded retry cannot queue a
+      // second render of the same export.
+      idempotent: true,
+    }),
     session.correlationId,
   );
 });

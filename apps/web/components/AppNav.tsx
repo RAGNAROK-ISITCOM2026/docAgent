@@ -16,6 +16,14 @@ import { usePathname } from "next/navigation";
 const ICONS = {
   workspace: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
   privacy: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z",
+  // A list with a tick: things a human still has to decide on.
+  review: "M4 6h9M4 12h9M4 18h6M16 7.5l2 2 4-4",
+  // Sliders rather than a cog: what is configured here is policy, not a machine setting.
+  admin: "M5 7h14M5 12h14M5 17h14M9 5v4M15 10v4M11 15v4",
+  // A baseline rule with uneven marks over it, one of them barely there. Deliberately not a
+  // rising chart: most of what that surface reports is `unmeasured`, and a growth glyph would
+  // promise the opposite of what the page says.
+  evaluation: "M4 19h16M7 19v-5M12 19v-9M17 15.5v-2.5M17 19v-1",
 } as const;
 
 export function AppNav({

@@ -50,6 +50,7 @@ measurement, contract or control that would settle it. "Not decided yet" is a re
 | [0016](0016-nli-deferred.md) | NLI deferred until a multilingual benchmark and a memory profile exist | **proposed — deferred** | 2026-12-03 | 06, 13 | — |
 | [0017](0017-github-docs-subgraph-disabled-by-default.md) | GitHub documentation subgraph disabled by default, read-only, isolated | accepted | 2026-12-03 | 02A, 06 | — |
 | [0018](0018-externalise-observability-stack-deferred.md) | Externalising the Grafana/Loki stack deferred behind a measurement and a transfer gate | **proposed — deferred** | 2026-12-03 | 10, 11 | — |
+| [0019](0019-opaque-prefixed-resource-ids.md) | Job, run and rights-request ids are opaque prefixed strings, not UUIDs | accepted | 2026-12-03 | 03, 09, 12 | — |
 
 ## Deferred decisions and their gates
 

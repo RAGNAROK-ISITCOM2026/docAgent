@@ -48,6 +48,10 @@ infra/
   capacity/
     budget.md           # RAM/CPU allocation per unit, recomputed after each benchmark
     thresholds.md       # queue depth, back-pressure, quota values in force
+    probe-log.md        # append-only capacity probe evidence
+  gates/
+    gate-inter-tenant.md   # tenant-leak-test.sh execution records (append-only)
+    gate-erasure-e2e.md    # erasure-e2e-test.sh execution records (append-only)
 ```
 
 Not committed, generated at deploy time and **must be git-ignored**:
@@ -165,6 +169,8 @@ access and proven erasure **before** activation. Fail closed: no checklist, no a
 
 - [`compose/`](./compose/README.md) — deployment units, limits, networks, profiles
 - [`docker/`](./docker/README.md) — image build and hardening standards
+- [`gates/`](./gates/README.md) — live gate execution records; an unattempted attack is not a
+  passed one
 - [`observability/`](./observability/README.md) — spec 10 pipeline and logging prohibition
 - [`backup/`](./backup/README.md) — backup scope, retention, restore drills
 - [`../db/`](../db/README.md) — PostgreSQL source of truth, per-store responsibilities

@@ -4,7 +4,7 @@
 # Rollback is a deploy with an older digest set, nothing more: same compose
 # files, same health wait, same smoke test. It changes no volume, runs no
 # migration and deletes no data - a schema change that cannot be undone by
-# swapping images is a database problem, handled by db/migrations/, not here.
+# swapping images is a database problem, handled by packages/db/migrations/, not here.
 set -Eeuo pipefail
 
 SCRIPT_NAME="$(basename "$0")"

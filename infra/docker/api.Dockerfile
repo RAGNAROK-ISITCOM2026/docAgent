@@ -20,10 +20,10 @@ ARG BASE_DIGEST
 # the build, not silently label the image with a placeholder.
 
 # ---------------------------------------------------------------- builder ----
-# pins.lock: python-toolchain -- TODO(pin)
+# pins.lock: python-toolchain
 FROM python:3.12.8-bookworm@sha256:68ca65265c466f4b64f8ddab669e13bcba8d4ba77ec4c26658d36f2b9d1b1cad AS builder
 
-# pins.lock: uv -- TODO(pin)
+# pins.lock: uv
 COPY --from=ghcr.io/astral-sh/uv:0.5.14@sha256:f0786ad49e2e684c18d38697facb229f538a6f5e374c56f54125aabe7d14b3f7 /uv /usr/local/bin/uv
 
 ARG SOURCE_DATE_EPOCH
@@ -39,12 +39,45 @@ WORKDIR /src/services/api
 # Manifests before sources: the dependency layer survives an application-code change.
 COPY services/api/pyproject.toml services/api/uv.lock /src/services/api/
 COPY services/shared/pyproject.toml /src/services/shared/
-RUN uv sync --frozen --no-dev --no-install-project
+# docagent-contracts is a [tool.uv.sources] path dependency too (services/api/pyproject.toml:52).
+# Without its manifest here the manifest layer cannot resolve the lock at all and the build dies
+# with `Distribution not found at: file:///src/packages/contracts`.
+COPY packages/contracts/pyproject.toml /src/packages/contracts/
+
+# --extra http      the transport: fastapi, uvicorn[standard], python-multipart. The CMD at the
+#                   bottom of this file runs `python -m uvicorn`, so without this extra the image
+#                   builds green and then dies at start with "No module named uvicorn".
+# --extra adapters  the composition root's I/O clients: asyncpg, aio-pika, redis. Both extras are
+#                   optional in pyproject.toml on purpose, so the rules this unit owns (policy,
+#                   caps, SSRF, the log allowlist) stay testable with pydantic alone, and `wire()`
+#                   fails closed with `missing_driver` when a driver is absent. A deployed API
+#                   plane needs every one of them: an image that fails closed on every request is
+#                   not a shipped API.
+# --no-dev stays: no pytest in a runtime image.
+#
+# --no-install-package docagent-shared is required, not an optimisation. `--no-install-project`
+# skips the ROOT project only; `docagent-shared` is a [tool.uv.sources] path dependency, so uv
+# still tries to build its wheel here -- and its pyproject declares
+# `[tool.setuptools] packages = ["docagent_shared"]`, a directory this layer has deliberately not
+# copied yet. Without this flag the build dies with
+#   error: package directory 'docagent_shared' does not exist
+# Excluding it keeps this layer to third-party wheels, which is what makes it survive an
+# application-code change; the sync below installs shared and api once the sources are present.
+RUN uv sync --frozen --no-dev --no-install-project --no-install-package docagent-shared \
+      --no-install-package docagent-contracts \
+      --extra http --extra adapters --extra migrations
 
 COPY services/shared /src/services/shared
 COPY services/api /src/services/api
+# generated/python/ is the package body (package-dir in packages/contracts/pyproject.toml:33),
+# and the schemas ship as package data so a service validates a payload against the same file
+# its models were generated from.
+COPY packages/contracts /src/packages/contracts
 # --no-editable installs the package into the venv, so the runtime stage needs no source tree.
-RUN uv sync --frozen --no-dev --no-editable
+# --extra migrations brings alembic in for the one-shot `migrations` unit
+# (infra/compose/compose.yaml:236), which runs THIS image as `alembic upgrade head`. Without it
+# that container cannot start and the schema can only ever be applied by hand from a checkout.
+RUN uv sync --frozen --no-dev --no-editable --extra http --extra adapters --extra migrations
 
 # Reproducibility: unset SOURCE_DATE_EPOCH must fail the build, not silently produce a
 # timestamp-dependent image.
@@ -74,6 +107,19 @@ RUN groupadd --system --gid 10002 api \
 
 # Owned by root, readable by all: the application must never be able to modify its own code.
 COPY --from=builder --chown=0:0 /opt/venv /opt/venv
+
+# The migration chain, for the one-shot `migrations` unit (infra/compose/compose.yaml:236).
+# Root-owned and read-only to uid 10002 for the same reason the venv is: a migration IS code,
+# and the process applying it must not be able to rewrite it.
+# The path stays repo-relative because packages/db/migrations/alembic.ini declares
+# `script_location = packages/db/migrations` and `prepend_sys_path = packages/db/migrations`, both resolved
+# against the working directory -- so the unit runs from /srv with
+# `-c packages/db/migrations/alembic.ini`, the identical invocation scripts/migrate.sh uses. A second
+# layout that existed only inside the image would be a third thing to keep in step.
+# Only packages/db/migrations reaches the build context; .dockerignore keeps packages/db/fixtures (synthetic
+# document bytes), packages/db/queries and packages/db/schema out.
+COPY --chown=0:0 packages/db/migrations /srv/db/migrations
+WORKDIR /srv
 
 # WEB_CONCURRENCY=2 and the heap-free pool fit the 1280m / 1.5 CPU budget in infra/README.md.
 # Compose may override `command:`; it may not raise the memory limit without re-benchmarking.

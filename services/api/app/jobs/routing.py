@@ -15,6 +15,11 @@ class JobKind(StrEnum):
 
 class JobState(StrEnum):
     QUEUED = "queued"
+    # The row exists and the broker has deliberately not seen it: the quarantine gate withheld
+    # the publish (`create_job(publish=False)`). A persisted held row is auditable in a way an
+    # absent row is not, which is the whole reason the state exists. Not terminal — releasing the
+    # document moves it to `queued`. Order matches `openapi/api-v1.yaml`.
+    HELD = "held"
     RUNNING = "running"
     SUCCEEDED = "succeeded"
     FAILED = "failed"
@@ -51,6 +56,10 @@ def route_for(kind: JobKind) -> Route:
 def may_transition(current: JobState, target: JobState) -> bool:
     if current in TERMINAL_STATES:
         return False
+    if current is JobState.HELD:
+        # A held job is released by being published, which makes it queued — never by going
+        # straight to running. It can also be given up on without ever being published.
+        return target in {JobState.QUEUED, JobState.CANCELLED, JobState.FAILED}
     if current is JobState.QUEUED:
         return target in {JobState.RUNNING, JobState.CANCELLED, JobState.FAILED}
     return target in TERMINAL_STATES

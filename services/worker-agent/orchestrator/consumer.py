@@ -35,7 +35,12 @@ from docagent_shared.errors import (
 from docagent_shared.ports import ClockPort, LoggerPort
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from .decision import assert_plan_grants_nothing, assert_preserves_review
+from .decision import (
+    DecisionMaker,
+    assert_plan_grants_nothing,
+    assert_preserves_review,
+    reconcile_plan,
+)
 from .errors import (
     NodeFailed,
     PlanValidationError,
@@ -89,6 +94,23 @@ TERMINAL_ERRORS: tuple[type[DocAgentError], ...] = (
     RunDeadlineExceeded,
     RunToolCallLimitExceeded,
 )
+
+# Supervisor state -> the outcome vocabulary `PATCH /internal/v1/runs/{run_id}` accepts for a
+# callback. The two vocabularies are deliberately different and were silently assumed identical:
+# `RunStatus.COMPLETED` is "completed" and the callback wants "succeeded", so the report of every
+# run that actually SUCCEEDED was rejected with a 422.
+#
+# The mapping is explicit rather than a `.replace()` or a shared enum because the overlap is
+# partial in both directions. `pending` and `running` are deliberately ABSENT: they are states a
+# run passes through, not outcomes, and `_report` refuses them instead of reporting a run as
+# settled when it is not. `cancelled` and `timed_out` are in the callback's vocabulary and have
+# no producer here yet -- a run that exceeds its deadline currently reports `failed` with
+# `RunDeadlineExceeded.code`, which is accurate but coarser than the contract allows.
+CALLBACK_STATUS: Mapping[RunStatus, str] = {
+    RunStatus.COMPLETED: "succeeded",
+    RunStatus.AWAITING_REVIEW: "awaiting_review",
+    RunStatus.FAILED: "failed",
+}
 
 
 class ConsumerConfig(BaseModel):
@@ -362,15 +384,44 @@ class AgentRunWorker:
             effective_max_tool_calls=limits.max_tool_calls,
         )
 
+        ports = self._ports_factory(ctx, run_input)
+        # The Decision Maker runs here, and this is its only production call site. The rules are
+        # the authority (ADR 0012): they derive the plan from the subject's classification and the
+        # policy snapshot, and `reconcile_plan` lets the stored plan narrow that result but never
+        # widen it, name another workflow or lower the review requirement. Fail-closed side
+        # effect: `choose_workflow` raises CorpusBlockedError before any node runs when the
+        # tenant has not enabled RAG for this corpus.
+        subject = ports.analyse_subject(
+            run_input.request.subject_text, language=run_input.request.language
+        )
+        derived = DecisionMaker(policy=run_input.policy, logger=self.logger).choose_workflow(
+            subject, ctx=ctx
+        )
+        plan = reconcile_plan(run_input.plan, derived, run_input.policy)
+        if plan.workflow is not run_input.plan.workflow:
+            # Auditable, never silent: an operator must be able to see that the executed workflow
+            # is not the one the stored command named, and which rule produced it.
+            self.logger.warn(
+                "agent.plan_superseded",
+                **job.log_fields(),
+                stored_workflow=run_input.plan.workflow.value,
+                executed_workflow=plan.workflow.value,
+                **plan.log_fields(),
+            )
+
         state = SupervisorState(
             ctx=ctx,
             policy=run_input.policy,
-            plan=run_input.plan,
+            plan=plan,
             request=run_input.request,
             limits=limits,
+            # Carried in so the state is complete from the start. The `analyse_subject` node still
+            # runs: classification is deterministic, so it re-derives the same Subject, and
+            # keeping the step in the sequence keeps the step cap and the trace honest.
+            subject=subject,
         )
         graph = build_graph(
-            ports=self._ports_factory(ctx, run_input),
+            ports=ports,
             limits=limits,
             engine=self._engine,
             admission=self._admission,
@@ -467,9 +518,24 @@ class AgentRunWorker:
     def _report(self, job: AgentRunJob, outcome: RunOutcome) -> None:
         if self._callback is None:
             return
+        reported = CALLBACK_STATUS.get(outcome.status)
+        if reported is None:
+            # `pending` and `running` are supervisor states, not outcomes. Reporting one as an
+            # outcome would tell the stream a run had settled when it had not, so the report is
+            # refused rather than invented. The ledger still holds the truth either way.
+            self.logger.error(
+                "agent.callback_refused",
+                **job.identity.log_fields(),
+                error_code="callback_status_not_terminal",
+            )
+            return
         payload: dict[str, object] = {
-            **job.log_fields(),
-            "status": outcome.status.value,
+            # `identity.log_fields()`, NOT `job.log_fields()`. The job projection also carries
+            # `corpus_id`, `plan_ref`, `attempt` and `document_count`, which `RunCallback`
+            # forbids -- so using it 422'd every callback this worker ever sent. A log projection
+            # and a wire contract are different things that happened to share a method name.
+            **job.identity.log_fields(),
+            "status": reported,
             "error_code": outcome.error_code,
         }
         if outcome.state is not None:

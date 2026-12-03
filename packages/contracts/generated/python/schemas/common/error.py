@@ -58,7 +58,9 @@ class ErrorEnvelope(BaseModel):
         description="False for every authorization, isolation and policy refusal: retrying cannot help.",
     )
     retry_after_seconds: conint(ge=0) | None = None
-    correlation_id: constr(min_length=8, max_length=64)
+    correlation_id: constr(
+        pattern=r"^[A-Za-z0-9._-]{8,128}$", min_length=8, max_length=128
+    )
     details: dict[str, str | float | bool | None] | None = Field(
         None,
         description="Identifiers, counts and field NAMES only. A detail that quotes the offending value would leak it.",

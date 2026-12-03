@@ -26,7 +26,7 @@ model, no index and no queue — it drives the experience and renders what the A
 - OCR and Document IR — `../../services/worker-ocr/`.
 - Agents, retrieval, Evidence Pack construction, export rendering — `../../services/worker-agent/`.
 - Request/response/event schemas — `../../packages/contracts/`.
-- Tokens, primitives and shared components — `../../packages/ui/`.
+- Tokens, primitives and shared components — `ds/`, in this app.
 
 ## 2. Planned structure
 
@@ -108,19 +108,23 @@ app/(app)/layout.tsx
    workspace/page.tsx                       # upload + library
    workspace/[documentId]/page.tsx          # metadata, versions, start a job
    runs/[runId]/page.tsx                    # AG-UI run progress
+   review/page.tsx                          # Review Queue: awaiting-decision list
    review/[runId]/page.tsx                  # report, citations, diff, decision
+   admin/page.tsx                           # Admin & Integrations: corpora, registry, providers
    privacy/page.tsx                         # Privacy Center
 app/api/  session · documents · documents/[id] · documents/[id]/versions
+          admin/models · admin/corpora · admin/corpora/[id] · admin/providers/[id]
           jobs · jobs/[id] · runs/[id] · runs/[id]/events · runs/[id]/review
-          reports/[id] · exports · privacy/rights-requests · .../[requestId]
+          reports/[id] · exports · exports/[id] · exports/[id]/manifest
+          privacy/rights-requests · .../[requestId]
 app/loading.tsx                             # designed, announced, layout-stable
-components/  ui.ts (barrel over @docagent/ui) · UiI18n · DocumentText · LocaleSwitch
+components/  ui.ts (barrel over ds/) · UiI18n · DocumentText · LocaleSwitch
              AppNav (aria-current) · BrandMark (inline logomark) · Panels (EmptyPanel,
-             ErrorPanel) · workspace/ runs/ review/ privacy/
+             ErrorPanel) · workspace/ runs/ review/ admin/ privacy/ reader/ landing/
 lib/  bff/{client,server,route,headers,errors} · session · env · net/cidr
       agui · sanitize · format · i18n/{config,client,index} · contracts · server-only
-hooks/  use-run-stream · use-citation-target · use-reduced-motion
-messages/fr.json  messages/ar.json           # 277 keys, identical key sets
+hooks/  use-run-stream · use-citation-target · use-reduced-motion · use-write-key
+messages/en.json  fr.json  ar.json           # 537 keys, identical key sets
 middleware.ts  next.config.ts  tests/
 types/  css.d.ts · bun-test.d.ts             # ambient declarations only, no runtime value
 ```
@@ -176,8 +180,8 @@ only same-origin fonts. Arabic falls back to the Noto Arabic faces in the same s
 ### The reader and the assistant
 
 `workspace/[documentId]` is the reader: the extracted content on a paper plane, and what the
-agents did to it in the margin. `?run=<uuid>` names which run's work to show, validated as a
-uuid so the value cannot be shaped into an upstream path. There is no "latest run for a
+agents did to it in the margin. `?run=<run id>` names which run's work to show, shape-validated
+so the value cannot be shaped into an upstream path. There is no "latest run for a
 document" endpoint — `Job` carries `run_id` but no `document_id`, and `/jobs` takes no filter —
 so the run is addressed explicitly rather than guessed.
 
@@ -217,14 +221,14 @@ evidence, report prose, which also marks document-derived text at a glance) and 
 system speaking (navigation, tables, controls). Vivid blue is the anchor colour and appears
 nowhere else; the one gradient is confined to the logomark.
 
-### How this app uses `packages/ui`
+### How this app uses `ds/`
 
 That package turned out to publish a domain component set and **no primitives** — no Button,
 Input, Select or Table. That is the right division (a primitive would be a second opinion about
 a native control), so every form and table here is plain semantic HTML carrying the package's
 own tokens and `base.css`. `components/ui.ts` re-exports only what is rendered:
 
-| From `@docagent/ui` | Used by |
+| From `ds/` | Used by |
 | --- | --- |
 | `CitationLink` | `review/Citations` — and it refuses an uncitable provenance, which is the behaviour we want |
 | `DiffView` (`DiffBlock`) | `review/SectionDiff` |
@@ -234,6 +238,7 @@ own tokens and `base.css`. `components/ui.ts` re-exports only what is rendered:
 | `SensitivityTag` | `workspace/Uploader`, `workspace/DocumentList` |
 | `QuarantineBanner` | `workspace/[documentId]` |
 | `I18nProvider`, `uiMessageKeys` | `components/UiI18n` |
+| `EvidenceCard` | nothing yet — exported and importable, rendered by the P2 RAG Workspace |
 
 `SensitivityTag`, `QuarantineBanner` and `SectionStatusBadge` read the `I18nProvider` context,
 so they are client components. Two of them are rendered from server components here
@@ -243,8 +248,14 @@ marks them `"use client"` — without the directive React renders them on the se
 
 The package holds **no message catalog**: it resolves its labels from what the consumer
 supplies. `components/UiI18n` feeds it the 65 `ui.*` keys it declares, and a test reads
-`packages/ui/src/i18n/keys.ts` and fails if either bundle is missing one. `EvidenceCard` is
-left for the RAG surface in P2.
+`ds/i18n/keys.ts` and fails if a bundle is missing one.
+
+`components/ui.ts` now re-exports **all eight** components, not just the seven a surface
+renders. `EvidenceCard` was built, styled and covered by the contrast and redaction gates while
+being impossible to import, so nothing could exercise it and the omission read as an absence
+rather than as a deferral. `tests/ds-conventions.test.ts` holds the barrel and `ds/components/
+index.ts` in step. The RAG Workspace that will *render* `EvidenceCard` is still P2 and still
+unbuilt — an importable component is not a claim that a surface exists.
 
 Two surfaces are smaller than planned for a contract reason: there is no retention table (no
 endpoint publishes durations, and a hardcoded duration would be an unverified claim about how
@@ -261,9 +272,17 @@ Deliberate deviations from the plan above, each for a contract reason:
 - **`analysis/`, `editor/`, `audit/`, `structured/`, `rag/`, `evaluation/` are absent.** They
   need the findings, patch and evidence schemas that `packages/contracts` has not published yet
   (P1/P2). Building them now would mean hand-writing a payload shape.
-- **`admin/providers/[id]/activate/` is absent.** `POST /v1/providers/{id}/activation` appears
-  in this README but not in `api-v1.yaml`. The warning screen stays *specified*; the AI
-  disclosure page renders the active provider as `non vérifiée` until the endpoint exists.
+- **There is no `admin/providers/[id]/activate/` route; the warning screen is built inline.**
+  `POST /v1/providers/{id}/activation` appears in older revisions of this README but not in
+  `api-v1.yaml`, and it is not the endpoint the surface needs: activation is
+  `PUT /admin/providers/{provider_id}`. A dedicated route would also be a URL you could reach
+  without having been shown the warning, so the consent step lives in the panel that submits it
+  and the BFF refuses an activation that arrives without the acknowledgement. The AI disclosure
+  page still renders the active provider as `non vérifiée`, because nothing reads an activation
+  back (handoff W6-3).
+- **`analysis/`, `editor/`, `audit/`, `structured/` and `evaluation/` are still absent**, and
+  `review/` is a list rather than the full Spec-12 Review surface. See §4 for which of these is
+  blocked on a contract and which is simply not started.
 
 ## 3. Interfaces & contracts
 
@@ -278,6 +297,20 @@ Deliberate deviations from the plan above, each for a contract reason:
 
 The 14 paths of `../../packages/contracts/openapi/api-v1.yaml`; nothing is invented on top.
 
+A read carries exactly the four edge-auth headers plus `Accept`. A **write** additionally
+carries `Idempotency-Key`, which the API requires on `POST /jobs`, `POST /exports` and
+`POST /privacy/rights-requests` and refuses the request without. `lib/bff/client.ts` sets it for
+every JSON `POST` so a handler cannot forget it; `writeIdempotencyKey` in `lib/bff/headers.ts`
+derives it from `user id + route + (surface key | canonical body)`, which makes it stable across
+a retry of one write and distinct between two different writes. It is **not** set by
+`outboundIdentity`, which also serves every GET. The key never travels in the body: the API
+stores a hash of the payload beside the key, so a key inside the body makes two identical
+submissions hash differently and turns the safety mechanism into a second job or a 409.
+
+Resource ids are **opaque prefixed strings** (ADR 0019) — `job-<32hex>`, `run-<32hex>`. Every
+segment, query id and AG-UI `run_id` is validated for shape and length and nothing is parsed out
+of it. A uuid-shaped check used to sit in eleven places and refused every id the API issues.
+
 | BFF route | Upstream |
 | --- | --- |
 | `GET`/`POST` `/api/documents` | `GET`/`POST` `/documents` |
@@ -289,10 +322,44 @@ The 14 paths of `../../packages/contracts/openapi/api-v1.yaml`; nothing is inven
 | `GET /api/runs/{id}/events` | `GET /runs/{run_id}/events` (SSE pass-through) |
 | `POST /api/runs/{id}/review` | `POST /runs/{run_id}/review` |
 | `GET /api/reports/{id}` | `GET /reports/{run_id}` |
-| `POST /api/exports` | `POST /exports` |
+| `POST /api/exports` | `POST /exports` — called from `components/review/ExportForm` |
 | `GET`/`POST` `/api/privacy/rights-requests` | `GET`/`POST` `/privacy/rights-requests` |
 | `GET /api/privacy/rights-requests/{id}` | `GET /privacy/rights-requests/{request_id}` |
+| `GET /api/admin/models` | `GET /admin/models` |
+| `GET /api/admin/corpora` | `GET /admin/corpora` |
+| `PUT`/`DELETE` `/api/admin/corpora/{id}` | `PUT`/`DELETE` `/admin/corpora/{corpus_id}` |
+| `PUT`/`DELETE` `/api/admin/providers/{id}` | `PUT`/`DELETE` `/admin/providers/{provider_id}` |
+| `GET /api/exports/{id}` | `GET /exports/{export_id}` (artefact, streamed byte-for-byte) |
+| `GET /api/exports/{id}/manifest` | `GET /exports/{export_id}/manifest` |
 | `GET /api/session` | none — reads forwarded identity, returns affordance flags only |
+
+The four admin rows are the first `PUT`/`DELETE` in this app, and they carry **no**
+`Idempotency-Key`: the contract is explicit that the caller names the resource, so the outcome is
+the same however many times the request arrives and the API requires no key. They are also not
+retried — `idempotent` defaults to `method === "GET"` and neither opts in. Idempotent *in effect*
+is not the same as safe to replay: the API appends an audit row naming who changed a corpus's
+governance or who confirmed an activation, so a transport retry would write a second line in that
+journal for one human decision.
+
+`PUT /api/admin/providers/{id}` forwards a deliberately **narrower** body than `Activation`
+declares. `active`, `confirmed_by`, `confirmed_at` and `displayed_text_hash` are the audit trail
+of the instruction and the API assigns all four; a browser asserting who confirmed an activation,
+or a hash of what it claims to have displayed, would be the record attesting to itself. The
+surface's `acknowledged` flag is consumed by the BFF and never forwarded — the API has no field
+for it. There is no API-key field anywhere on this path because the contract has none
+(`Activation` is `additionalProperties: false`, and the API model is `extra="forbid"`), so the UI
+collects no credential and this route could not forward one.
+
+`GET /api/exports/{id}` is the only route that returns **document bytes** to a browser, so its
+response headers are its security surface and all three are this app's own rather than the
+upstream's. The `Content-Type` is *matched against* a four-entry allowlist keyed by the contract's
+`format` enum and an unrecognised value fails closed with a 415 and the body cancelled — echoing
+an upstream `Content-Type` is how a stored CSV becomes stored XSS by arriving as `text/html`. The
+filename is a constant per media type, the same rule the upload handler follows in the other
+direction. `Content-Disposition: attachment` plus `X-Content-Type-Options: nosniff` means the
+artefact is handed to the operating system and never rendered in the app's origin. The body is
+streamed through `openArtifact` and never buffered, so the web process is not a place document
+content rests. Four mutations of those rules each fail `tests/export-artifact.test.ts`.
 
 `/readyz` is not proxied: readiness is the API plane's own probe, not a browser-reachable fact.
 `GET /healthz` is a static route handler — it calls nothing, reads no session and returns no
@@ -308,9 +375,23 @@ identifier, because the container healthcheck must not become a way to learn abo
 ## 4. Implementation plan
 
 > **Audit note (2026-12-03).** Every tick below was re-verified against the files and against a
-> live run; the citations are the evidence. No item changed state in that pass — the eight open
-> items are all genuinely open. One regression was found and **not** fixed:
-> `tests/boundaries.test.ts:43` now fails (see section 6).
+> live run; the citations are the evidence.
+>
+> **Implementation pass, same day.** Four things that made the surface non-functional against
+> the real API were fixed and are now proven against a production build: every BFF write was
+> being refused for a missing `Idempotency-Key`; eleven uuid-shaped id checks refused every
+> `job-`/`run-` id the API mints, including the one in `lib/agui.ts` that discarded *every* AG-UI
+> frame and the one on the review page itself; `POST /api/exports` had no caller; and
+> `tests/boundaries.test.ts:43` was red. The suite was **293 passing, 0 failing** at that point,
+> and `next build` had been run for the first time.
+>
+> **Admin & Integrations and Review Queue pass, same day.** Two of the seven missing Spec-12
+> surfaces are built, over four new BFF routes; the other five are untouched and are listed as
+> such below, plus the export download finished. Suite now **326 passing, 0 failing**. Two
+> defects were found and fixed on the way,
+> neither introduced by this pass: the AG-UI enum left `api-v1.yaml` for a `$ref` and took the
+> drift gate with it, and `lib/agui.ts` was silently discarding any frame whose
+> `correlation_id` exceeded 64 characters — the contract allows 128.
 
 ### P0
 - [x] App shell with `(public)` and `(app)` route groups and the proxy-identity session read.
@@ -324,16 +405,45 @@ identifier, because the container healthcheck must not become a way to learn abo
       *Preview is not built* — it needs the Document IR read endpoint.
 - [x] Privacy Center surface: rights requests, per-store erasure checklist with proof count,
       retention table. *Export of my data is not built* — `POST /exports` is run-scoped.
-- [ ] Admin & Integrations shell plus the provider-activation warning screen — blocked on
-      `POST /v1/providers/{id}/activation`, which `api-v1.yaml` does not define. The exact
-      warning string and the "non vérifiée" rule stay specified, unbuilt.
+- [x] Admin & Integrations surface plus the provider-activation warning screen.
+      `app/(app)/admin/page.tsx` with `components/admin/{CorpusPanel,ModelRegistry,ProviderPanel}`
+      over four new BFF routes. **The earlier "blocked" note was wrong about which endpoint this
+      needs:** it waited on `POST /v1/providers/{id}/activation`, which indeed does not exist —
+      but the contract publishes `PUT`/`DELETE /admin/providers/{provider_id}`,
+      `GET /admin/models` and `GET`/`PUT`/`DELETE /admin/corpora`, and `services/api` implements
+      all of them (`app/llm/router.py`, `app/documents/corpora.py`). The surface was buildable the
+      whole time.
+
+      The corpus panel is the part that matters most: an unmapped corpus makes
+      `resolve_document_type` raise `corpus_blocked`, so **every upload is refused until a mapping
+      exists**, and `PUT /admin/corpora/{corpus_id}` is what lifts it. The panel names the corpus
+      uploads actually use (`defaultCorpusId()`, a server decision) so the operator can see which
+      row has to exist, and it says plainly that "configured" and "permitted" are two facts — a
+      mapped corpus still accepts nothing until a legal basis is registered, active, and covers
+      the purpose. The empty state states that consequence instead of reading as "nothing here".
+
+      The activation screen carries the consent step: the three custody modes and no fourth, no
+      automatic fallback, the warning naming what leaves and where it goes and for how long, and
+      an acknowledgement that must be ticked before submit enables. Both authorisation flags
+      (`dpa_on_file`, `external_sensitive_authorised`) default to false and are only raised by an
+      explicit act — unknown sensitivity is treated as Sensitive, so the safe default is that
+      Sensitive content does not leave.
+
+      Three things it does **not** claim, each for a contract reason (all three raised in
+      `scratchpad/handoff.md` as W6-1 and W6-3):
+      *no provider list exists*, so the providers offered are the distinct `provider_id` values in
+      the model registry and a provider with no registered model is unreachable; *no endpoint reads
+      an activation back*, so the state renders as "activation state not readable" rather than
+      guessed, and `/ai-disclosure` still says `non vérifiée`; and `Activation.tenant_id` is
+      `required` in a body the caller must not fill, so a documented constant is sent and a
+      client-supplied value is discarded.
 - [x] i18n scaffolding: `fr` and `ar` catalogs, `dir` on `<html>`, logical CSS only.
       `lib/i18n/config.ts` (negotiation + `dir`), `messages/fr.json` / `messages/ar.json`;
       `tests/i18n.test.ts` (15 passing: negotiation, RTL, per-block bilingual direction, fr/ar key
       parity, every `ui.*` key the design system declares). Proven end to end in a browser:
       `e2e/shell.spec.ts:46` gives `lang="fr" dir="ltr"` by default and `:52` gives
       `lang="ar" dir="rtl"` from `Accept-Language`, both passing. Logical-property-only is gated
-      upstream by `packages/ui/src/__tests__/conventions.test.ts:31,43`.
+      upstream by `tests/ds-conventions.test.ts`.
 - [x] Accessibility baseline: skip link, landmarks, labelled controls, `aria-live` on every
       async outcome, state carried by text and not by colour. *Axe and keyboard audits are still
       not run* — but the earlier reason ("they need a browser, which this environment does not
@@ -364,28 +474,104 @@ identifier, because the container healthcheck must not become a way to learn abo
 - [ ] Audit Center: findings with severity, evidence drawer and resolution state.
       Nothing built: no `app/(app)/audit/` route and no `components/audit/`. The schema exists
       (`packages/contracts/schemas/finding.json`) but no endpoint in `openapi/api-v1.yaml` returns
-      findings, and `packages/ui` has no `FindingBadge`, so there is neither a source nor a
+      findings, and `ds/` has no `FindingBadge`, so there is neither a source nor a
       renderer for severity yet.
 - [x] Citations clickable down to page and block — `@docagent/ui`'s `CitationLink` (not
       `CitationChip`, which does not exist) wired at `components/review/Citations.tsx:40` to
       `hooks/use-citation-target.ts:27`, which resolves
       `block-${page_number}-${block_id}`. The refusal path is enforced upstream:
-      `packages/ui/src/components/CitationLink/CitationLink.tsx:35` gates on `isCitable`, tested
-      at `packages/ui/src/safety/redact.test.ts:78-97`. Scroll-into-view honours
+      `ds/components/CitationLink/CitationLink.tsx` gates on `isCitable`, tested
+      at `tests/ds-redact.test.ts`. Scroll-into-view honours
       `hooks/use-reduced-motion.ts`. The standalone Analysis Center is not built.
-- [ ] Review Queue: assignment and the audited approval log. The per-run decision form is
-      built (`POST /runs/{run_id}/review`, reviewer-gated, catalogue reason keys); there is no
-      queue endpoint to list from.
+- [~] Review Queue: the list is built, assignment and the approval log are not — because no
+      endpoint backs either. `app/(app)/review/page.tsx` with `components/review/QueueTable.tsx`.
+
+      There is still no queue endpoint, so the list is assembled from what the contract does
+      publish: `GET /jobs` (which takes no filter), narrowed to `kind: "agent"` jobs carrying a
+      `run_id`, then `GET /runs/{run_id}` per job to find `awaiting_review`. That is N+1 by
+      construction, so it is **bounded at 20 run reads** and the surface discloses when it
+      truncated rather than presenting a partial list as the whole queue. Job state and run state
+      are two columns, not one: a *succeeded* job whose run is still *awaiting_review* is exactly
+      the row a reviewer wants, and collapsing them would hide it. A run whose state could not be
+      read renders as "not readable" and keeps its row — a run you cannot see is worse than one
+      you cannot classify.
+
+      **Assignment and the journal are stated as absent, not stubbed.** Nothing assigns a run to a
+      named reviewer, and although the API records every decision, nothing reads one back. A
+      control that appeared to assign without recording it would be worse than its absence, so the
+      page says so in both cases. A queue endpoint is requested in `scratchpad/handoff.md`.
+- [x] Export, end to end: request, manifest, download. `components/review/ExportForm.tsx` plus
+      `components/review/ExportArtifact.tsx` over `GET /api/exports/{id}` and
+      `.../manifest`.
+
+      **The earlier entry said "`api-v1.yaml` publishes no download path", and that is no longer
+      true** — the contract now has `GET /exports/{export_id}` and
+      `GET /exports/{export_id}/manifest`, so the journey that previously stopped at "queued"
+      finishes. The form keeps what it had (format, citations opt-out defaulting on with the help
+      text naming what turning it off costs, the reader's own locale, `can.export` as an
+      affordance only) and now keeps the queued job's id, because the contract defines
+      `export_id` as the id of the job `POST /exports` returned. It used to discard the response
+      body, which is why the surface could start a render and then never name it again.
+
+      The **manifest is fetched before the download link appears**, and that order is the point:
+      the manifest is what makes the file checkable — the exact document versions the export
+      rests on, and the hash of the stored bytes — so a download offered without one would be a
+      file nobody could verify. `unsupported_section_ids` is rendered *first*, as a gap, because
+      the schema keeps those "disclosed, never dropped from the manifest to make an export look
+      clean" and a surface that buried them would undo that. `include_citations: false` is spelled
+      out as what it costs rather than as a bare "No".
+
+      Four manifest fields are deliberately **not** rendered: `artifact_ref` (an object-storage
+      key — the schema is explicit that it is never a URL, because "a URL stored in a manifest is
+      a credential stored in a manifest"), `download.reference` (a grant, and a grant on a screen
+      is a grant in a screenshot), `tenant_id` (never given to the browser), and
+      `review.reviewer_id` (a pseudonymous id; the decision and its date are what a reader needs,
+      and who specifically is an audit question answered in the journal). The download affordance
+      is gated on a reference that is present, not revoked and not expired, and an unparseable
+      expiry fails closed — an unbounded link is the thing the schema forbids.
+
+      **Honest limit:** no sink writes artefacts yet. `artifact_store` is registered provisional
+      and empty upstream, so in practice the manifest answers 404 and the panel says "not written
+      yet". That is the correct render, not a placeholder: 404 is "not written yet" and 409 is
+      "still rendering", and neither is shown as an error. When the object-store sink lands this
+      surface works with no change here — and that sink owes a retention and an erasure row in the
+      same change, which is the upstream note this depends on and does not resolve.
+
+      Nothing polls. A worker writes on its own schedule, and an interval here would be this
+      surface pretending to supervise work it does not own.
 
 ### P2
 - [ ] RAG Workspace: answer, evidence list with page/block refs, relevance and the explicit
       "preuve insuffisante" state; tenant-scoped feedback only.
       Nothing built. Blocked on contracts: `packages/contracts` has `schemas/evidence-pack.json`
       but no retrieval schema and no `/v1` query endpoint, so the answer payload has no shape.
-      `packages/ui`'s `EvidenceCard` is built and waiting; `InsufficientEvidenceState` is not.
+      `ds/`'s `EvidenceCard` is built and now reachable through `components/ui.ts`;
+      `InsufficientEvidenceState` does not exist.
       P0 is not measurably done either, so this should not start.
 - [ ] Evaluation Dashboard panels for OCR quality, retrieval metrics, faithfulness, cost.
-      Nothing built, and no metric endpoint exists in `openapi/api-v1.yaml`.
+      Nothing built, and no metric endpoint exists in `openapi/api-v1.yaml`. **Not started**, and
+      worth saying what it would have to show if it were: the repository holds exactly one
+      measured baseline — `intent_accuracy = 0.9333`, n=45, pinned to a commit and a config hash —
+      and sixteen files that read `unmeasured`. A dashboard here must render `unmeasured` as
+      `unmeasured`. Sixteen panels showing a plausible number would be worse than no dashboard,
+      because a fabricated metric is indistinguishable from a measured one once it is on a screen.
+
+### The five surfaces still missing, stated plainly
+
+Of the seven Spec-12 surfaces that were absent, two are now built (Admin & Integrations; the
+Review Queue list — see P0 and P1 above). The other five were **not started** in this pass, and
+each is a different kind of not-started:
+
+| Surface | Why not |
+| --- | --- |
+| **Analysis Center** | No endpoint returns entities, dates or amounts, and no document Q&A endpoint exists. `components/reader/Assistant.tsx` is the partial surrogate and stays that way. |
+| **Editor** (per-block accept/reject, version restore) | `DiffView` and `components/review/SectionDiff.tsx` are built and reachable from the review page, but **no patch schema exists** to submit a per-block decision against, so acceptance stays local state. A route that collected decisions it could not send would be a worse answer than the current one. |
+| **Audit Center** | `packages/contracts/schemas/finding.json` exists and the auditor agent produces findings, but **no endpoint in `api-v1.yaml` returns them** and `ds/` has no `FindingBadge`. There is neither a source nor a renderer for severity. |
+| **Structured Data** | No template, field-extraction or JSON-schema endpoint. The whole surface would be hand-written payload shapes. |
+| **Evaluation Dashboard** | No metric endpoint; see P2 above for the honesty constraint that matters more than the absence. |
+
+Four of the five are blocked on a contract, not on effort. The Editor is the closest to
+buildable, and the single thing that unblocks it is a patch schema in `packages/contracts`.
 
 ### P3
 - [ ] RTL and bilingual-document visual regression suite.
@@ -418,6 +604,12 @@ identifier, because the container healthcheck must not become a way to learn abo
   available actions instead of guessing.
 - Citations are mandatory, not decorative: an answer or claim without a page/block reference
   is rendered as unsupported, never as a confident statement.
+- **Every write carries an idempotency key, and the key is never random per attempt.** A key
+  minted inside a submit handler makes a double-clicked approve two approvals. Surfaces mint one
+  per *pending submission* (`hooks/use-write-key.ts`) and rotate it only after the write has
+  succeeded; the BFF derives the outbound header from it and scopes it to the caller.
+- **A resource id is opaque.** Validate its shape and length, interpolate it, and parse nothing
+  out of it — not a version, not a type, not a tenant (ADR 0019).
 - Arabic is a first-class locale: RTL layout via logical properties, no mirrored icon glyphs
   that change meaning, and bilingual documents keep per-block direction.
 
@@ -426,35 +618,44 @@ identifier, because the container healthcheck must not become a way to learn abo
 - [x] BFF route contract documented and versioned against `packages/contracts/` — the table in
       section 3. Payload types come from `@docagent/contracts` through the single re-export in
       `lib/contracts.ts`; no shape is declared in this app.
-- [~] Unit and security tests: **137 passing, 1 failing** via `bun test tests/` (bun 1.4.2), and
-      all nine files type-check under `tsc`. **The suite is red** — it was 138/0 when written and
-      a later change broke a gate without anyone re-running it:
+- [x] Unit and security tests: **326 passing, 0 failing** via `bun test tests/` (bun 1.4.2), and
+      every file type-checks under `tsc`. The gate that had been red is green on its own merits,
+      not by relaxation — see the two entries below.
 
-      > `tests/boundaries.test.ts:43` — "process.env is read in `lib/env.ts` and nowhere else"
-      > now reports three offenders: `middleware.ts` (`:20` and `:31` read `NODE_ENV` to relax
-      > the CSP for Fast Refresh), `playwright.config.ts` and `e2e/authenticated.spec.ts`. None
-      > is a secret leak — `NODE_ENV` is not a credential and the two Playwright files never
-      > ship — but the gate's `sources()` glob (`tests/boundaries.test.ts:11-18`) excludes only
-      > `node_modules` and `tests/`, so it was never taught about `e2e/`. Either the glob gains
-      > those exclusions or `middleware.ts` gets an explicit allowance; leaving it red trains
-      > people to ignore the one gate that guards the secret boundary. **Not fixed in this
-      > audit pass.**
+      > **`process.env` is read in `lib/env.ts` and nowhere else.** Fixed as two separate
+      > things, because it was two separate things. `middleware.ts` was a *genuine* finding: it
+      > read `NODE_ENV` twice to relax the CSP for Fast Refresh, and it now asks
+      > `lib/env.ts: allowDevCspRelaxation()` instead, so the single-read-point invariant
+      > actually holds. That helper is deliberately not `!isProduction()` — `isProduction()`
+      > prefers `APP_ENV`, so `APP_ENV=development` with `NODE_ENV=production` would have
+      > relaxed the CSP of a production build; it fails closed on a production signal from
+      > either variable. `playwright.config.ts` and `e2e/authenticated.spec.ts` were a glob
+      > defect: neither is reachable by any build, and `sources()` now excludes `node_modules/`,
+      > `tests/`, `e2e/` and `playwright.config.ts`. That exclusion is a **deny** list, not an
+      > allow list, so a new application directory is audited by default; `next.config.ts`
+      > stays in, because it shapes the bundle. A companion test pins the scan to still cover
+      > `middleware.ts`, `next.config.ts`, `lib/env.ts`, `lib/session.ts` and the five source
+      > roots, so the deny list cannot be widened into the blanket exemption it was tempting to
+      > write. The assertion itself is unchanged.
 
-      Running `bun test` from the app root instead of `bun test tests/` adds **2 collection
-      errors**: bun loads `e2e/*.spec.ts` and Playwright rejects `test.describe()` /
-      `test.skip()` called outside its own runner. The e2e specs must be run with
-      `playwright test`, never with `bun test`; `package.json`'s `"test": "bun test"` should be
-      scoped to `tests/`.
+      `package.json`'s `"test"` is now `bun test tests/`. Unscoped, bun also loads
+      `e2e/*.spec.ts` and Playwright rejects `test.describe()` / `test.skip()` called outside
+      its own runner — 2 collection errors that are a runner artefact, not a failure, and that
+      trained people to read a red suite as normal. `"test:e2e": "playwright test"` is the other
+      half.
 
-      Nine unit files:
+      Thirteen unit files:
 
       | File | n | What it pins down |
       | --- | --- | --- |
-      | `session` | 18 | Forged `Remote-User` from an untrusted peer is **refused**, not ignored; only the rightmost XFF hop counts; empty/missing `TRUSTED_PROXY_CIDRS` trusts nothing; unknown groups dropped; `platform_admin` gets no content affordance; the viewer sent to the browser carries no user id and no email hash |
-      | `boundaries` | 21 | Static audit: no `process.env` outside `lib/env.ts`, no `NEXT_PUBLIC_*`, no client component imports a server-only module, no `console.*`, no HTML-injection vector, every browser target is same-origin `/api/*`, the unsupported gap never renders a body, `/healthz` touches nothing |
+      | `session` | 20 | Forged `Remote-User` from an untrusted peer is **refused**, not ignored; only the rightmost XFF hop counts; empty/missing `TRUSTED_PROXY_CIDRS` trusts nothing; unknown groups dropped; `platform_admin` gets no content affordance *and no configuration affordance*; an `editor` can upload but cannot decide which legal basis governs the corpus it uploads into; the viewer sent to the browser carries no user id and no email hash |
+      | `export-artifact` | 8 | The only route that returns document bytes: the `Content-Type` is this app's allowlist and never the upstream's (`text/html`, `image/svg+xml`, `application/xhtml+xml`, `text/plain` and a missing type all fail closed with 415 **and the body cancelled**, so a refused download does not hold the upstream connection open); a `charset` parameter still matches the right essence; each format gets its own constant filename; `attachment`, `nosniff` and `no-store` are present; a malformed `export_id` makes no upstream call; a traversal never leaves in an upstream path; an upstream body never reaches the caller. Four mutations — echoing the upstream type, dropping `nosniff`, deriving the filename from the media type, and forgetting to cancel — each failed the suite |
+      | `admin-routes` | 23 | The four admin handlers driven end to end against a stubbed upstream: the body is rebuilt from an allowlist so an unpublished field cannot ride along; the four audit-trail fields (`active`, `confirmed_by`, `confirmed_at`, `displayed_text_hash`) are **never** forwarded even when the client sends them, and neither is the `acknowledged` flag; a client-chosen `tenant_id`, `provider_id` or `corpus_id` is discarded in favour of the path; an activation with no acknowledgement is refused **before any upstream call**; a non-HTTPS or credential-bearing endpoint never reaches the SSRF gate; a corpus id outside the API's own alphabet (including `dot.separated`, which the looser `isId` would pass) is refused; `PUT`/`DELETE` carry no `Idempotency-Key` and are never retried; an upstream `message`/`detail` cannot reach the caller. Five mutations were injected — dropping the acknowledgement gate, allowing `http://`, forwarding the audit fields, spreading the caller's body, and widening the corpus-id check — and each failed the suite |
+      | `boundaries` | 22 | Static audit: no `process.env` outside `lib/env.ts`, no `NEXT_PUBLIC_*`, no client component imports a server-only module, no `console.*`, no HTML-injection vector, every browser target is same-origin `/api/*`, the unsupported gap never renders a body, `/healthz` touches nothing — plus a guard that the scan still covers every file that can reach a runtime or a bundle |
       | `bff-client` | 20 | Outbound headers are exactly the four edge-auth ones; URL is always `API_INTERNAL_URL/api/v1`; traversal and non-http schemes refused before any request; redirects never followed; 5xx retried and 4xx not; **a review decision is never retried**; an HTML/stack error body cannot reach the caller |
-      | `contracts-drift` | 19 | Every runtime enum is matched against `enum: [...]` in `openapi/api-v1.yaml`, and `ERROR_CODE_VALUES` against `schemas/common/error.json` |
-      | `agui` | 15 | Frame validation, replay idempotence, gap disclosure, and that the view model is an allowlist of non-content fields |
+      | `bff-writes` | 17 | A `run-`/`job-` prefixed id is accepted and reaches the upstream URL unchanged; a malformed one is refused; `..` passes the shape check and is still stopped by `upstreamUrl`; an AG-UI frame with a prefixed `run_id` decodes; `Idempotency-Key` is on every JSON write and on no read; the key survives the client's own retry, is equal for one logical write regardless of body key order, differs between two writes, is not derived from the session alone, cannot collide across two users, and leaks nothing readable from the body; a multipart upload gets no constant key |
+      | `contracts-drift` | 20 | Every runtime enum is matched against `enum: [...]` in `openapi/api-v1.yaml` — now including `PROVIDER_MODE_VALUES`, so the activation form cannot offer a mode the API would refuse. `ERROR_CODE_VALUES` is matched against `schemas/common/error.json`, and `AGUI_EVENT_VALUES` against `schemas/agui-event.json` (see the note below: it moved out of the OpenAPI document mid-wave) |
+      | `agui` | 17 | Frame validation, replay idempotence, gap disclosure, that the view model is an allowlist of non-content fields, and that `correlation_id` is accepted to the **full length the event schema allows** — the bound is read off the schema file rather than hardcoded, because the defect it pins was a narrower local copy of a contract rule |
       | `i18n` | 15 | Locale negotiation, RTL, per-block bilingual direction, fr/ar key parity, every `ui.*` key the design system declares |
       | `cidr` | 12 | IPv4-mapped bypass, cross-family, fail-closed on an empty allowlist |
       | `sanitize` | 10 | Bidi-override and zero-width stripping, length cap |
@@ -484,12 +685,16 @@ identifier, because the container healthcheck must not become a way to learn abo
       retries (GET and keyed POST only — never a review decision), upload cap mirrored from
       `TENANT_MAX_UPLOAD_BYTES` and defaulting *down* to 5 MiB when unreadable; stream side
       6 reconnect attempts, 500 ms→15 s backoff, 45 s idle timeout.
-- [ ] Core Web Vitals and bundle budget recorded as acceptance evidence — needs a build. Still
-      none: `apps/web/.next/` holds dev-compile output only, with no `standalone/` directory, so
-      `output: "standalone"` remains unexercised.
+- [~] Core Web Vitals and bundle budget recorded as acceptance evidence. `next build` has now
+      been **run and observed**: 29 routes, `output: "standalone"` produced `.next/standalone/`,
+      105 kB shared First Load JS, middleware 32.5 kB, and the heaviest surface is
+      `/review/[runId]` at 6.18 kB / 146 kB first load. The two new surfaces cost little:
+      `/admin` is 4.06 kB / 138 kB, and `/review` is 178 B / 109 kB because the queue ships no
+      client JavaScript at all. That is a *measurement*, not yet a budget: no threshold is
+      declared and nothing fails CI on a regression. Core Web Vitals still need a real client.
 - [ ] Axe/keyboard audit green on all 10 surfaces, in `fr` and `ar`. A browser is no longer the
       blocker (Playwright Chromium is installed and 17 e2e tests ran in it); what is missing is
-      `@axe-core/playwright` as a devDependency and the audit specs. Only 5 of the 10 surfaces
+      `@axe-core/playwright` as a devDependency and the audit specs. Only 7 of the 10 surfaces
       exist to audit.
 - [ ] Operator doc and rollback procedure in `docs/runbooks/`.
       `docs/runbooks/01-deploy-and-rollback.md:30` carries one blast-radius row for `web` ("Page
@@ -505,11 +710,46 @@ identifier, because the container healthcheck must not become a way to learn abo
 Toolchain: `node` v26.13, `bun` 1.4.2, `tsc` 7.0.2 at `node_modules/.bin/tsc`, workspace
 dependencies installed. Nothing was installed for this app's work.
 
-**Executed** (re-run and confirmed on the 2026-12-03 audit pass)
+**Executed** (2026-12-03 implementation pass; every line below was run and its result read)
 
-- `bun test tests/` — **137 pass, 1 fail** (see the DoD entry above for the failing gate).
-  `bun test` from the app root is worse: same failure plus 2 collection errors, because it tries
-  to load the Playwright specs in `e2e/`.
+- `bun test tests/` — **326 pass, 0 fail**, 15 files, 808 assertions. Baseline at the start of the
+  Admin/Review pass was 293 pass / 0 fail, and it did not stay that way on its own: see the
+  `AguiEvent` note below.
+- `bun run lint` (`next lint`) — **no ESLint warnings or errors**.
+- `tsc -p apps/web/tsconfig.json --noEmit` — **0 errors**.
+- `bun run build` — **succeeded**. 29 routes, `output: "standalone"`. `/admin` is 4.06 kB /
+  138 kB first load; `/review` is 178 B / 109 kB, i.e. no client JavaScript at all, because the
+  queue is a server component and only the admin panels need state.
+
+> **The suite went red from a change outside this app, and the fix followed the `$ref` rather
+> than deleting the assertion.** `tests/contracts-drift.test.ts` scans `api-v1.yaml` for
+> `enum: [...]` literals; mid-wave the inlined `AguiEvent` schema was replaced with
+> `$ref: "../schemas/agui-event.json#/$defs/serverEvent"`, so the nine-value event enum left the
+> document and `AGUI_EVENT_VALUES` matched nothing. The tuple moved out of the fingerprint table
+> into a dedicated **exact-equality** assertion against `schemas/agui-event.json`, which is
+> stricter than what it replaced — a tenth event now fails here instead of silently matching a
+> same-shaped enum elsewhere. Dropping the case would have left `lib/agui.ts`'s frame validation,
+> which decides what reaches the run timeline, unguarded.
+
+> **A live defect in `lib/agui.ts` was found while checking that same change.** Its local
+> `correlation_id` pattern was `^[A-Za-z0-9_.:-]{8,64}$`; the schema says
+> `^[A-Za-z0-9._-]{8,128}$`. Too narrow on length and too wide on alphabet, so a contract-legal
+> id of 65-128 characters made `decodeAguiFrame` return `null`, the frame was discarded, and the
+> run timeline stayed empty with nothing logged anywhere — the same failure as the uuid check that
+> preceded it, one field over. Fixed, and the regression test reads the bound **off the schema
+> file** so a narrower local copy fails loudly next time.
+- **The production CSP branch is no longer unobserved.** With `NODE_ENV=production`, a real
+  `next start` returns `script-src 'self' 'nonce-<32 hex>' 'strict-dynamic'` with **no**
+  `'unsafe-eval'`, and `connect-src 'self'` with **no** `ws:`/`wss:` — the first time the
+  shipped header has been read rather than inferred from source, and the evidence that routing
+  `NODE_ENV` through `lib/env.ts` did not change behaviour.
+- **The write path was exercised end to end** against the production build with a
+  header-recording stand-in on `API_INTERNAL_URL`. `POST /api/exports` with
+  `run-a1b2…` returned 202 where it previously returned 400; the same logical write twice sent
+  the *identical* `Idempotency-Key`, a different format sent a different one, a malformed run id
+  returned `validation_failed` and produced **no** upstream request at all, and the forwarded
+  body carried no `idempotency_key` — which is what keeps the API's payload hash stable across a
+  retry. `POST /api/jobs` and `POST /api/privacy/rights-requests` behaved the same way.
 - `tsc -p apps/web/tsconfig.json --noEmit` — **0 errors**, `tests/` included. Must be run from the
   repository root; from inside `apps/web` the same `-p` path fails with `TS5058`.
   `scripts/typecheck.sh` discovers this `tsconfig.json` and runs the same gate, so CI covers it.
@@ -522,7 +762,9 @@ gives the two side-effect stylesheet imports an **empty** module body, so `impor
 stays an error (the shorthand form would have typed it `any`); Next's generated `next-env.d.ts`
 does not cover this. `bun-test.d.ts` declares only what the suite calls — five `bun:test`
 functions, six matchers, and the two `Bun` globals (`Glob`, `fileURLToPath`) — because
-`@types/bun` is not a dependency of this app. The tests therefore stay **inside** the project
+`@types/bun` is not a dependency of this app (`toBeUndefined` was added for `admin-routes`, whose
+point is that a field the BFF declines to forward is *absent* from the outbound body — a
+different assertion from it being present and null). The tests therefore stay **inside** the project
 instead of being excluded from it: excluding them would have left the assertions that pin the
 trust boundary unchecked by `tsc`, which is the opposite of the point.
 
@@ -551,7 +793,7 @@ That file remains the single adjustment point: every contract type here is an in
 `Schemas`, so a schema removed from the OpenAPI document breaks the build in one file. The runtime
 enum values live beside the types because the BFF must validate before forwarding and a type
 erases; `tests/contracts-drift.test.ts` reads `openapi/api-v1.yaml` and `schemas/common/error.json`
-off disk and fails if a tuple drifts. `packages/ui/src/contracts.ts` now uses the same
+off disk and fails if a tuple drifts. `ds/contracts.ts` uses the same
 `@docagent/contracts/api-v1` subpath, so the two consumers agree and the earlier mismatch is gone.
 
 **Now verified** (dev server, real browser): React rendering — pages mount and the `(app)` and
@@ -559,24 +801,42 @@ off disk and fails if a tuple drifts. `packages/ui/src/contracts.ts` now uses th
 per-response `'nonce-[a-f0-9]{32}'` on `/workspace`. Components are still not exercised in
 isolation.
 
-**Still unverified:** the production Next.js build and `output: "standalone"` —
-`apps/web/.next/` contains dev-compile output only and has no `standalone/` directory — `next
-lint`, the production CSP branch (`middleware.ts:20,31` relax `script-src`/`connect-src` outside
-production, so the strict header has never been observed), and any axe or keyboard audit.
-`pnpm-lock.yaml` now exists, so `infra/docker/web.Dockerfile`'s `--frozen-lockfile` has what it
-needs, but the image build itself has not been run. [NEEDS-HOST]
+**Still unverified:** any axe or keyboard audit, and the container image. The BFF has been
+exercised against a stand-in upstream, not against the real FastAPI service, so the contract is
+proven at the wire-shape level and not yet against live `services/api` behaviour. [NEEDS-HOST]
 
-**Stale comment to fix:** `lib/contracts.ts:6-7` still claims
-`packages/contracts/generated/ts/` "is still empty — the generators are not installed" and that the
-type imports "do not resolve yet". Both are false: 27 generated `.d.ts` files are present and
-`tsc` resolves every one of them. Left in place here because this pass changes no code.
+**Package manager: bun, and only bun.** The root declares `"packageManager": "bun@1.4.2"` and
+the tree ships a single root `bun.lock`; there is no `pnpm-lock.yaml`, no
+`pnpm-workspace.yaml` and no per-app lockfile, and `infra/docker/web.Dockerfile` installs with
+`bun install --frozen-lockfile`. An earlier revision of this file claimed a `pnpm-lock.yaml`
+existed — it never did.
+
+**Tailwind is pinned to an exact `4.3.3`, not a caret.** `@tailwindcss/node@4.3.4` moved
+`magic-string` from `^0.30.21` to `^1.1.0`, and the whole `magic-string` 1.x line is ESM-only
+(`"type": "module"`, one `./dist/index.mjs` export, no `require` condition), so a CJS
+`require()` of it fails with `ERR_REQUIRE_ESM` during `next build` in the image. Pinning
+`magic-string` cannot fix it — every 1.x is ESM — so the pin has to be on Tailwind. Both
+`@tailwindcss/postcss` and `tailwindcss` carry the exact version together, because
+`@tailwindcss/postcss@4.3.3` depends on `tailwindcss@4.3.3` exactly and a caret on the
+top-level entry would install a second, skewed copy for the `@import "tailwindcss"` in
+`app/globals.css`. The pin costs nothing: a from-scratch build on 4.3.3 emits CSS
+byte-for-byte identical to 4.3.5 apart from the version string in the banner comment (30 640
+bytes both ways), and every route's bundle size is unchanged. Do not re-widen this to `^`
+without checking `@tailwindcss/node`'s `magic-string` range first.
+
+**Fixed in this pass:** `lib/contracts.ts` no longer claims
+`packages/contracts/generated/ts/` "is still empty — the generators are not installed". It was
+false; the generated files are present and `tsc` resolves every one of them.
 
 ## 7. Related
 
 - [`../edge-auth/`](../edge-auth/README.md) — TLS, forward-auth, identity headers.
 - [`../../services/api/`](../../services/api/README.md) — API & Policy, Realtime Gateway, Privacy.
 - [`../../packages/contracts/`](../../packages/contracts/README.md) — REST and AG-UI schemas.
-- [`../../packages/ui/`](../../packages/ui/README.md) — tokens, diff viewer, citation chip, badges.
+- `ds/` (in this app) — tokens, diff viewer, citation link, evidence card, badges. It used to be
+  `packages/ui`, which no longer exists.
+- [`../../docs/adr/0019-opaque-prefixed-resource-ids.md`](../../docs/adr/0019-opaque-prefixed-resource-ids.md)
+  — why job/run/rights-request ids are opaque prefixed strings rather than uuids.
 - [`../../docs/contracts/`](../../docs/contracts/) — versioned endpoint and event documentation.
 - Spec sections: 02 (responsibility split), 02A (service catalogue), 04 (provider activation
   rules), 08 (security), 08A (GDPR, notice, cookies), 12 (surfaces and REST/SSE contracts).

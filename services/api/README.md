@@ -16,10 +16,12 @@ no long generation itself.
 
 **Owns**
 - The versioned public surface `/api/v1` and its OpenAPI document.
+- The service-to-service surface `/internal/v1`, and the separate trust rule that guards it.
 - The app factory, router registration, middleware order and dependency graph.
 - Request-level authorization, quota and rate-limit decisions.
 - Job and run creation, idempotency keys, and the RabbitMQ publish.
 - The trust rule for identity headers forwarded by `edge-auth`.
+- The composition root: every adapter, and whether it is real or provisional.
 
 **Does not own**
 - Authentication, session and header stripping — `../../apps/edge-auth`.
@@ -77,10 +79,26 @@ outbound HTTPS to the tenant-activated LLM / embedding provider via `app/llm`.
 | Create processing run | `POST /api/v1/runs` | editor | `run_id`, job status, execution plan |
 | Read run status | `GET /api/v1/runs/{run_id}` | reader (ACL) | step states, timings, budgets consumed |
 | Stream events | `GET /api/v1/runs/{run_id}/events` (SSE) + `WS /api/v1/ws` | per-run authorization | progress, step states, errors, completion |
-| Read findings / suggestions | `GET /api/v1/runs/{run_id}/findings` | reader + document ACL | evidence, severity, diff, status |
-| Accept / reject a patch | `POST /api/v1/suggestions/{id}/decision` | reviewer or editor | audited decision, new version |
+| Read findings | `GET /api/v1/runs/{run_id}/findings` | `finding:read` + run ACL | evidence, severity, status, derived counts |
+| Read the claim-level analysis | `GET /api/v1/runs/{run_id}/analysis` | `analysis:read` + run ACL | claims with their three-way `support`, plus coverage |
+| Resolve a document to its runs | `GET /api/v1/documents/{document_id}/runs` | `analysis:read` + document ACL | `run_id[]`; identifiers only, no run content |
+| Accept / reject blocks | `POST /api/v1/reports/{run_id}/patch` | `report:patch` (reviewer / editor / tenant_admin) | a new `ReportVersion` at `head + 1`; a rejected block stays in it |
+| Restore an earlier version | `POST /api/v1/reports/{run_id}/restore` | the same | a new version copied from `target_version`; never a rewind |
+| Read the version history | `GET /api/v1/reports/{run_id}/versions[/{version}]` | reader (ACL) | the chain of versions and the decisions standing against each |
+| List / read provider activations | `GET /api/v1/admin/providers[/{provider_id}]` | tenant_admin + `provider:admin` | the tenant's activations, active or not. No key material — the shape has no field for one |
+
+The findings row previously described a route that did not exist, and the accept/reject row named
+`POST /api/v1/suggestions/{id}/decision`, which also did not. The patch is **report-scoped**
+instead, because `apps/web/components/review/SectionDiff.tsx` diffs on `section_id` and
+`ReportView.tsx` recorded that per-block choices stayed local "until a patch contract exists to
+submit them against". A finding-level counterpart is still unbuilt. See
+[`app/jobs/README.md`](app/jobs/README.md) §2 for the four properties the patch vocabulary gets
+from its shape, and why `Analysis` is run-scoped rather than document-scoped.
 | Ask a document question | `POST /api/v1/qa` | reader (ACL, corpus) | answer with page/block citations or "insufficient evidence" |
-| Create export | `POST /api/v1/exports` | editor, after required validation | artifact ref + short-lived, user-bound, revocable link |
+| Create export | `POST /api/v1/exports` | editor, after required validation | `Job`; the render is a worker's work, never inline |
+| Fetch an export artefact | `GET /api/v1/exports/{export_id}` | editor + **every source re-checked at download time** | the bytes under the format's own media type, `ETag` = content hash |
+| Read an export manifest | `GET /api/v1/exports/{export_id}/manifest` | editor + the same re-check | what was exported, from which sources, and its hash. No URL, no token |
+| Configure a corpus | `GET`/`PUT`/`DELETE /api/v1/admin/corpora[/{corpus_id}]` | tenant_admin | the corpus -> document-type mapping the legal-basis gate resolves through |
 | Delete a document | `DELETE /api/v1/documents/{document_id}` | tenant_admin or owner + Privacy | erasure `job_id`, access blocked immediately, per-store status |
 | Handle a data-subject erasure request | `POST /api/v1/privacy/requests/erasure` | tenant_admin + Privacy | search across documents, human review, erasure, proof report |
 | Delete account / tenant | `DELETE /api/v1/accounts/{id}` · `DELETE /api/v1/tenants/{id}` | user / tenant_admin / platform_admin + Privacy | sessions revoked, data deleted or pseudonymised, report |
@@ -91,27 +109,74 @@ outbound HTTPS to the tenant-activated LLM / embedding provider via `app/llm`.
 | Configure providers / budgets | `PUT /api/v1/admin/providers/{provider_id}` | tenant_admin (MFA) | activation logged as documented tenant instruction |
 
 Idempotency: every POST that creates a job, run, export or privacy request requires an
-`Idempotency-Key` header; the key is stored with `(tenant_id, route, request_hash)` and a replay
-returns the original response instead of creating a second job.
+`Idempotency-Key` header; the key is derived from `(tenant_id, user_id, route, client_key)`, stored
+with the request hash, and a replay returns the original response instead of creating a second job.
+The subject is in the key deliberately: with only `(tenant_id, route, client_key)` two different
+users of one tenant who sent the same key collided and the second was served the first user's
+`Job` — a same-tenant cross-user read. `POST /documents` accepts the header but does not yet
+require it (the contract has it absent); without one a retried upload is not deduplicated and the
+route logs `document.upload.not_idempotent`.
+
+### Internal surface (service-to-service only)
+
+| Action | Endpoint | Caller | Expected result |
+|---|---|---|---|
+| Read the stored run command | `GET /internal/v1/runs/{run_id}/command` | `worker-agent` | `RunInput` envelope: request, policy, plan, roles, acl_version |
+| Claim a run for one delivery | `POST /internal/v1/runs/{run_id}/claim` | `worker-agent` | `{claimed}`; `false` **only** for an already-settled run, `423` for a live lease |
+| Report a run outcome | `PATCH /internal/v1/runs/{run_id}` | `worker-agent` | run state updated, one AG-UI event appended, `{accepted, sequence}` |
+| Report an OCR result | `PATCH /internal/v1/documents/{document_id}/versions/{version_id}/ocr` | `worker-ocr` | version state updated under the document state machine, one event, `{accepted, sequence}` |
+
+This surface is **never edge-reachable**, and that is enforced rather than assumed:
+
+- `core.middleware` routes every path under `/internal/v1` through `identity.internal_principal`,
+  which requires the peer inside `API_INTERNAL_PEER_CIDRS` **and** a `Remote-Service` named in
+  that surface's allowlist, and refuses any request carrying `Remote-User`.
+- `Settings.__post_init__` refuses to start when `API_INTERNAL_PEER_CIDRS` overlaps
+  `API_TRUSTED_PROXY_CIDRS`, so a request that came through `edge-auth` cannot satisfy the peer
+  check even if a reverse-proxy rule is missing.
+- Both allowlists are empty by default: the surface is off until an operator turns it on.
+- The routes are `include_in_schema=False`; the public OpenAPI document describes the browser
+  plane, and this is not it.
+- No `RequestContext` is built from a header here. A worker has no tenant membership and no role,
+  so `resolve_identity` would refuse it — correctly. The tenant is a property of the job the
+  worker names: each route takes `tenant_id`, re-reads the row under a tenant-scoped query, and
+  answers 404 for "no row for that tenant", which is the same answer a wrong tenant gets.
 
 ## 4. Implementation plan
 
-> **Status (verified 2026-12-03)** — the unit is packaged (`pyproject.toml`, `docagent-api`, path
-> dependency on `../shared`) and the domain layer is implemented and tested with **pydantic and
-> pytest only**: 353 tests green, `ruff check` and `ruff format --check` clean.
+> **Status (verified 2026-12-03, wave 1)** — the unit is packaged (`pyproject.toml`,
+> `docagent-api`, path dependency on `../shared`), **678 tests pass**, and `ruff check` /
+> `ruff format --check` are clean. fastapi 0.165 is installed, `create_app()` builds, and the
+> public OpenAPI document has 16 paths; the three `/internal/v1` routes are mounted and
+> deliberately excluded from it.
 >
-> Correction to the previous status block: **fastapi is now installed** (0.165.0). `create_app()`
-> imports, builds, and emits an OpenAPI document with 16 paths, so the app layer is no longer
-> "never executed". What is still missing is *coverage*, not the framework: `main.py`,
-> `factory.py`, `api_v1.py`, every `*/router.py`, `core/deps.py`, `core/middleware.py` and
-> `core/health.py` are imported by **no test**. `TestClient` is still unavailable because `httpx`
-> is not installed — that, not fastapi, is what blocks router tests.
+> **What changed in this wave.** `asyncpg` was installed but declared in no `pyproject`, so
+> `wire()` raised `missing_driver` and the app could not start — it is now an `[adapters]` extra
+> with `uv.lock` regenerated. `POST /documents` no longer fabricates a `job_id`: it scans, gates,
+> persists the document and its first version through the repository port, creates a real job row
+> and publishes `ocr.extract` — or holds the row unpublished when the quarantine gate says so.
+> `antivirus.scan_or_unavailable` had zero callers and the route hardcoded `PENDING`; a clamd
+> adapter now exists behind the `Scanner`/`StreamScanner` ports and **an absent scanner produces
+> `UNAVAILABLE`, which quarantines**. `LoggingPublisher` discarded every message; `AmqpPublisher`
+> (aio-pika, publisher confirms, persistent, three bounded attempts) replaces it. `queue_depth`
+> was the literal `0`, so back-pressure was unreachable; it is a passive queue declare read per
+> request, and an unreadable queue counts as over the threshold. Both job routes passed `used=0`,
+> so no per-period quota could trip; all four job-creating paths now call
+> `policy.consume_usage_quota` against a Redis counter. The realtime socket validated, authorised,
+> **memoised as executed** and acknowledged commands while doing nothing — `realtime/execution.py`
+> implements the `Executor` and `ws_router` passes it, so `emit()` finally has a production caller
+> and the journal is written. Six adapters that every one of eleven business routes needed were
+> never registered; all twenty are now wired.
 >
-> Every rule the router layer delegates to — identity trust, the ACL predicate, caps, the
-> quarantine gate, the log allowlist, the SSRF gate, idempotency, back-pressure — lives in
-> plain-Python modules and *is* proven by the suite today. The gap is the transport seam: the
-> middleware order, the `Retry-After` header, the identity-refusal audit log line and the
-> `response_model` rule are all written and all unasserted.
+> **What is still missing is the transport seam and four Postgres repositories.** `main.py`,
+> `factory.py`, `api_v1.py`, the `*/router.py` modules, `core/middleware.py` and `core/health.py`
+> are still imported by no test; `httpx` is installed now, so `TestClient` tests are reachable and
+> are teammate H's. The document, job, event-journal and idempotency repositories are still
+> in-process dicts, and **not for want of effort**: `db/migrations` types the id columns as
+> `sa.Uuid()` while ADR 0019 makes resource ids opaque prefixed strings, `documents` has no
+> `corpus_id` and no ACL relation, `documents.original_filename` is `NOT NULL` where this plane
+> keeps no filename, and no idempotency, report, run-command or provider-activation table exists.
+> The composition root names each of them and production refuses to start while any remains.
 
 **Lint and type gates.** `ruff check` and `ruff format` are clean. `mypy` runs `strict` and is
 clean, but only when invoked from this directory (`cd services/api && mypy app tests`) or with
@@ -139,18 +204,37 @@ No other check is relaxed anywhere in this unit.
 - [ ] `/api/v1` router with the version pinned in one place; `openapi/v1.json` still to be generated.
       *(`app/__init__.py:4` is the single pin; no test asserts it and no document is generated.)*
 - [x] Idempotency key derivation, request hash, replay and conflict; the store is a port.
-- [ ] Per-tenant quotas (documents/day, pages/day, max file size, max pages, max run duration);
-      Redis counters use the mandatory scoped key with a TTL. *(the policy, the caps and the refusal
-      are implemented and tested; the Redis counter itself does not exist — nothing increments, so
-      `create_job` is always called with `used=0`.)*
+- [x] Per-tenant quotas (documents/day, pages/day, max file size, max pages, max run duration);
+      the Redis counter uses the mandatory scoped key with a mandatory TTL. *(`policy/usage.py` is
+      the predicate, `composition.RedisUsageCounter` the storage: `INCRBY` + `EXPIRE NX` in one
+      pipeline so the check is atomic and the window cannot slide. All four job-creating paths —
+      `POST /documents`, `POST /jobs`, `POST /exports` and the socket's `start` — call
+      `consume_usage_quota`; an unavailable counter raises `quota_exceeded`, because an uncounted
+      quota is an unlimited one.)*
 - [x] Job creation: PostgreSQL row first, then RabbitMQ publish; references only, never content.
-      Publisher confirms belong to the adapter behind the port.
+      Publisher confirms belong to the adapter behind the port. *(`AmqpPublisher`: confirms,
+      `DeliveryMode.PERSISTENT`, durable topic exchange, three attempts then the row is flagged
+      with `mark_publish_failed` and the request fails. `publish=False` records the row and stops,
+      which is how a quarantined document's OCR job stays off the bus.)*
 - [x] Back-pressure: `429` with `Retry-After` when queue depth exceeds the operational threshold.
+      *(the depth is a real passive queue declare, read per request; a probe failure reports a
+      depth over the threshold, so an unobservable broker refuses new work.)*
+- [x] Mandatory antivirus with no "scan skipped" path. *(`ClamdScanner` over clamd's
+      `zINSTREAM`/`zSCAN`; `scan_upload` returns `UNAVAILABLE` for an absent, unreachable, slow or
+      unparseable scanner, and the gate turns that into quarantine plus an operational alert.)*
+- [x] `/internal/v1` for the worker callbacks, on its own peer network and service allowlist, with
+      the overlap against the proxy network refused at startup.
 - [x] Bound web workers (`API_WEB_CONCURRENCY`, `API_WORKER_MAX_REQUESTS`) and a reduced
       PostgreSQL pool (`API_DB_POOL_SIZE`, `API_DB_MAX_OVERFLOW`), asserted together at startup.
 - [x] Error envelope `{code, message, retryable, correlation_id, details?}` with no leaked
       internals; codes asserted against `packages/contracts/schemas/common/error.json`.
-- [ ] `db.py` engine and session scope, the real publisher, and `openapi/v1.json` in CI.
+- [x] The real publisher, the real broker probe, the real Redis fan-out and the real quota counter.
+- [ ] `openapi/v1.json` generated in CI.
+- [ ] PostgreSQL repositories for documents, jobs, the event journal and idempotency. **Blocked on
+      migrations, not on code**: see the "Why four stores are still provisional" block in
+      `app/composition.py` and the request list in the wave scratchpad. `wire()` flags each adapter
+      individually and `provisional_adapters_in_production` names the ones still outstanding, so
+      this box ticks itself one adapter at a time.
 
 ### P1
 - [ ] Mount `app/llm` behind tenant provider activation; cost and token metrics per run.
@@ -165,7 +249,22 @@ No other check is relaxed anywhere in this unit.
 ## 5. Rules & constraints
 
 - Identity headers are trusted only from the proxy network; everything else is a spoofing attempt
-  and is logged as such.
+  and is logged as such. `/internal/v1` has its *own* network and its own per-surface service
+  allowlist, and the two networks may not overlap.
+- A derived artefact is re-authorised against what it was derived from, at the moment it is
+  fetched. An export's manifest records its source versions; `GET /exports/{id}` puts every one
+  of them back through the document read path before opening a byte, because an artefact in the
+  store proves it was allowed to be made and proves nothing about now — a source frozen under
+  art. 18 or erased since must refuse the artefact too.
+- Fail closed, concretely: no scanner → `UNAVAILABLE` → quarantine + operational alert; no legal
+  basis in the register → quarantine; an unreadable quota counter → `quota_exceeded`; an
+  unreadable queue → over the back-pressure threshold; an unreadable restriction register →
+  `restriction_unavailable`, not an unrestricted read; an unmapped worker status → failure.
+- Production refuses to start while any adapter is provisional, and the refusal names them.
+- Operational limits, all defined rather than implied: publish = 3 attempts / 5 s each; antivirus
+  = `AV_SCANNER_TIMEOUT_SECONDS` (default 20 s, capped at 120); quota count = 2 s; upload body =
+  `DOCUMENTS_MAX_FILE_BYTES`, read in 256 KiB chunks; SSE connection = 900 s then the client
+  resumes from `last_sequence`; resume window = 500 events.
 - ACL + tenant filter are checked **before** read, retrieval, export and approval, **and again**
   after results are assembled.
 - Every request builds a context carrying `tenant_id`, `user_id`/`service_id`, `job_id`, `run_id`,

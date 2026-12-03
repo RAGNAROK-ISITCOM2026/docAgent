@@ -4,7 +4,7 @@
 > expiry has been verified. Required by `scripts/backup-run.sh` (`REQUIRED_DOCS`, `:138`).
 >
 > This file must agree with the `Backups` row in
-> [`../../db/schema/retention.md`](../../db/schema/retention.md) (`:77`). If they disagree, the
+> [`../../packages/db/schema/retention.md`](../../packages/db/schema/retention.md) (`:77`). If they disagree, the
 > database table wins and this file is the defect.
 
 ## 1. The window
@@ -28,7 +28,7 @@ before it is a storage decision.
 
 ### The one dependency that is longer, on purpose
 
-`erasure_register` is retained **36 months** (`../../db/schema/retention.md:52`), and the comment
+`erasure_register` is retained **36 months** (`../../packages/db/schema/retention.md:52`), and the comment
 there is load-bearing: *"must outlive the backup rotation it is replayed against."* The register
 has to survive longer than the archives it is replayed into, or a restore could resurrect data
 whose erasure record had itself expired. **Never shorten the register below the backup window.**
@@ -94,7 +94,7 @@ A subject's erasure cannot edit an archive — archives are immutable ciphertext
 answer is **not** to pretend otherwise:
 
 1. The erasure is applied to every **active** store immediately and verified there
-   (`../../db/schema/erasure.md`).
+   (`../../packages/db/schema/erasure.md`).
 2. The erasure is recorded in `erasure_register`, which outlives the archives.
 3. Any archive written **before** the erasure still contains the data. It is never restored
    without the replay ([`restore/erasure-replay.md`](restore/erasure-replay.md)).
@@ -128,6 +128,6 @@ Silence is treated as failure: a scope that reports nothing is alerting, not idl
 
 - [`scope.md`](scope.md) · [`encryption.md`](encryption.md) · [`keys.md`](keys.md)
 - [`restore/erasure-replay.md`](restore/erasure-replay.md) — why the register outlives the window
-- [`../../db/schema/retention.md`](../../db/schema/retention.md) — the authoritative table
-- [`../../db/schema/erasure.md`](../../db/schema/erasure.md) — per-store verification queries
+- [`../../packages/db/schema/retention.md`](../../packages/db/schema/retention.md) — the authoritative table
+- [`../../packages/db/schema/erasure.md`](../../packages/db/schema/erasure.md) — per-store verification queries
 - [`../../docs/runbooks/10-erasure-job-stuck.md`](../../docs/runbooks/10-erasure-job-stuck.md)

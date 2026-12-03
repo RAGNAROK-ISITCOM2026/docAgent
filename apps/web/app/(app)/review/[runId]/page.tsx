@@ -1,6 +1,8 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ErrorPanel } from "@/components/Panels";
 import { DecisionForm } from "@/components/review/DecisionForm";
+import { ExportForm } from "@/components/review/ExportForm";
 import { ReportView } from "@/components/review/ReportView";
 import { read, serverSession, serverViewer } from "@/lib/bff/server";
 import { i18n } from "@/lib/i18n";
@@ -9,7 +11,8 @@ import type { Report, Run } from "@/lib/contracts";
 
 export const dynamic = "force-dynamic";
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// Opaque run id, per ADR 0019; still validated, so the value cannot be shaped into a path.
+const RUN_ID = /^[A-Za-z0-9_.:-]{1,64}$/;
 
 export default async function ReviewPage({
   params,
@@ -25,11 +28,11 @@ export default async function ReviewPage({
   if (session === null) notFound();
   const viewer = await serverViewer();
 
-  // `baseline` is another run's report to compare against. It is validated as a uuid here, so
-  // the value cannot be shaped into an upstream path.
+  // `baseline` is another run's report to compare against. It is validated here, so the value
+  // cannot be shaped into an upstream path.
   const rawBaseline = query["baseline"];
   const baselineId =
-    typeof rawBaseline === "string" && UUID.test(rawBaseline) ? rawBaseline : null;
+    typeof rawBaseline === "string" && RUN_ID.test(rawBaseline) ? rawBaseline : null;
 
   const [run, report, baseline] = await Promise.all([
     read<Run>(session, `/runs/${encodeURIComponent(runId)}`),
@@ -50,6 +53,17 @@ export default async function ReviewPage({
     <div className="review-page">
       <div className="page-head review-head motion-rise">
         <h1>{t("review.title")}</h1>
+        {/* The Audit Center is this same run seen from the auditor's side: typed findings with
+            their evidence, rather than the report's prose. Run-scoped, so the id carries over
+            unchanged and nothing is parsed out of it. */}
+        <p className="page-actions">
+          <Link
+            className="dga-button dga-button--ghost press"
+            href={`/audit/${encodeURIComponent(runId)}`}
+          >
+            {t("audit.open")}
+          </Link>
+        </p>
       </div>
 
       {run.ok && run.data.review_required ? (
@@ -73,11 +87,20 @@ export default async function ReviewPage({
         locale={locale}
         dir={directionOf(locale)}
         rail={
-          <DecisionForm
-            runId={runId}
-            locale={locale}
-            canReview={viewer?.can.review === true}
-          />
+          <>
+            <DecisionForm
+              runId={runId}
+              locale={locale}
+              canReview={viewer?.can.review === true}
+            />
+            {/* Export sits after the decision: the API refuses one until the result is
+                reviewed, so offering it first would offer an action that cannot succeed. */}
+            <ExportForm
+              runId={runId}
+              locale={locale}
+              canExport={viewer?.can.export === true}
+            />
+          </>
         }
       />
     </div>

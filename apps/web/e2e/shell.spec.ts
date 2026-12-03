@@ -6,6 +6,10 @@ import { test, expect } from "@playwright/test";
  * because the web unit must hold them whether or not the api is reachable.
  */
 
+// Must match playwright.config.ts: a cookie set for any other origin is simply never sent,
+// and the test it guards then passes without exercising anything.
+const BASE_URL = process.env["DOCAGENT_E2E_BASE_URL"] ?? "http://localhost:3200";
+
 test.describe("shell", () => {
   test("/ redirects to the workspace", async ({ page }) => {
     await page.goto("/");
@@ -61,7 +65,7 @@ test.describe("locale negotiation", () => {
   test("an explicit cookie beats Accept-Language", async ({ browser }) => {
     const ctx = await browser.newContext({ extraHTTPHeaders: { "accept-language": "ar" } });
     await ctx.addCookies([
-      { name: "docagent_locale", value: "fr", url: "http://localhost:3100" },
+      { name: "docagent_locale", value: "fr", url: BASE_URL },
     ]);
     const page = await ctx.newPage();
     await page.goto("/workspace");
@@ -72,7 +76,7 @@ test.describe("locale negotiation", () => {
   test("a forged locale value is refused, not echoed", async ({ browser }) => {
     const ctx = await browser.newContext();
     await ctx.addCookies([
-      { name: "docagent_locale", value: "../../etc/passwd", url: "http://localhost:3100" },
+      { name: "docagent_locale", value: "../../etc/passwd", url: BASE_URL },
     ]);
     const page = await ctx.newPage();
     await page.goto("/workspace");

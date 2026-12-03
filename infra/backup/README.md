@@ -36,11 +36,12 @@ infra/backup/
     tinyauth-sqlite.md  [x]   # SQLite online backup, not a file copy of a live DB
     qdrant-snapshot.md  [x]   # only when the qdrant profile is enabled
     config-bundle.md    [x]   # compose files, collector config, allowlist, pins.lock
-    postgres.sh         [ ]   # EXECUTABLE dispatched by scripts/backup-run.sh
-    objects.sh          [ ]   # EXECUTABLE
-    tinyauth.sh         [ ]   # EXECUTABLE
-    qdrant.sh           [ ]   # EXECUTABLE (qdrant profile only)
-    config.sh           [ ]   # EXECUTABLE
+    _common.sh          [x]   # shared 5-verb contract, age envelope, manifest allowlist
+    postgres.sh         [x]   # EXECUTABLE dispatched by scripts/backup-run.sh
+    objects.sh          [x]   # EXECUTABLE
+    tinyauth.sh         [x]   # EXECUTABLE
+    qdrant.sh           [x]   # EXECUTABLE (qdrant profile only)
+    config.sh           [x]   # EXECUTABLE
   encryption.md         [x]   # algorithm, key distinct from production, envelope format
   keys.md               [x]   # custody, rotation schedule, access list, break-glass procedure
   retention.md          [x]   # 30-day rolling window, expiry job, verification of expiry
@@ -48,12 +49,12 @@ infra/backup/
     runbook.md          [x]   # ordered restore steps per store, with stop conditions
     erasure-replay.md   [x]   # MANDATORY step before a restored store serves traffic
     drill-log.md        [x]   # date, operator, scope, duration, outcome, defects found
-    verify-counts.sh    [ ]   # EXECUTABLE for restore step 10
-    erasure-replay.sh   [ ]   # EXECUTABLE for restore steps 11-13 (fetch|replay|verify)
+    verify-counts.sh    [x]   # EXECUTABLE for restore step 10
+    erasure-replay.sh   [~]   # EXECUTABLE: fetch+probe implemented; replay/verify REFUSE
 ```
 
-`[x]` exists · `[ ]` not written. **The `.md` files are method contracts; the `.sh` files are
-what the scripts actually call.** `scripts/backup-run.sh` (`gate_job_scripts`) and
+`[x]` exists · `[~]` partially implemented · `[ ]` not written. **The `.md` files are method
+contracts; the `.sh` files are what the scripts actually call.** `scripts/backup-run.sh` (`gate_job_scripts`) and
 `scripts/restore-drill.sh:134-146` (`STEP_IMPL`) dispatch to the seven executables above. None
 exists, so both scripts report them as **missing prerequisites** rather than running an undefined
 job or passing without them — the intended fail-closed state. Writing them is file work, not a
@@ -88,7 +89,13 @@ treated as failure.
 
 ### P0
 - [x] Write `scope.md` with one row per store, its method, schedule and size estimate.
-- [ ] Implement the PostgreSQL, VersityGW volume, Tinyauth SQLite and configuration backup jobs.
+- [x] Implement the PostgreSQL, VersityGW volume, Tinyauth SQLite, Qdrant and configuration
+      backup jobs (`jobs/*.sh`, 2026-12-03). **Written, never executed against a real store.**
+      Each answers the five verbs its callers use — `run`, `verify`, `probe` (scripts/backup-run.sh)
+      plus `restore` and, for postgres, `probe-restore-target` (scripts/restore-drill.sh). The
+      `age` binary is absent from the dev box and is still unpinned in `../docker/pins.lock`, so
+      `run` currently fails closed with `required tool(s) absent: age` and writes nothing —
+      verified, and the correct state.
 - [ ] Encrypt every archive with a key **distinct from the production encryption key**; record the
       algorithm and envelope format in `encryption.md`.
 - [ ] Store keys **outside the repository and outside the database**, with documented rotation and

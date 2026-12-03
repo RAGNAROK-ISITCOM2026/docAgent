@@ -25,7 +25,7 @@
     "message":       { "type": "string", "maxLength": 512, "description": "Client-safe summary. Never echoes submitted content." },
     "retryable":     { "type": "boolean", "description": "False for every authorization, isolation and policy refusal: retrying cannot help." },
     "retry_after_seconds": { "type": "integer", "minimum": 0 },
-    "correlation_id": { "type": "string", "minLength": 8, "maxLength": 64 },
+    "correlation_id": { "type": "string", "minLength": 8, "maxLength": 128, "pattern": "^[A-Za-z0-9._-]{8,128}$" },
     "details": {
       "type": "object",
       "description": "Identifiers, counts and field NAMES only. A detail that quotes the offending value would leak it.",

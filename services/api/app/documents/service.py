@@ -17,7 +17,7 @@ from typing import Any, Protocol
 from docagent_shared import RequestContext, Sensitivity
 
 from ..core.logging import StructuredLogger
-from ..errors import NotFound
+from ..errors import InternalError, NotFound
 from ..policy import (
     AclRecord,
     Action,
@@ -27,12 +27,13 @@ from ..policy import (
     require_permission,
     require_scoped,
 )
-from ..policy.acl import evaluate
+from ..policy.acl import ResourceState, evaluate, with_privacy_flags
 from ..policy.audit import record as record_decision
+from ..privacy.service import restriction_for_object
 from .quarantine import AntivirusVerdict, GateResult, evaluate_gate
 from .schemas import Document, DocumentPage, DocumentState, UploadDeclaration
 from .validation import UploadCaps, validate_declared_size, validate_media_type
-from .versions import VersionRecord, content_hash, newest_first
+from .versions import VersionRecord, content_hash, new_version, newest_first, object_key
 
 _log = StructuredLogger()
 
@@ -45,7 +46,55 @@ class DocumentRow:
     metadata: Document
 
 
+@dataclass(frozen=True, slots=True)
+class NewDocument:
+    """One accepted upload, ready to be stored: the row, its first version and the object ref.
+
+    No bytes and no filename. The name the browser sent is deliberately not carried: it is
+    personal data, nothing downstream needs it, and `core.logging` forbids the field name outright.
+    """
+
+    tenant_id: str
+    corpus_id: str
+    owner_principal: str
+    # `{tenant_id}/{document_id}/{version_id}`, built by `versions.object_key`, so a key that no
+    # tenant scope could have produced cannot be stored.
+    object_key: str
+    row: DocumentRow
+    version: VersionRecord
+    # `documents.mime_type` and `documents.byte_size` are NOT NULL and neither is derivable from
+    # `Document`, which carries no size and no media type. Both are the *validated* values, not
+    # the declared ones: `accept_upload` has already run `validate_media_type` against the magic
+    # bytes and `validate_declared_size` against the real length, so what lands here is the
+    # checked fact. Optional only so the pure-domain tests can build a record without them; a SQL
+    # repository refuses a record that omits them rather than inventing a media type.
+    mime_type: str | None = None
+    byte_size: int | None = None
+    # The GDPR basis under which this document is held. Absent is a meaningful state, not a gap:
+    # `documents.is_processable` is generated as clean-scan AND legal_basis AND purpose AND not
+    # erased, so a document with no basis is unreadable until one is recorded — CLAUDE.md section
+    # 4 ("no legal basis and purpose -> corpus blocked") enforced by the schema. Never defaulted:
+    # inventing a legal basis is the one value in this system that must come from the tenant.
+    legal_basis: str | None = None
+    purpose: str | None = None
+
+
 class DocumentRepository(Protocol):
+    async def insert(self, record: NewDocument) -> None: ...
+
+    async def record_ocr(
+        self,
+        *,
+        filters: Mapping[str, Any],
+        state: DocumentState,
+        page_count: int | None,
+        ir_object_ref: str | None,
+        error_code: str | None,
+    ) -> None:
+        """Apply an OCR outcome to one version. Called only from `/internal/v1`, and the state
+        transition is validated by the caller against `quarantine.may_transition` first."""
+        ...
+
     async def get(self, *, filters: Mapping[str, Any]) -> DocumentRow | None: ...
 
     async def list(
@@ -70,8 +119,21 @@ class AcceptedUpload:
 
 
 async def read_document(
-    context: RequestContext, document_id: str, *, repository: DocumentRepository
+    context: RequestContext,
+    document_id: str,
+    *,
+    repository: DocumentRepository,
+    rights_repository: Any | None = None,
 ) -> Document:
+    """Read one document's metadata, or report `not_found`.
+
+    `rights_repository` is how an open GDPR request reaches the predicate. `policy.acl.evaluate`
+    already refuses a blocked or frozen object, but nothing used to *set* either flag, so both
+    branches were unreachable and an art. 18 restriction blocked nothing. It is optional only so
+    the pure-domain tests can call this with a document repository alone; when it is absent the
+    overlay is skipped and the behaviour is the (unrestricted) status quo, which is why the
+    composition root always wires it.
+    """
     # Role gate first: it reveals nothing about the object, so a role failure is a plain 403.
     require_permission(context, Action.DOCUMENT_READ)
 
@@ -82,6 +144,13 @@ async def read_document(
     if row is None:
         raise NotFound("document not found", document_id=document_id)
 
+    acl = await _with_restrictions(
+        row.acl,
+        tenant_id=str(context.tenant_id),
+        document_id=document_id,
+        rights_repository=rights_repository,
+    )
+    row = DocumentRow(acl=acl, metadata=row.metadata)
     decision = evaluate(context, row.acl, Action.DOCUMENT_READ)
     record_decision(decision, context, resource_id=document_id)
     if not decision.allow:
@@ -124,10 +193,16 @@ async def list_documents(
 
 
 async def list_versions(
-    context: RequestContext, document_id: str, *, repository: DocumentRepository
+    context: RequestContext,
+    document_id: str,
+    *,
+    repository: DocumentRepository,
+    rights_repository: Any | None = None,
 ) -> tuple[VersionRecord, ...]:
     # Reading versions is reading the document: the same 404-not-403 rule applies.
-    await read_document(context, document_id, repository=repository)
+    await read_document(
+        context, document_id, repository=repository, rights_repository=rights_repository
+    )
     filters = require_scoped(
         {"tenant_id": str(context.tenant_id), "document_id": document_id}, context=context
     )
@@ -189,12 +264,200 @@ def accept_upload(
     )
 
 
+async def store_upload(
+    context: RequestContext,
+    accepted: AcceptedUpload,
+    *,
+    declaration: UploadDeclaration,
+    repository: DocumentRepository,
+    now: datetime,
+) -> DocumentRow:
+    """Persist the gated upload and its first version, then prove the row is tenant-scoped.
+
+    `accept_upload` decided the state; this function only records it. The ACL record is built here
+    rather than by the repository because the grant is a policy fact: the uploader is the only
+    principal on a brand-new document, `roles_allowed` is empty, and the state is whatever the
+    quarantine gate said — a quarantined document is therefore unreadable by its own uploader
+    until the gate releases it, which is the intended behaviour and not a bug to work around.
+
+    The re-read at the end is the "check the ACL again on the result" rule applied to a write: the
+    row is fetched back through the same tenant-scoped filter a reader would use, so a repository
+    that stored it under the wrong tenant fails the request instead of silently succeeding.
+    """
+    require_permission(context, Action.DOCUMENT_UPLOAD)
+
+    object_ref = object_key(str(context.tenant_id), accepted.document_id, accepted.version_id)
+    acl = AclRecord(
+        resource_id=accepted.document_id,
+        tenant_id=str(context.tenant_id),
+        corpus_id=declaration.corpus_id,
+        acl_version=context.acl_version,
+        # The gate's state, mapped by value: both enums are the same vocabulary on purpose, and
+        # a value the ACL layer does not know must not silently become a readable one.
+        state=_resource_state(accepted.state),
+        sensitivity=accepted.sensitivity,
+        principals=frozenset({context.user_id}) if context.user_id else frozenset(),
+        roles_allowed=frozenset(),
+        # Indexing is opt-in per document; an upload never enables it.
+        rag_enabled=False,
+    )
+    metadata = Document(
+        document_id=accepted.document_id,
+        corpus_id=declaration.corpus_id,
+        state=accepted.state,
+        sensitivity=accepted.sensitivity,
+        page_count=declaration.declared_page_count,
+        content_hash=accepted.content_hash,
+        needs_review=False,
+        created_at=now,
+        rag_enabled=False,
+    )
+    version = new_version(
+        document_id=accepted.document_id,
+        version_id=accepted.version_id,
+        data_hash=accepted.content_hash,
+        created_at=now,
+    )
+    await repository.insert(
+        NewDocument(
+            tenant_id=str(context.tenant_id),
+            corpus_id=declaration.corpus_id,
+            owner_principal=context.user_id or "",
+            object_key=object_ref,
+            row=DocumentRow(acl=acl, metadata=metadata),
+            version=version,
+            # Validated in `accept_upload` against the magic bytes and the real length, so these
+            # are the checked facts rather than the client's claims.
+            mime_type=declaration.declared_media_type,
+            byte_size=declaration.declared_byte_count,
+        )
+    )
+
+    filters = require_scoped(
+        {"tenant_id": str(context.tenant_id), "document_id": accepted.document_id},
+        context=context,
+    )
+    stored = await repository.get(filters=filters)
+    if stored is None or str(stored.acl.tenant_id) != str(context.tenant_id):
+        # The write did not land where the caller's tenant can see it. Report a failure rather
+        # than a document id the caller will never be able to read.
+        raise InternalError(
+            "stored document is not visible under the caller's tenant scope",
+            reason_code="write_not_scoped",
+            document_id=accepted.document_id,
+        )
+    _log.info(
+        "document.persisted",
+        document_id=accepted.document_id,
+        version_id=accepted.version_id,
+        state=accepted.state.value,
+        sensitivity=accepted.sensitivity.value,
+    )
+    return stored
+
+
+async def _with_restrictions(
+    record: AclRecord,
+    *,
+    tenant_id: str,
+    document_id: str,
+    rights_repository: Any | None,
+) -> AclRecord:
+    """Stamp the open rights requests' effects onto the record before it is evaluated.
+
+    `with_privacy_flags` is monotonic, so this can only ever add a restriction. A repository that
+    cannot answer is the one case worth stating: the request is refused rather than evaluated
+    without the overlay, because "we could not check whether this document is frozen" must not
+    resolve to "it is not frozen".
+    """
+    if rights_repository is None:
+        return record
+    try:
+        effects = await restriction_for_object(
+            tenant_id=tenant_id, document_id=document_id, repository=rights_repository
+        )
+    except Exception as exc:
+        _log.error(
+            "document.restriction.unavailable",
+            document_id=document_id,
+            reason_code="restriction_unavailable",
+        )
+        raise InternalError(
+            "the restriction register could not be read",
+            reason_code="restriction_unavailable",
+            document_id=document_id,
+        ) from exc
+    return with_privacy_flags(record, access_blocked=effects.access_blocked, frozen=effects.frozen)
+
+
+async def assert_sources_readable(
+    context: RequestContext,
+    sources: Sequence[Mapping[str, Any]],
+    *,
+    repository: DocumentRepository,
+    rights_repository: Any | None = None,
+    stage: str,
+) -> None:
+    """Every source of a derived artefact must still be readable, **now**.
+
+    This is the download-time half of the export rule. An artefact records which document
+    versions it was built from; the fact that it exists proves those were readable *then*, and
+    proves nothing about now. A document frozen under art. 18 or 21, erased, or simply removed
+    from a caller's ACL since must refuse the derived artefact too — otherwise an export is a
+    way to keep reading a document after the right to read it ended.
+
+    It reuses `read_document`, deliberately: the tenant filter inside the query, the ACL
+    predicate, the privacy overlay and the 404-not-403 rule are all already there, and a second
+    implementation of them is a second thing to get wrong. One unreadable source refuses the
+    whole artefact — a partially authorised export is not a thing that can be served.
+
+    An empty `sources` refuses. Nothing to check must never read as everything allowed.
+    """
+    if not sources:
+        raise NotFound("not found", reason_code="no_sources")
+    for source in sources:
+        document_id = str(source.get("document_id") or "")
+        if not document_id:
+            raise NotFound("not found", reason_code="source_without_document")
+        # Raises `not_found` for an unreadable source, which is the right answer here too: a
+        # caller who may not read the source must not learn that the export exists.
+        await read_document(
+            context,
+            document_id,
+            repository=repository,
+            rights_repository=rights_repository,
+        )
+    _log.info(
+        "export.sources_rechecked",
+        result_count=len(sources),
+        action=stage,
+        correlation_id=str(context.correlation_id),
+    )
+
+
+def upload_object_key(context: RequestContext, *, document_id: str, version_id: str) -> str:
+    """The object reference an upload will be stored under; also what the scanner is given."""
+    return object_key(str(context.tenant_id), document_id, version_id)
+
+
+def _resource_state(state: DocumentState) -> ResourceState:
+    try:
+        return ResourceState(state.value)
+    except ValueError:
+        # An unclassified state is not readable. Fail closed rather than default to READY.
+        return ResourceState.QUARANTINED
+
+
 __all__ = [
     "AcceptedUpload",
     "DocumentRepository",
     "DocumentRow",
+    "NewDocument",
     "accept_upload",
+    "assert_sources_readable",
     "list_documents",
     "list_versions",
     "read_document",
+    "store_upload",
+    "upload_object_key",
 ]

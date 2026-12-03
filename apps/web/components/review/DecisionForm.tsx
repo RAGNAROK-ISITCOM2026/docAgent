@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ReviewActions, type ReviewReasonOption } from "@/components/ui";
+import { useWriteKey } from "@/hooks/use-write-key";
 import { translator } from "@/lib/i18n/client";
 import type { Locale } from "@/lib/i18n/config";
 import type { ReviewDecision } from "@/lib/contracts";
@@ -38,6 +39,7 @@ export function DecisionForm({
   const t = translator(locale);
   const router = useRouter();
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
+  const [writeKey, rotateWriteKey] = useWriteKey();
 
   const reviewerOnly = (
     <p className="review-decision__lock">
@@ -59,8 +61,10 @@ export function DecisionForm({
     const response = await fetch(`/api/runs/${runId}/review`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      // The component already produced a contract-shaped ReviewDecision; the BFF revalidates it.
-      body: JSON.stringify(decision),
+      // The component already produced a contract-shaped ReviewDecision; the BFF revalidates it
+      // and rebuilds the payload, so the key below never reaches `ReviewDecision` itself
+      // (`additionalProperties: false`) — it travels in the `Idempotency-Key` header.
+      body: JSON.stringify({ ...decision, idempotency_key: writeKey() }),
     });
 
     if (!response.ok) {
@@ -76,6 +80,7 @@ export function DecisionForm({
     }
 
     setPhase({ kind: "done" });
+    rotateWriteKey();
     router.refresh();
   }
 

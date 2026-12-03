@@ -38,6 +38,7 @@ from docagent_shared.errors import (
 from docagent_shared.evidence import Sensitivity
 
 from orchestrator.consumer import (
+    CALLBACK_STATUS,
     DEFAULT_HEARTBEAT_PATH,
     DEFAULT_QUEUE,
     MAX_HEARTBEAT_INTERVAL_SECONDS,
@@ -940,6 +941,15 @@ def test_a_requeued_run_stays_claimable_for_its_retry(make_harness) -> None:
 
 
 def test_the_report_carries_identifiers_and_counts_only(make_harness) -> None:
+    """Exactly `RunCallback`'s fields, and not one more.
+
+    This assertion used to list `corpus_id`, `plan_ref`, `attempt` and `document_count` as well,
+    because `_report` was built from `job.log_fields()` -- a LOG projection -- rather than from
+    `job.identity.log_fields()`, the identity envelope the callback contract actually declares.
+    The API's `RunCallback` sets `extra="forbid"`, so those four turned every callback this
+    worker sent into a 422. The suite could not see it, because the callback here is a fake that
+    accepts any mapping. Measured against the live router, then fixed.
+    """
     harness = make_harness()
     harness.worker.handle_message(_message())
     assert harness.callback is not None
@@ -950,10 +960,6 @@ def test_the_report_carries_identifiers_and_counts_only(make_harness) -> None:
         "run_id",
         "job_id",
         "caller_kind",
-        "corpus_id",
-        "plan_ref",
-        "attempt",
-        "document_count",
         "status",
         "error_code",
         "review_reason_key",
@@ -961,9 +967,34 @@ def test_the_report_carries_identifiers_and_counts_only(make_harness) -> None:
         "tool_calls_used",
         "section_count",
     }
-    assert payload["status"] == RunStatus.COMPLETED.value
+    # NOT `RunStatus.COMPLETED.value`. The supervisor calls a finished run `completed`; the
+    # callback's outcome vocabulary calls it `succeeded`, and the two were assumed identical.
+    assert payload["status"] == "succeeded"
     assert payload["section_count"] == 1
     assert payload["tool_calls_used"] == 1
+
+
+def test_every_reportable_status_is_in_the_callbacks_own_vocabulary() -> None:
+    """The projection is the contract boundary, so it is checked against the contract.
+
+    `RunStatus` and `RunCallback.status` are different vocabularies with a partial overlap, and
+    `completed` -> `succeeded` is the one that mattered: a run that genuinely succeeded had its
+    report refused with a 422 while the ledger had already recorded the success.
+    """
+    accepted = {"succeeded", "failed", "cancelled", "awaiting_review", "timed_out"}
+    assert set(CALLBACK_STATUS.values()) <= accepted
+    # Every status `_report` can actually be handed must have a projection.
+    assert set(CALLBACK_STATUS) == {
+        RunStatus.COMPLETED,
+        RunStatus.AWAITING_REVIEW,
+        RunStatus.FAILED,
+    }
+
+
+def test_a_non_terminal_status_is_refused_rather_than_reported_as_an_outcome() -> None:
+    """`pending` and `running` are states, not outcomes; reporting one would be a false claim."""
+    assert RunStatus.PENDING not in CALLBACK_STATUS
+    assert RunStatus.RUNNING not in CALLBACK_STATUS
 
 
 def test_the_report_never_carries_the_rendered_document(make_harness) -> None:
@@ -1113,11 +1144,15 @@ def test_a_saturated_admission_gate_is_back_pressure_not_a_verdict(
     run_input_port = FakeRunInputPort(stored_command)
     worker: AgentRunWorker
 
-    def reentrant_analyse(text: str, *, language: str | None = None):
+    # Hooked on `retrieve`, not on `analyse_subject`: the Decision Maker calls analyse_subject
+    # *before* the graph takes an admission slot, so recursing from there would re-enter while no
+    # slot is held and prove nothing. `retrieve` runs inside the slot, which is the state this
+    # test is about.
+    def reentrant_retrieve(subject, *, ctx, top_k):
         # Simulates a concurrent delivery arriving while this run holds the slot.
         return worker.execute(_job(identity={**IDENTITY, "run_id": "run-2"}))
 
-    nested_ports = replace(ports, analyse_subject=reentrant_analyse)
+    nested_ports = replace(ports, retrieve=reentrant_retrieve)
     worker = AgentRunWorker(
         config,
         ports_factory=lambda ctx, run_input: nested_ports,

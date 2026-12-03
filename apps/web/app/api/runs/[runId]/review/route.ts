@@ -1,5 +1,5 @@
 import { call } from "@/lib/bff/client";
-import { badRequest, isUuid, refuse, respond, withSessionAndParams } from "@/lib/bff/route";
+import { badRequest, isId, refuse, respond, withSessionAndParams } from "@/lib/bff/route";
 import {
   REASON_KEY_PATTERN,
   REVIEW_DECISION_VALUES,
@@ -12,7 +12,9 @@ export const dynamic = "force-dynamic";
 
 
 export const POST = withSessionAndParams<{ runId: string }>(async (session, params, request) => {
-  if (!isUuid(params.runId)) return badRequest(session.correlationId);
+  // Opaque id, per ADR 0019: the API mints `job-`/`run-`-prefixed ids, which the uuid
+  // shape refused. `isId` still validates, so a malformed id never reaches upstream.
+  if (!isId(params.runId)) return badRequest(session.correlationId);
 
   // The API is the authority on the reviewer role and re-decides. Refusing here first means a
   // caller without the role never reaches the decision endpoint at all.
@@ -55,7 +57,11 @@ export const POST = withSessionAndParams<{ runId: string }>(async (session, para
       path: `/runs/${params.runId}/review`,
       method: "POST",
       json: payload,
-      // A review is recorded once. A retry could approve twice, so there is no retry.
+      clientKey: input["idempotency_key"],
+      // No transport retry: a timed-out decision may already have been recorded, and this layer
+      // cannot tell. The `Idempotency-Key` header `call` sets is the other half — it is what
+      // lets the API recognise a reviewer's resubmitted decision as the same one decision
+      // instead of a second approval.
       idempotent: false,
     }),
     session.correlationId,

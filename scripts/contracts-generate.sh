@@ -300,6 +300,18 @@ else
   record "generate[queues]" skip "${QUEUES_DIR}/ does not exist yet"
 fi
 
+# datamodel-codegen writes an __init__.py for every directory of models it produces, but never
+# for the package root, because api_v1.py is generated as a single file. Without this marker
+# `docagent_contracts` is not an importable package at all, so pyproject's package-dir mapping
+# resolves to nothing and a service cannot import a generated model. It is emitted here rather
+# than committed by hand because the write step below unlinks any file under generated/ that
+# the stage does not contain.
+if [[ -d "${STAGE}/python" ]]; then
+  printf '"""Generated Pydantic models for the DocAgent contracts."""\n' \
+    > "${STAGE}/python/__init__.py"
+  record "generate[python/__init__]" pass "package root marker emitted"
+fi
+
 mapfile -t STAGED_FILES < <(cd "$STAGE" && find . -type f | sed 's|^\./||' | sort)
 if [[ ${#STAGED_FILES[@]} -eq 0 ]]; then
   record "generate.output" fail "the generators produced no file"
@@ -328,7 +340,13 @@ if [[ "$CHECK_ONLY" == true ]]; then
     die_misuse "${GENERATED_DIR}/ does not exist: run '${SCRIPT_NAME}' once and commit the
  result. --check compares, it never writes."
   fi
-  mapfile -t DRIFTED < <(diff -rq "$GENERATED_DIR" "$STAGE" 2>&1 \
+  # Byte-compiled artefacts are not generated output. Importing a generated module once - a
+  # single test run is enough - creates __pycache__ under generated/, and an unfiltered compare
+  # then reports drift for each such directory. That is why this gate never protected the
+  # Python side: it failed for a reason unrelated to the contracts.
+  mapfile -t DRIFTED < <(diff -rq \
+      --exclude='__pycache__' --exclude='*.pyc' --exclude='.mypy_cache' \
+      "$GENERATED_DIR" "$STAGE" 2>&1 \
     | sed "s|${GENERATED_DIR}/||g; s|${STAGE}/||g" | sort)
   if [[ ${#DRIFTED[@]} -eq 0 ]]; then
     record "drift" pass "generated artefacts match the contracts"

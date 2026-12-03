@@ -81,7 +81,7 @@
     "pack_id":     { "type": "string", "minLength": 1, "maxLength": 128 },
     "tenant_id":   { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_-]+$" },
     "corpus_id":   { "type": "string", "minLength": 1, "maxLength": 64 },
-    "run_id":      { "type": "string", "format": "uuid" },
+    "run_id":      { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_-]+$" },
     "retrieved_at": { "type": "string", "format": "date-time" },
     "chunks":      { "type": "array", "maxItems": 200, "items": { "$ref": "#/$defs/scoredChunk" } },
     "assignments": { "type": "array", "maxItems": 64, "items": { "$ref": "#/$defs/sectionAssignment" } },

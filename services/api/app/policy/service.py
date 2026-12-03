@@ -11,7 +11,7 @@ from collections.abc import Iterable
 from docagent_shared import AuthorizationError, RequestContext, Role
 
 from . import audit
-from .acl import AclRecord, authorize, evaluate, may, postfilter
+from .acl import AclRecord, authorize, evaluate, may, postfilter, with_privacy_flags
 from .acl_versions import (
     ACL_DEPENDENT_NAMESPACES,
     AclCacheInvalidator,
@@ -30,6 +30,13 @@ from .quotas import (
     enforce_upload_caps,
 )
 from .tenant import TenantScope, require_scoped, scope_of
+from .usage import (
+    InMemoryUsageCounter,
+    UsageCounterPort,
+    UsageUnavailable,
+    consume_usage_quota,
+    read_usage,
+)
 
 
 def require_roles(context: RequestContext, *roles: Role) -> None:
@@ -82,22 +89,28 @@ __all__ = [
     "Action",
     "BackPressureVerdict",
     "Decision",
+    "InMemoryUsageCounter",
     "QuotaKind",
     "QuotaPolicy",
     "QuotaVerdict",
     "Role",
     "TenantScope",
+    "UsageCounterPort",
+    "UsageUnavailable",
     "admit",
     "authorize",
     "authorize_object",
     "consume_quota",
+    "consume_usage_quota",
     "enforce_run_duration",
     "enforce_upload_caps",
     "filter_results",
     "is_content_action",
     "may",
+    "read_usage",
     "require_permission",
     "require_roles",
     "require_scoped",
     "scope_of",
+    "with_privacy_flags",
 ]

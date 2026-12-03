@@ -25,8 +25,19 @@ dev = ["pytest>=8.0", "datamodel-code-generator>=0.25"]
 [tool.setuptools]
 # generated/python/ is the package body; the schemas themselves ship as package data so a
 # service can validate a payload against the same file the models were generated from.
+#
+# Every subpackage is listed explicitly. setuptools does not recurse into a package for free,
+# so listing only the root shipped api_v1 and nothing else: `import
+# docagent_contracts.schemas.claim` resolved from a source checkout and failed from an
+# installed wheel, which is the worst shape this defect could take.
 package-dir = { docagent_contracts = "generated/python" }
-packages = ["docagent_contracts"]
+packages = [
+  "docagent_contracts",
+  "docagent_contracts.queues",
+  "docagent_contracts.schemas",
+  "docagent_contracts.schemas.agents",
+  "docagent_contracts.schemas.common",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

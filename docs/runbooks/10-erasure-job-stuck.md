@@ -80,7 +80,7 @@ data it checked would itself be a leak.
    `correlation_id` from the step row. Diagnose on identifiers: `tenant_id`, `document_id`,
    `request_id`, `job_id`, `run_id`, `correlation_id`.
 4. **Run the store's own verification query** from
-   [`../../db/schema/erasure.md`](../../db/schema/erasure.md). Every query there is bound with
+   [`../../packages/db/schema/erasure.md`](../../packages/db/schema/erasure.md). Every query there is bound with
    `:tenant_id` plus the subject or document identifier and begins with `select count` — the
    `erasure_register` table refuses to store one that does not. Expected result per row: **0**.
 5. **For object storage**, the check is a HEAD per known key, counting responses that are **not**
@@ -127,7 +127,7 @@ Smallest reversible step first.
    cause is fixed ([`05-rabbitmq-dlq-triage.md`](05-rabbitmq-dlq-triage.md)). Discarding a privacy
    message hides an unproven erasure.
 6. **If a verification query is missing or cannot run, that is a P0 defect, not an operational
-   problem.** `erasure-e2e-test.sh` enumerates `db/schema/erasure.md` so an omission fails loudly;
+   problem.** `erasure-e2e-test.sh` enumerates `packages/db/schema/erasure.md` so an omission fails loudly;
    `scripts/migrate-check.sh` requires the revision id in **both** `retention.md` and
    `erasure.md`. Fix the register in a tracked change and re-run:
    ```

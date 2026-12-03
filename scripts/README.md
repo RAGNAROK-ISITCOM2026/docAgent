@@ -18,7 +18,7 @@ registry verification are all scripts, because a rule that cannot be run is not 
 
 **Does not own**
 - The thresholds the scripts assert against — `infra/README.md` and `infra/capacity/`.
-- The schema or migration content — `db/` and `db/migrations/`.
+- The schema or migration content — `db/` and `packages/db/migrations/`.
 - Dashboards and alert rules — `infra/observability/`.
 - CI workflow definitions — repository CI configuration; scripts are called from there.
 
@@ -42,8 +42,18 @@ scripts/
   # --- stack lifecycle -------------------------------------------------------
   bootstrap-local.sh            # toolchain check, .venv, locked deps, env templates (never overwrites)
   stack-up.sh                   # compose up + wait healthy; observability overlay in every render
+  ci-verify-schema-drift.sh     # live catalog vs what the chain produces on an empty database,
+                                #   plus cluster role/membership state vs what the chain
+                                #   declares. The only gate that sees a migration edited in
+                                #   place (a kept revision id means `alembic current` cannot)
+                                #   or a role made by hand outside any migration. Also asserts
+                                #   the connecting role is not a superuser - without that, a
+                                #   leak test passes against a database with no policies.
   dev-stack.sh                  # WORKSTATION only: data services + identity edge as plain
                                 #   containers, then migrations. Not compose, not the VPS.
+                                #   Labels them com.docker.compose.project=docagent so
+                                #   vps-capacity-probe.sh can sample them; a container
+                                #   created before that label existed is invisible to it.
   stack-down.sh                 # volumes preserved unless --purge --yes --target; production refused
   deploy-stack.sh               # pull by digest, up -d, wait healthy, smoke
   rollback-stack.sh             # restore the previous digest set and re-verify
@@ -57,7 +67,7 @@ scripts/
   # --- privacy and isolation gates (P0, fail closed) -------------------------
   log-leak-test.sh              # 6 canary classes over 12 sinks; reports field paths, never values
   tenant-leak-test.sh           # 44 cross-tenant attacks over 8 surfaces
-  erasure-e2e-test.sh           # 15 stores, cross-checked against db/schema/erasure.md
+  erasure-e2e-test.sh           # 15 stores, cross-checked against packages/db/schema/erasure.md
   # --- capacity and performance ---------------------------------------------
   vps-capacity-probe.sh         # per-unit RSS/CPU/disk; asserts the >= 1 GB free-RAM floor
   queue-backpressure-probe.sh   # refusal is the pass condition, not acceptance
@@ -185,5 +195,5 @@ Benchmark, probe and drill scripts append a dated record to the relevant log
 - [`../infra/observability/README.md`](../infra/observability/README.md) — log allowlist and the leak test
 - [`../infra/backup/README.md`](../infra/backup/README.md) — backup scope and restore drill procedure
 - [`../db/README.md`](../db/README.md) — isolation strategy the leak test proves
-- [`../db/migrations/README.md`](../db/migrations/README.md) — migration helpers and gates
+- [`../packages/db/migrations/README.md`](../packages/db/migrations/README.md) — migration helpers and gates
 - Spec: 10 (log-leak test), 11 (capacity policy), 13 (metrics), 14 (Definition of Done)

@@ -15,10 +15,10 @@ ARG BASE_DIGEST
 # the build, not silently label the image with a placeholder.
 
 # ---------------------------------------------------------------- builder ----
-# pins.lock: python-toolchain -- TODO(pin)
+# pins.lock: python-toolchain
 FROM python:3.12.8-bookworm@sha256:68ca65265c466f4b64f8ddab669e13bcba8d4ba77ec4c26658d36f2b9d1b1cad AS builder
 
-# pins.lock: uv -- TODO(pin)
+# pins.lock: uv
 COPY --from=ghcr.io/astral-sh/uv:0.5.14@sha256:f0786ad49e2e684c18d38697facb229f538a6f5e374c56f54125aabe7d14b3f7 /uv /usr/local/bin/uv
 
 ARG SOURCE_DATE_EPOCH
@@ -33,7 +33,15 @@ WORKDIR /src/services/worker-agent
 
 COPY services/worker-agent/pyproject.toml services/worker-agent/uv.lock /src/services/worker-agent/
 COPY services/shared/pyproject.toml /src/services/shared/
-RUN uv sync --frozen --no-dev --no-install-project
+# --no-install-package docagent-shared is required, not an optimisation. `--no-install-project`
+# skips the ROOT project only; `docagent-shared` is a [tool.uv.sources] path dependency, so uv
+# still tries to build its wheel here -- and its pyproject declares
+# `[tool.setuptools] packages = ["docagent_shared"]`, a directory this layer has deliberately
+# not copied yet, so the build dies with
+#   error: package directory 'docagent_shared' does not exist
+# Excluding it keeps this layer to third-party wheels, which is what makes it survive an
+# application-code change; the sync below installs shared and the unit once sources are present.
+RUN uv sync --frozen --no-dev --no-install-project --no-install-package docagent-shared
 
 COPY services/shared /src/services/shared
 COPY services/worker-agent /src/services/worker-agent

@@ -149,8 +149,76 @@ const DYNAMIC_KEYS: Record<string, readonly string[]> = {
   "run.state.": [
     "accepted", "planning", "running", "awaiting_review", "completed", "failed", "cancelled",
   ],
+  // JOB_STATE_VALUES. The Review Queue renders a job state beside a run state, and the two are
+  // different enums: a succeeded job can still own a run that awaits a decision.
+  "job.state.": [
+    "queued", "held", "running", "succeeded", "failed", "cancelled", "dead_lettered",
+  ],
+  // PROVIDER_MODE_VALUES, interpolated by the activation form's radio group.
+  "admin.providers.mode.": ["A_local", "B_tenant_provider", "C_platform_key"],
+  // The two reasons an export artefact is absent, interpolated by `ExportArtifact`. Neither is
+  // an error: 404 is "not written yet" and 409 is "still rendering".
+  "review.artifact.pending.": ["title", "body"],
+  "review.artifact.rendering.": ["title", "body"],
   "run.step.": ["pending", "running", "finished", "failed"],
   "run.stream.": ["connecting", "live", "reconnecting", "closed"],
+  // `BaselineState` in lib/evaluation/baselines.ts, interpolated twice per state by the
+  // Evaluation Dashboard: once for the word, once for the one-line gloss beside the count. An
+  // untranslated state would render as `evaluation.state.unmeasured` on the one surface whose
+  // entire purpose is to say `unmeasured` legibly.
+  "evaluation.state.": ["measured", "unmeasured", "unverified", "unstated"],
+  "evaluation.state.measured": [".what"],
+  "evaluation.state.unmeasured": [".what"],
+  "evaluation.state.unverified": [".what"],
+  "evaluation.state.unstated": [".what"],
+  // `FAMILIES`: the group headings over the registry tables.
+  "evaluation.family.": ["ocr", "rag", "agent", "platform", "gate"],
+  // The four panels spec 12 names for that surface, plus the row that says a panel has no file.
+  "evaluation.panels.": ["ocr", "retrieval", "faithfulness", "cost", "noFile"],
+  // `BaselineRegistry`'s two unreadable reasons. Distinct messages on purpose: "the files are
+  // not here" must not render as "nothing was measured".
+  "evaluation.unreadable.": ["title", "not_found", "not_readable"],
+
+  // ---- Audit Center. Every family below is interpolated from a contract enum, and the enums
+  // live in `schemas/finding.json`, which `openapi/api-v1.yaml` does not reference — so
+  // `tests/contracts-drift.test.ts` cannot see them and `tests/audit-contracts.test.ts` reads
+  // them off the schema file instead. These entries keep the *catalogues* in step with the same
+  // vocabulary, so a finding type nobody translated cannot reach a reviewer as a bare key.
+  "audit.severity.": ["info", "low", "medium", "high", "critical"],
+  "audit.status.": ["open", "acknowledged", "resolved", "dismissed", "false_positive"],
+  "audit.type.": [
+    "contradiction", "unsupported_statement", "missing_mandatory_field", "inconsistent_amount",
+    "inconsistent_date", "expired_validity", "duplicate_clause", "unsigned_document",
+    "illegible_page", "outdated_reference", "incomplete_procedure", "policy_violation",
+    "formatting_defect", "other",
+  ],
+  "audit.detectedBy.": ["auditor", "verifier", "analyzer", "human", "rule"],
+  // `audit.unpublished.*`: the disclosure shown while the endpoint is absent from the contract.
+  // It must never degrade to `error.not_found`, which would read as "this run has no findings".
+  "audit.unpublished.": ["title", "body", "built"],
+
+  // ---- Analysis Center. `Claim.support` is the load-bearing one: an inferred claim may never
+  // be rendered as extracted, so all three words have to exist in all three locales.
+  "analysis.support.": ["extracted", "inferred", "missing"],
+  "analysis.verification.": [
+    "unverified", "supported", "partial", "unsupported", "contradicted",
+  ],
+  "analysis.missing.": [
+    "not_present", "illegible", "page_needs_review", "out_of_scope", "retrieval_empty",
+    "access_denied", "unstated",
+  ],
+  "analysis.producedBy.": ["analyzer", "auditor", "editor", "verifier", "structurer", "human"],
+  // `CLAIM_GROUPS` in lib/analysis/claims.ts. Each group needs a heading AND a lead, because the
+  // lead is what says how the group was derived — without it a reader cannot tell that "Dates"
+  // means "claims whose value is shaped like a date" rather than a field the API returned.
+  "analysis.group.": ["missing", "date", "amount", "entity", "flag", "statement"],
+  "analysis.group.missing": [".lead"],
+  "analysis.group.date": [".lead"],
+  "analysis.group.amount": [".lead"],
+  "analysis.group.entity": [".lead"],
+  "analysis.group.flag": [".lead"],
+  "analysis.group.statement": [".lead"],
+  "analysis.unpublished.": ["title", "body", "built"],
 };
 
 test("every dynamic key family resolves for every enum value, in both locales", () => {

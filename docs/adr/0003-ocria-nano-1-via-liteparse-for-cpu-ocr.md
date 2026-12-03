@@ -98,8 +98,8 @@ The stores this decision writes to are already covered: OCR artefacts and render
 VersityGW and Document IR in PostgreSQL both follow the document's retention period and are listed in
 the erasure table, including the rule that worker temporary files are destroyed at the end of a job
 (*"Workers — fichiers temporaires détruits en fin de job"*). See
-[`../../db/schema/retention.md`](../../db/schema/retention.md) and
-[`../../db/schema/erasure.md`](../../db/schema/erasure.md).
+[`../../packages/db/schema/retention.md`](../../packages/db/schema/retention.md) and
+[`../../packages/db/schema/erasure.md`](../../packages/db/schema/erasure.md).
 
 Two fail-closed rules from section 03 are compliance controls, not quality controls, and this ADR
 depends on both: a document whose antivirus scan cannot be performed **stays in quarantine**, and a
@@ -110,7 +110,7 @@ The evaluation corpora are themselves a compliance surface. Section 13 requires 
 genuinely anonymised documents, and forbids reusing a tenant's documents for evaluation without a
 written instruction and a legal basis; the datasets live under
 [`../../evaluation/datasets/`](../../evaluation/datasets/) and the synthetic fixtures under
-[`../../db/fixtures/synthetic/`](../../db/fixtures/synthetic/).
+[`../../packages/db/fixtures/synthetic/`](../../packages/db/fixtures/synthetic/).
 
 ## Verification
 

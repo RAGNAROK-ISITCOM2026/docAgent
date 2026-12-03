@@ -194,7 +194,9 @@ def retrieve_evidence(
 
     outcome = partial(reason_key=REASON_TRUNCATED) if truncated else success()
     output = RetrieverOutput(pack=pack, retrieval=stats, outcome=outcome)
-    log.info("agent.retriever_done", **run.log_fields(), **output.log_fields())
+    # Merged, not double-splatted: both projections carry `corpus_id` (the caller's scope and the
+    # pack's own), and passing them as two keyword sets would be a duplicate argument.
+    log.info("agent.retriever_done", **(run.log_fields() | output.log_fields()))
     return output
 
 

@@ -13,11 +13,35 @@ license = { text = "Proprietary" }
 # the rules below stay testable — and enforceable — without a web framework installed.
 dependencies = [
   "docagent-shared",
+  # The generated queue/API models. `core/broker.py` validates every outbound message against
+  # the model for its routing key, so the bus guard derives from the contract instead of
+  # restating it — which is what let the two drift until no contract-shaped message could be
+  # published at all. A main dependency, not an extra: a publish that cannot be validated must
+  # not happen, so there is no configuration in which the API runs without this.
+  "docagent-contracts",
   "pydantic>=2.7",
 ]
 
 [project.optional-dependencies]
 http = ["fastapi>=0.115", "uvicorn[standard]>=0.30", "python-multipart>=0.0.9"]
+# The composition root's I/O clients, deliberately an extra rather than a main dependency and for
+# the same reason `http` is one: the rules this unit owns (policy, caps, SSRF, the log allowlist,
+# the quarantine gate, idempotency) must stay checkable and testable with pydantic alone. Each of
+# these is imported inside the function that constructs its adapter, never at module scope, so
+# `app.factory.create_app()` builds and the domain suite runs with none of them installed — while
+# `wire()` fails closed (`missing_driver`) if a deployment forgets them. Install `.[http,adapters]`.
+adapters = ["asyncpg>=0.30", "aio-pika>=9.4", "redis>=5.0"]
+# Requested by teammate G: `infra/compose/compose.yaml` runs the api image as a one-shot
+# `migrations` unit with `alembic upgrade head`, and alembic was declared nowhere, so that
+# container could never start. Its own extra rather than a main dependency because the running
+# API never imports it — only the migration job does.
+migrations = ["alembic>=1.13"]
+# Requested by teammate B (handoff B-13) for `privacy.key_custody.AesGcmKeyCustody`. An extra,
+# not a main dependency, and for the reason B asked: it is imported lazily inside `seal`/`unseal`
+# so the privacy rules stay importable and the whole suite stays runnable with no crypto library
+# present. A deployment that provisions a KEK installs this; one that uses only secret-manager
+# references does not need it.
+crypto = ["cryptography>=45"]
 dev = ["pytest>=8.0"]
 
 [dependency-groups]
@@ -25,6 +49,7 @@ dev = ["pytest>=8.0"]
 
 [tool.uv.sources]
 docagent-shared = { path = "../shared" }
+docagent-contracts = { path = "../../packages/contracts" }
 
 [tool.setuptools.packages.find]
 where = ["."]

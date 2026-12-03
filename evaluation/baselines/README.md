@@ -47,7 +47,15 @@ evaluation/baselines/
   agent-human-override-rate.md
   structure-selection.md               # the one suite that has produced figures
   unit-coverage.md                     # read by scripts/test-unit.sh
+  gate-inter-tenant.md                 # the three non-functional release gates
+  gate-log-leak.md
+  gate-erasure-e2e.md
 ```
+
+The three `gate-*.md` files record a **verdict**, not a number, and they carry one extra value the
+metric files do not need: `unverified by execution`. That is deliberately distinct from both
+"passes" and "fails" — a gate that could not run has told you nothing, and the three states must
+never collapse into two.
 
 Still to come, one file each when the metric exists: critical-field exact match, table structure,
 schema validity, task completion, latency, token usage, provider errors, fallback rate, cost per
@@ -91,35 +99,56 @@ read as**, and **what would make it measurable**.
 
 - [x] One file per metric for the OCR, RAG and agentic families built in this change.
 - [x] `structure-selection.md`, recording that figures exist but are not a baseline.
-- [x] `unit-coverage.md`, with the floor explicitly unset and the reason written down.
-- [ ] Record an OCR baseline — blocked: no OCR run has been scored.
+- [x] `unit-coverage.md` — **floor now DECLARED at 91**, measured per package 2026-12-03, with
+      the provenance and the `--cov=.` caveat written down. `scripts/test-unit.sh` exits 0.
+- [ ] Record an OCR baseline — blocked: no OCR run has been scored. Also blocked upstream: this
+      host has no `fra` or `ara` Tesseract language pack and no OCRia-nano-1 artefact.
 - [ ] Record a RAG baseline — blocked: nothing retrieves yet.
 - [ ] Record agent baselines — blocked: no trace store.
-- [ ] Record `structure-selection` — blocked: the modules under test are uncommitted, so there is
-      no commit to pin.
-- [ ] Set the coverage floor — blocked: `pytest-cov` is not installed and no coverage figure has
-      ever been produced.
-- [ ] Regression thresholds, once there are baselines to regress from.
+- [x] Record `structure-selection` — **recorded 2026-12-03**. The previous blocker ("the modules
+      under test are uncommitted") was checked and is false: all seven files on the suite's import
+      path are committed and unmodified at `e6a6203`.
+- [x] Record the three non-functional gates — recorded as verdicts, and two of the three are
+      `unverified by execution`. See the three `gate-*.md` files.
+- [ ] Regression thresholds, once there are baselines to regress from. `structure-selection` has
+      a baseline and still has **no threshold**, on purpose: its domain labels have one annotator
+      and no agreement figure, and n = 3 for some intents.
 
 ### Measured
 
 | file | current baseline |
 | --- | --- |
-| all 15 metric files | `unmeasured` |
-| `unit-coverage.md` | floor deliberately unset |
+| all 14 OCR / RAG / agent metric files | `unmeasured` |
+| `structure-selection.md` | **`intent_accuracy = 0.9333`** (n = 45), config `4cae6cc38f81f0fc`, commit `e6a6203` |
+| `unit-coverage.md` | **floor 91**, lowest package `db` at 91.99% |
+| `gate-log-leak.md` | matcher verified (6 canary classes); **platform unverified by execution** |
+| `gate-inter-tenant.md` | **unverified by execution** — 0 of 44 attacks attempted |
+| `gate-erasure-e2e.md` | **unverified by execution** — 0 of 15 stores proven |
 
-The only figures produced anywhere in `evaluation/` are: the `structure-selection` measurement of
-2026-12-02 (recorded in `../harness/structure_selection/README.md` §6, not a baseline because the
-code under test is uncommitted), and the three harness self-test runs of 2026-12-02 over
-**fabricated** fixture files, recorded in each suite's README §4 as evidence of the harness's own
-arithmetic. Neither category is a baseline, and neither appears as a value in this folder.
+Measured on 2026-12-03 by teammate H: the `structure-selection` figures (re-run against the
+current code, reproducing `../harness/structure_selection/README.md` §6 to the digit on a
+different interpreter), the per-package coverage table, and the three gate verdicts.
+
+The 14 remaining `unmeasured` values are the accurate state of the project. The three harness
+self-test runs recorded in each suite's README §4 describe **fabricated** fixture files and are
+evidence of the harness's own arithmetic, not of DocAgent — they are not baselines and do not
+appear as a value here.
 
 ### Unmeasured — do not infer these
 
 - **Any quality claim about DocAgent.** Fifteen files reading `unmeasured` is the accurate state
   of the project, not a gap in this folder.
-- **That a gate is protecting anything.** `../harness/gates/` does not exist; nothing in CI reads
-  these files except `scripts/test-unit.sh`, which currently reports a missing prerequisite.
+- **That a gate is protecting anything.** `../harness/gates/` does not exist. `scripts/test-unit.sh`
+  is the ONLY consumer of this folder, and it now reads a declared floor and passes. No CI job
+  reads any other file here, so a regression in `structure-selection` would be noticed by a human
+  or not at all.
+- **That the two `unverified by execution` gates are close to passing.** Both are blocked by a
+  defect in the gate scripts themselves (they look for `packages/contracts/openapi.yaml`; the
+  document is at `packages/contracts/openapi/api-v1.yaml`), so neither can return 0 even against a
+  complete environment. The inter-tenant gate's contract drift guard has therefore never run.
+- **That the coverage floor is a statement about shipped code.** It is a floor on
+  `pytest --cov=.`, which includes the test files. Source-scoped, the weakest package is
+  `services/worker-ocr` at 88%. See `unit-coverage.md`.
 - **That the harness self-test figures are performance numbers.** They describe hand-written
   fixture files.
 

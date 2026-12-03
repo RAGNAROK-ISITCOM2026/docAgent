@@ -6,7 +6,7 @@ import { AppNav } from "@/components/AppNav";
 import { BrandMark } from "@/components/BrandMark";
 import { LocaleSwitch } from "@/components/LocaleSwitch";
 import { ThemeSwitch } from "@/components/ThemeSwitch";
-import { serverSession } from "@/lib/bff/server";
+import { serverSession, serverViewer } from "@/lib/bff/server";
 import { i18n } from "@/lib/i18n";
 import { DEFAULT_THEME, THEME_COOKIE, isTheme } from "@/lib/theme";
 
@@ -25,10 +25,26 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   // than improvising one: the app still issues no credential and grants nothing.
   if (session === null) redirect("/login");
 
-  const nav = [
+  // Affordance only. A hidden link is a courtesy, never a control: the BFF and the API both
+  // re-decide, and `/admin` itself renders a refusal rather than relying on this.
+  const viewer = await serverViewer();
+
+  const nav: {
+    href: string;
+    label: string;
+    icon: "workspace" | "review" | "admin" | "privacy" | "evaluation";
+  }[] = [
     { href: "/workspace", label: t("app.nav.workspace"), icon: "workspace" },
+    { href: "/review", label: t("app.nav.review"), icon: "review" },
+    // Ungated, unlike /admin: the Evaluation Dashboard reads `evaluation/baselines/*.md`, which
+    // are this repository's own quality records. No tenant content, no document and no personal
+    // data passes through it, so there is no affordance to withhold.
+    { href: "/evaluation", label: t("app.nav.evaluation"), icon: "evaluation" },
+    ...(viewer?.can.admin === true
+      ? [{ href: "/admin", label: t("app.nav.admin"), icon: "admin" as const }]
+      : []),
     { href: "/privacy", label: t("app.nav.privacy"), icon: "privacy" },
-  ] as const;
+  ];
 
   return (
     <div className="app-shell app-shell--workbench">

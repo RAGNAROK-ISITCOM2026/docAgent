@@ -21,7 +21,7 @@
   "properties": {
     "manifest_id":      { "type": "string", "minLength": 1, "maxLength": 64 },
     "tenant_id":        { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_-]+$" },
-    "run_id":           { "type": "string", "format": "uuid" },
+    "run_id":           { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_-]+$" },
     "contract_version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$", "description": "packages/contracts VERSION the result was validated against, so an old export stays interpretable." },
     "format":           { "type": "string", "enum": ["pdf", "docx", "json", "csv"] },
     "artifact_ref":     { "type": "string", "minLength": 1, "maxLength": 512, "description": "Object storage key. Never a presigned URL: a URL stored in a manifest is a credential stored in a manifest." },

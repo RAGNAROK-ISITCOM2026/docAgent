@@ -1,8 +1,12 @@
 """export: deterministic, fully cited report rendering and the four artifact renderers.
 
-Library mode: no process, no network, no storage client. `render_report` builds the cited report,
-`build_export_document` proves ACL and citation resolvability, the four renderers turn that into
-bytes, and `build_manifest` records what was exported.
+`render_report` builds the cited report, `build_export_document` proves ACL and citation
+resolvability, the four renderers turn that into bytes, and `build_manifest` records what was
+exported. `jobs.ExportJobWorker` is the `export.jobs` consumer that runs those four in the only
+safe order and is idempotent on `export_id`.
+
+Still no network and no storage client of its own: the consumer reaches the stored result and the
+artifact store through injected ports, so this package opens no socket.
 """
 
 from __future__ import annotations
@@ -23,6 +27,18 @@ from .errors import (
     ExportError,
     ExportForbiddenError,
     RendererUnavailableError,
+)
+from .jobs import (
+    ArtifactSinkPort,
+    ExportJob,
+    ExportJobError,
+    ExportJobWorker,
+    ExportLedgerPort,
+    ExportOutcome,
+    ExportResult,
+    ExportResultPort,
+    ExportSettings,
+    renderer_for,
 )
 from .manifest import (
     ArtifactRecord,
@@ -68,6 +84,7 @@ __all__ = [
     "NO_EVIDENCE_BODY_KEY",
     "PARTIAL_EVIDENCE_BODY_KEY",
     "ArtifactRecord",
+    "ArtifactSinkPort",
     "CitationResolutionError",
     "EmbeddedFontPdfEngine",
     "ExportAclPort",
@@ -77,10 +94,18 @@ __all__ = [
     "ExportError",
     "ExportForbiddenError",
     "ExportFormat",
+    "ExportJob",
+    "ExportJobError",
+    "ExportJobWorker",
+    "ExportLedgerPort",
     "ExportLimits",
     "ExportManifest",
+    "ExportOutcome",
     "ExportPermission",
+    "ExportResult",
+    "ExportResultPort",
     "ExportSection",
+    "ExportSettings",
     "LatinPdfEngine",
     "PdfEnginePort",
     "RenderedArtifact",
@@ -107,4 +132,5 @@ __all__ = [
     "render_json",
     "render_pdf",
     "render_report",
+    "renderer_for",
 ]

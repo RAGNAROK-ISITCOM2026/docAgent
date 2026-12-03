@@ -83,8 +83,8 @@ show, per tenant:
 
 | Evidence | Where it comes from | Exists today? |
 |---|---|---|
-| The retention policy in force, with durations and no unlimited value | `retention_policies` (`db/migrations/versions/0005_retention.py`) | table exists; **no code writes or reads it** |
-| The erasure register and its verification results | `erasure_register` (`db/migrations/versions/0004_rights.py`) | table exists; **no code writes it** |
+| The retention policy in force, with durations and no unlimited value | `retention_policies` (`packages/db/migrations/versions/0005_retention.py`) | table exists; **no code writes or reads it** |
+| The erasure register and its verification results | `erasure_register` (`packages/db/migrations/versions/0004_rights.py`) | table exists; **no code writes it** |
 | The rights requests and their deadlines | `rights_requests` | table exists; **no repository implementation exists** |
 | Which provider was activated, in which region, with what retention | `services/api/app/llm/` activation records | activation model exists |
 | That logs contain no content | `services/api/app/core/logging/allowlist.py` plus the log-leak test | allowlist and tests exist |

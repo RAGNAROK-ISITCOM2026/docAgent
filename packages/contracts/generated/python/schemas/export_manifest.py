@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 from enum import StrEnum
-from uuid import UUID
 
 from pydantic import (
     AwareDatetime,
@@ -92,7 +91,7 @@ class ExportManifest(BaseModel):
     )
     manifest_id: constr(min_length=1, max_length=64)
     tenant_id: constr(pattern=r"^[A-Za-z0-9_-]+$", min_length=1, max_length=64)
-    run_id: UUID
+    run_id: constr(pattern=r"^[A-Za-z0-9_-]+$", min_length=1, max_length=64)
     contract_version: constr(pattern=r"^[0-9]+\.[0-9]+\.[0-9]+$") = Field(
         ...,
         description="packages/contracts VERSION the result was validated against, so an old export stays interpretable.",

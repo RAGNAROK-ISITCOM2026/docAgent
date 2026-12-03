@@ -85,8 +85,8 @@ Read-only and ordered. Nothing is enabled before every item in step 4 is recorde
    | **Encryption in transit and at rest** | the transfer record |
    | **Restricted and reviewed access** | the access list |
    | **Proven erasure** — a demonstrated, evidenced deletion procedure, **not a vendor claim** | the erasure register row |
-   | Retention row for the new store | `db/schema/retention.md` |
-   | Erasure row + verification query for the new store | `db/schema/erasure.md` |
+   | Retention row for the new store | `packages/db/schema/retention.md` |
+   | Erasure row + verification query for the new store | `packages/db/schema/erasure.md` |
    | DPIA screening updated | `docs/compliance/12-dpia-screening.md` |
    | Tenants informed **before** the sub-processor change | `docs/compliance/07-subprocessors.md` |
 
@@ -146,8 +146,8 @@ Smallest reversible step first.
    collection, write points, delete them filtered by `tenant_id` + `document_id` — **real point
    deletion, never a soft flag** — and confirm a filtered count of 0. Keep that evidence; it is the
    "proven erasure" item, and a vendor claim does not substitute for it.
-3. **Add the store rows in the same change**: `db/schema/retention.md` and
-   `db/schema/erasure.md`, with a verification query that begins `select count` / a filtered point
+3. **Add the store rows in the same change**: `packages/db/schema/retention.md` and
+   `packages/db/schema/erasure.md`, with a verification query that begins `select count` / a filtered point
    count. `scripts/migrate-check.sh` requires the revision id in both files, and
    `scripts/erasure-e2e-test.sh` enumerates the register so an omission fails loudly.
    ```

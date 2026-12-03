@@ -33,11 +33,14 @@ validation, antivirus or sensitivity declaration never leaves quarantine.
 documents/
   __init__.py
   router.py                # /api/v1/documents, /uploads, /versions, /tags, /favourites
+  corpora.py               # /api/v1/admin/corpora: the corpus -> document-type mapping
+                           #   the legal-basis gate resolves through (tenant_admin)
   schemas.py               # Pydantic request/response models, no bare dicts
   models.py                # SQLAlchemy mappings: documents, document_versions, tags
   uploads.py               # upload session lifecycle, expiry, resumable parts
   validation.py            # extension vs real MIME, size, page count, checksum
-  antivirus.py             # scanner client; unavailable scanner => stay in quarantine
+  antivirus.py             # Scanner + StreamScanner ports, ClamdScanner, scan_upload
+                           #   no scanner / slow / unparseable => UNAVAILABLE => quarantine
   quarantine.py            # state machine: quarantined -> accepted | rejected | blocked
   sensitivity.py           # Standard | Personal | Sensitive; unknown => Sensitive
   classification.py        # document type, language, corpus assignment
@@ -90,15 +93,54 @@ Provenance reference, for illustration only:
 > (timeout => unavailable), `versions.py` (hash, version chain, provenance, object keys),
 > `service.py` (404-not-403 read, tenant-scoped list post-filter).
 >
-> Corrections to the previous status block: `router.py` is written but imported by **no test**,
-> and `POST /documents` does **not** publish an OCR job — it returns a fabricated `job_id`
-> (`router.py:81`) and never calls `../jobs`. `GateResult.may_publish_ocr_job` is therefore proven
-> as a predicate while no code path acts on it.
+> **Corrections to the previous status block (wave 1) — all three gaps it named are closed.**
 >
-> Not implemented at all: `models.py`, the upload-session table with its TTL and cleanup (there is
-> no `POST /documents/uploads` route, despite the endpoint table in `../../README.md`), OCR status
-> projection, and freeze support — `DocumentState` has no frozen state, so a restriction request
-> cannot yet stop LLM, RAG and export at the document level.
+> `POST /documents` now does the whole job. It scans the bytes, gates them, persists the document
+> row and its first version through `DocumentRepository.insert`, creates a real job row through
+> `../jobs`, publishes `ocr.extract`, and returns **that** job's id. The fabricated
+> `job_id=f"job-{uuid4().hex}"` is gone. `GateResult.may_publish_ocr_job` is now read: when it is
+> False the job row is still written (PostgreSQL is the source of truth and the row is the durable
+> intent) but nothing is published, and `job.held` records the gate's reason code.
+>
+> `antivirus.py` had **zero callers** and the route hardcoded `verdict=AntivirusVerdict.PENDING`,
+> so the fail-closed rule was a tested predicate nothing consulted. `scan_upload` is now called
+> before the gate, and a `ClamdScanner` speaks clamd's `zINSTREAM` (the upload is in memory and
+> already capped, so no partially stored document exists if the verdict refuses it) and `zSCAN`
+> (for an object already in the bucket). **An absent scanner is `UNAVAILABLE`**, which quarantines
+> and raises the operational alert — there is no configuration that makes an unscanned document
+> acceptable.
+>
+> `legal_basis_present=bool(legal_basis_ref)` let a caller establish their own legal basis by
+> sending any string. It now calls `../privacy/service.legal_basis_present`, so the answer comes
+> from the register. One caveat worth stating: the register is keyed by *document type* and the
+> upload form has no `document_type` field, so the corpus id stands in for it. A corpus with no
+> registered basis answers False and the document stays quarantined — the fail-closed direction —
+> but a `document_type` field (an OpenAPI change) or a corpus→type register is the real answer.
+>
+> An open art. 18/21 restriction now reaches the predicate: `read_document` and `list_versions`
+> take a `rights_repository` and pass the record through `policy.acl.with_privacy_flags` before
+> `evaluate`, which is what makes steps 3a/3b of the predicate reachable at all. A register that
+> cannot answer refuses the read (`restriction_unavailable`) rather than evaluating without the
+> overlay.
+>
+> **The configuration path exists.** `corpora.py` is the `tenant_admin` surface over B's
+> `CorpusDocumentTypeRepository`, and without it the legal-basis gate was unreachable in the
+> other direction: an unmapped corpus blocks, nothing could map a corpus, so no document could
+> be accepted at all. It grants nothing — a corpus with a document type still uploads nothing
+> until a legal basis is registered for that type, is active and covers the purpose. Deactivating
+> keeps the row, because "never configured" and "configured, then stopped" are different facts
+> and only the second has an audit trail worth keeping.
+>
+> `assert_sources_readable` is also here, and belongs here: it is the download-time half of the
+> export rule, and it is `read_document` applied to each source an artefact records rather than a
+> second implementation of the ACL.
+>
+> Still not implemented: `models.py` and the PostgreSQL repository (blocked on migrations — the
+> `documents` table has no `corpus_id`, no ACL relation, a `NOT NULL original_filename` this plane
+> deliberately never keeps, and a `uuid` id column that cannot hold an ADR-0019 opaque id), the
+> upload-session table with its TTL and cleanup (there is still no `POST /documents/uploads`
+> route), and freeze support as a `DocumentState` — the *flag* now works through the ACL overlay,
+> but the state machine still has no frozen state. `router.py` is still imported by no test.
 
 ### P0
 - [ ] Upload session table with hard expiry (`DOCUMENTS_UPLOAD_SESSION_TTL`) and cleanup job.
@@ -119,8 +161,15 @@ Provenance reference, for illustration only:
       citation that cannot be resolved to `(version, hash, page, block)` is a hard error.
 - [x] S3 key layout with `tenant_id` as the first segment; reject any key the tenant scope cannot
       produce.
-- [ ] Publish the OCR job only after the document leaves quarantine.
-- [ ] Freeze support: a frozen document refuses LLM, RAG and export (restriction/objection).
+- [x] Publish the OCR job only after the document leaves quarantine. *(the job ROW is always
+      written — it is the durable intent — and `create_job(publish=...)` is what decides whether
+      the broker sees it. A held job logs `job.held` with the gate's reason code.)*
+- [x] Persist the document and its first version on upload, then re-read the row under the
+      caller's tenant filter: a write that is not visible to its own tenant fails the request
+      (`write_not_scoped`) instead of returning an id nobody can read.
+- [~] Freeze support: a frozen document refuses LLM, RAG and export (restriction/objection).
+      *(the ACL overlay is wired and `FROZEN_DOCUMENT_FORBIDDEN` is enforced; `DocumentState` has
+      no frozen state of its own, so the freeze is an ACL fact rather than a document state.)*
 
 ### P1
 - [ ] OCR status projection including `needs_review` pages surfaced in the library.

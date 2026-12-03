@@ -12,12 +12,12 @@ SCRIPT_VERSION="1"
 REPO_ROOT=""
 JSON_OUTPUT=false
 OFFLINE=false
-MIGRATIONS_DIR="db/migrations"
-SCHEMA_DIR="db/schema"
+MIGRATIONS_DIR="packages/db/migrations"
+SCHEMA_DIR="packages/db/schema"
 TIMEOUT_SECONDS="${MIGRATE_CHECK_TIMEOUT_SECONDS:-60}"
 CONNECT_ATTEMPTS=3
 
-# Labels every migration docstring must carry (db/migrations/README.md section 3).
+# Labels every migration docstring must carry (packages/db/migrations/README.md section 3).
 REQUIRED_LABELS=(
   'Purpose:'
   'Tables and columns:'
@@ -52,8 +52,8 @@ Options:
   --json             Emit a machine-readable result on stdout (progress goes to stderr).
   --offline          Skip the pending-revision listing, which needs the database.
                      The static gates still run and still fail the script.
-  --migrations-dir D Migration root (default: db/migrations).
-  --schema-dir D     Schema documentation root (default: db/schema).
+  --migrations-dir D Migration root (default: packages/db/migrations).
+  --schema-dir D     Schema documentation root (default: packages/db/schema).
   --repo-root DIR    Repository root (default: the parent of scripts/).
 
 Gates enforced
@@ -61,18 +61,18 @@ Gates enforced
                           to resolve; this script never auto-merges.
   2. chain integrity    - every down_revision resolves, no duplicate revision id, one root.
   3. naming             - NNNN_snake_case_summary.py, zero-padded, unique, no gap from 0001.
-  4. declarations       - every label from db/migrations/README.md section 3 is present.
+  4. declarations       - every label from packages/db/migrations/README.md section 3 is present.
   5. isolation proof    - the 'Tenant isolation:' declaration is filled in.
   6. no open TODO       - no unresolved TODO(...) marker survives in a migration, in
                           particular TODO(retention) and TODO(erasure).
   7. privacy gate       - a migration touching a personal-data column must declare
                           'Personal data: YES', carry filled Retention and Erasure
                           declarations, and be cited by revision id in
-                          db/schema/retention.md AND db/schema/erasure.md.
+                          packages/db/schema/retention.md AND packages/db/schema/erasure.md.
   8. pending            - lists the revisions not yet applied to the target database.
 
-The retention/erasure citation convention: each entry in db/schema/retention.md and
-db/schema/erasure.md names the revision id that introduced the column, e.g. "0007_contacts".
+The retention/erasure citation convention: each entry in packages/db/schema/retention.md and
+packages/db/schema/erasure.md names the revision id that introduced the column, e.g. "0007_contacts".
 That citation is what proves the Definition of Done rule "same change" mechanically.
 
 Inputs (names only; no value is ever printed)
@@ -83,7 +83,7 @@ Exit codes
   0  every gate passed (and pending revisions were listed, or --offline was requested)
   1  a gate failed
   2  misuse, or a prerequisite is missing: no alembic.ini, no env.py, no versions/
-     directory, no migration at all, no db/schema/retention.md + erasure.md, or no
+     directory, no migration at all, no packages/db/schema/retention.md + erasure.md, or no
      alembic executable. "Nothing to check" is a missing prerequisite, never a pass.
   3  the database is unreachable through DATABASE_URL
 
@@ -377,7 +377,7 @@ ${todo_lines[*]}"
   isolation="${isolation%%Rollback plan:*}"
   if [[ -z "${isolation//[[:space:]]/}" || "$isolation" == "$body" ]]; then
     record "isolation[${base}]" fail "the 'Tenant isolation:' declaration is empty; a new table
- with no isolation statement is rejected (db/migrations/README.md section 5)"
+ with no isolation statement is rejected (packages/db/migrations/README.md section 5)"
   elif [[ "$isolation" == *'TODO('* ]]; then
     record "isolation[${base}]" fail "the tenant-isolation proof still holds a TODO marker"
   else

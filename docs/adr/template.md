@@ -62,8 +62,8 @@ test or runbook that watches it.
 Retention, erasure, sub-processors, international transfers, DPIA screening. If the decision adds
 a store, that store must appear in the retention and erasure tables in the same change
 ([`../../services/api/app/privacy/retention.py`](../../services/api/app/privacy/retention.py),
-[`../../db/schema/retention.md`](../../db/schema/retention.md),
-[`../../db/schema/erasure.md`](../../db/schema/erasure.md)). If it moves data off the VPS, say so
+[`../../packages/db/schema/retention.md`](../../packages/db/schema/retention.md),
+[`../../packages/db/schema/erasure.md`](../../packages/db/schema/erasure.md)). If it moves data off the VPS, say so
 explicitly. If there is no impact, write "None" and say why.
 
 ## Verification

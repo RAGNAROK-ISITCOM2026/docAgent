@@ -542,11 +542,18 @@ inject_stage() {
   IFS='|' read -r stage_id method path purpose <<<"$rec"
   local id="stage:${stage_id}"
   # Deliberately not implemented against a guessed contract: packages/contracts is the single
-  # source of truth and has no OpenAPI document yet. Inventing request bodies here would produce
-  # a gate that tests nothing while looking like it ran.
-  if [[ ! -f packages/contracts/openapi.yaml && ! -f packages/contracts/openapi.json ]]; then
-    record "$id" skip \
-      "cannot drive ${method} ${path}: packages/contracts has no OpenAPI document to bind to"
+  # source of truth. Inventing request bodies here would produce a gate that tests nothing while
+  # looking like it ran.
+  #
+  # The document IS present, at packages/contracts/openapi/api-v1.yaml (20 paths). The previous
+  # version of this check looked for packages/contracts/openapi.yaml, which has never existed,
+  # and its comment asserted there was "no OpenAPI document yet" -- both wrong. The result was a
+  # genuine skip reported for a false reason, which sends the reader to fix the wrong thing.
+  if [[ ! -f packages/contracts/openapi/api-v1.yaml ]]; then
+    # fail, not skip: the contract is a committed artefact, so its absence is a repository or
+    # script defect, not an unavailable environment.
+    record "$id" fail \
+      "cannot drive ${method} ${path}: packages/contracts/openapi/api-v1.yaml is absent from the checkout"
     return
   fi
   # When the contract lands, the driver for this stage replaces the line below and must both

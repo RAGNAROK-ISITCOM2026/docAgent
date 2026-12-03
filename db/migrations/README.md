@@ -75,9 +75,17 @@ the rollback plan.
       run with `scripts/migrate-check.sh --offline`.
 - [x] Enforce a single head in CI: `scripts/migrate-check.sh` asserts it statically, without a
       database, and never auto-merges.
-- [x] Write migrations `0001`–`0006` covering the P0 domains. Final names:
+- [x] Write migrations `0001`–`0007` covering the P0 domains. Final names:
       `0001_tenancy`, `0002_documents`, `0003_jobs_runs`, `0004_rights`, `0005_retention`,
-      `0006_audit_log` — revision id equals the file stem, as the gate requires.
+      `0006_audit_log`, `0007_agui_event_journal` — revision id equals the file stem, as the gate
+      requires. `0007` adds the durable AG-UI event journal the realtime resume contract replays
+      from: `run_events` (`0003`) is the worker's progress journal with a uuid `run_id` and
+      SELECT-only api grants, so it could not serve as one. Its rows are codes and opaque
+      identifiers with no content column at all, 7-day retention enforced in-row by `expires_at`,
+      registered in both `../schema/retention.md` and `../schema/erasure.md` in the same change.
+- [x] The chain is now covered by a Python suite as well as the shell gate: `../tests/`, 44 tests,
+      which **executes** each `upgrade()` against a recording `op` and fails if a migration creates
+      a table without row-level security. See `../tests/README.md`.
 - [ ] Add the CI check that every tenant-scoped table created or altered has `tenant_id`,
       a composite constraint preventing cross-tenant references, and an index leading with
       `tenant_id`.

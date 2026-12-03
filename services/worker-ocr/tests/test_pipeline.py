@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Mapping
 
+import pytest
 from docagent_shared.evidence import Sensitivity
+from pydantic import ValidationError
 
 from conftest import (
     ARABIC_TEXT,
@@ -28,7 +32,7 @@ from worker_ocr.ir import OcrStatus, PageStatus, ReviewReason, TextSource
 from worker_ocr.jobs import OcrJob, OcrProfile
 from worker_ocr.native import NativeTextPort
 from worker_ocr.ocr import OcrPageResult
-from worker_ocr.pipeline import PipelineDeps, ir_object_ref, run_pipeline
+from worker_ocr.pipeline import PipelineDeps, PipelineResult, ir_object_ref, run_pipeline
 from worker_ocr.ports import ObjectHead
 from worker_ocr.validation import ReasonCode, ScanState, ValidationLimits
 
@@ -326,6 +330,76 @@ def test_the_ir_is_written_once_under_a_deterministic_key() -> None:
     assert payload["ir_version"] == "1.0"
 
 
+def test_the_ir_digest_covers_the_bytes_that_were_stored() -> None:
+    """The pipeline reports the writer's digest, never one it recomputed from its own object.
+
+    Recomputing here would hash a *reconstruction* of the IR and attest to that instead of to the
+    stored bytes, which is the difference between an integrity claim and a guess.
+    """
+    deps = build_deps()
+    result = run_pipeline(build_job(), deps)
+    _key, payload = fake_store(deps).puts[0]
+
+    body = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    assert result.ir_sha256 == f"sha256:{hashlib.sha256(body).hexdigest()}"
+    assert result.callback_payload()["ir_sha256"] == result.ir_sha256
+
+
+def test_a_result_cannot_carry_an_ir_reference_without_its_digest() -> None:
+    """Half a reference is the defect this field closed; it is now unconstructable.
+
+    `document_versions_ready_needs_ir` requires `ir_storage_key` AND `ir_sha256`, so a result
+    carrying one of the two can only ever produce a version stuck short of `ready`.
+    """
+    for half in ({"ir_object_ref": "ir/doc-1/ver-1.json"}, {"ir_sha256": f"sha256:{'a' * 64}"}):
+        with pytest.raises(ValidationError):
+            PipelineResult(status=OcrStatus.READY, **half)  # type: ignore[arg-type]
+
+
+def test_a_quarantined_result_has_no_wire_status_and_is_not_mapped_to_one() -> None:
+    """The route's vocabulary cannot express quarantine, so the worker declines to claim one.
+
+    `OcrResult.status` is `succeeded|failed|needs_review|rejected`. Neither available answer is
+    honest for a quarantine: `rejected` asserts a verdict on a document that may only have failed
+    to be *scanned*, and `succeeded` is far worse, because `_document_state`'s fallback branch
+    returns READY -- so a mapped-through quarantine could mark an unscanned document ready.
+    """
+    deps = build_deps(antivirus=FakeAntivirus(None))
+    result = run_pipeline(build_job(), deps)
+
+    assert result.status is OcrStatus.QUARANTINED
+    assert result.wire_status is None
+    assert "status" not in result.callback_payload()
+
+
+@pytest.mark.parametrize(
+    ("status", "wire"),
+    [
+        (OcrStatus.READY, "succeeded"),
+        (OcrStatus.NEEDS_REVIEW, "needs_review"),
+        (OcrStatus.REJECTED, "rejected"),
+        (OcrStatus.FAILED, "failed"),
+    ],
+)
+def test_every_reportable_status_is_in_the_routes_own_vocabulary(
+    status: OcrStatus, wire: str
+) -> None:
+    """`ready` -> `succeeded` is the one that mattered: it made every success a 422."""
+    assert PipelineResult(status=status).wire_status == wire
+
+
+def test_a_result_with_no_ir_reports_neither_a_ref_nor_a_digest() -> None:
+    """A quarantined document wrote no IR, so it claims no integrity for one."""
+    deps = build_deps(antivirus=FakeAntivirus(clean_verdict(state=ScanState.INFECTED)))
+    result = run_pipeline(build_job(), deps)
+    assert result.status is OcrStatus.QUARANTINED
+    assert result.ir_object_ref is None
+    assert result.ir_sha256 is None
+    # Absent, not null: the API model forbids unknown fields and this keeps the no-IR payload
+    # byte-identical to what it was before the digest existed.
+    assert "ir_sha256" not in result.callback_payload()
+
+
 def test_the_stored_ir_binds_every_block_to_the_source_hash() -> None:
     deps = build_deps(
         native_pages=[None],
@@ -384,7 +458,11 @@ def test_metrics_and_stage_durations_are_recorded() -> None:
 def test_the_callback_payload_is_status_refs_and_counts() -> None:
     result = run_pipeline(build_job(), build_deps())
     payload = result.callback_payload()
-    assert payload["status"] == "ready"
+    # `succeeded`, NOT `OcrStatus.READY.value`. The pipeline's own vocabulary says "ready"; the
+    # route's `OcrResult.status` says "succeeded", and the two were assumed identical -- which
+    # made the callback of every successful extraction a 422.
+    assert result.status is OcrStatus.READY
+    assert payload["status"] == "succeeded"
     assert payload["ir_object_ref"] == "ir/doc-1/ver-1.json"
     validation = payload["validation"]
     assert isinstance(validation, Mapping)

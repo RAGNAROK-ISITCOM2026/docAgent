@@ -76,31 +76,57 @@ documents is misconfigured.
 
 Documented plainly, because this register is only as strong as its gate.
 
-**Specified:** `services/api/app/privacy/service.py:37` defines
-`assert_basis_present(registry, tenant_id, document_type)`, which raises `CorpusBlockedError` with
-`reason_code="no_legal_basis"` when a registry reports no basis for a document type.
+**The defect (now fixed in code).** The gate in force was
+`services/api/app/documents/quarantine.py` `evaluate_gate(...)`, which blocks on a boolean
+`legal_basis_present` that `services/api/app/documents/router.py` computed as
+`bool(legal_basis_ref)` — a client-supplied form field. Any non-empty 1–64 character string
+satisfied it. `assert_basis_present` had no caller, no registry existed, and nothing checked that
+the reference named a registered basis, that a purpose was recorded, or that it matched the
+document type. The fail-closed rule in §1 was therefore **organisational, not technical**.
 
-**Implemented and in force:** the gate that actually runs is
-`services/api/app/documents/quarantine.py:83`, inside `evaluate_gate(...)`. It blocks on a boolean
-parameter `legal_basis_present`, which `services/api/app/documents/router.py:72` computes as
-`bool(legal_basis_ref)` from a client-supplied form field.
+**What changed.** `services/api/app/privacy/legal_basis.py` implements the register:
 
-**Therefore, as of the audit date:**
+- `Art6Basis` — art. 6(1)(a)–(f). There is no `none` and no `other`: an unnamed basis is no basis.
+- `Purpose` — analysis, search, correction, export only. A registration naming a forbidden purpose
+  (training, fine-tuning, advertising, marketing, profiling, cross-tenant reuse, resale, employee
+  evaluation) is refused at construction, not filtered later.
+- `LegalBasisEntry` — tenant, document type, opaque `basis_ref`, basis, purposes, registration
+  date, consent proof reference, withdrawal date, art. 14 notice reference. Consent without a
+  proof reference cannot be constructed (art. 7(1)); a basis with no purpose cannot be constructed.
+- `LegalBasisRegistry` — the port, keyed **tenant first**, so another tenant's reference does not
+  resolve at all. `resolve_basis` additionally re-checks the tenant on the returned entry, so an
+  adapter that ignored the key cannot widen the gate.
+- `resolve_basis` / `legal_basis_satisfied` — the gate. It fails closed on: no reference, an
+  unresolvable reference, another tenant's reference, a withdrawn entry, consent without proof,
+  and a purpose the entry does not cover. Withdrawal stops processing from the recorded moment
+  (art. 7(3)).
 
-- `assert_basis_present` has **no caller**. No registry is consulted.
-- The gate is satisfied by **any** non-empty 1–64 character string supplied by the uploader. There
-  is no check that the reference exists, that it names a registered basis, that a purpose was
-  recorded, or that it matches the document type.
-- There is no `legal_bases` table and no `LegalBasisRegistry` implementation.
+`privacy/service.py` exposes two call shapes: `assert_upload_allowed(...)` (raises
+`corpus_blocked`) and `legal_basis_present(...)` (the boolean, a drop-in for the `bool(...)` the
+quarantine gate currently receives). `assert_basis_present` now has a caller —
+`assert_upload_allowed` asks it first, so a tenant that has registered nothing is refused with
+`no_legal_basis` rather than the narrower "that reference does not resolve".
 
-Tested behaviour: `services/api/tests/unit/test_quarantine.py::test_clean_without_legal_basis_stays_quarantined`
-and `::test_clean_with_legal_basis_is_accepted` prove the boolean gate works. They do not prove a
-basis was registered, because nothing registers one.
+Tested: `services/api/tests/unit/test_privacy_legal_basis.py` (19 tests), including that an
+arbitrary client string no longer passes, that an empty register blocks every upload, that a
+reference is useless across tenants and across document types, and — end to end through the real
+quarantine gate — that an unregistered basis leaves the document `QUARANTINED` with
+`NO_LEGAL_BASIS`. The error never quotes the reference or any free text.
 
-**Consequence:** the fail-closed rule in §1 is currently **organisational, not technical**. Until a
-registry exists and `assert_basis_present` is wired into the upload path, the tenant's signed
-register in §2 is the only thing standing between the platform and a corpus with no basis. The
-remediation is listed in `services/api/app/privacy/README.md` §4 as an open P0 item.
+**What is still open.**
+
+1. **The call site is not yet changed.** `documents/router.py` belongs to another unit in this
+   wave and still computes `bool(legal_basis_ref)`. The gate is implemented, tested and exported;
+   until that one line changes, **the weak gate is still the one in force**.
+2. **No Postgres adapter.** `InMemoryLegalBasisRegistry` is provisional;
+   `legal_basis_per_document_type` (`db/README.md`) has no migration yet.
+3. **The upload route carries no `document_type`.** The register is keyed by document type and the
+   route only has `corpus_id`. Either a form field is added (an OpenAPI change) or the document
+   type is resolved from the corpus server-side. Not decided here.
+
+**Consequence:** the technical gate now exists and is proven, but it is **not yet wired**, so §1's
+fail-closed rule remains organisational in a deployed system. The tenant's signed register in §2 is
+still the only thing standing between the platform and a corpus with no basis.
 
 ## 6. Purpose limitation
 

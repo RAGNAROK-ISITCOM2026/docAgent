@@ -5,8 +5,6 @@
 
 from __future__ import annotations
 
-from uuid import UUID
-
 from pydantic import BaseModel, ConfigDict, Field, RootModel, conint, constr
 
 
@@ -36,9 +34,15 @@ class Identity1(BaseModel):
     service_id: constr(min_length=1, max_length=64) | None = Field(
         None, description="Set instead of user_id for a machine caller."
     )
-    job_id: UUID | None = None
-    run_id: UUID | None = None
-    correlation_id: constr(min_length=8, max_length=64)
+    job_id: constr(pattern=r"^[A-Za-z0-9_-]+$", min_length=1, max_length=64) | None = (
+        None
+    )
+    run_id: constr(pattern=r"^[A-Za-z0-9_-]+$", min_length=1, max_length=64) | None = (
+        None
+    )
+    correlation_id: constr(
+        pattern=r"^[A-Za-z0-9._-]{8,128}$", min_length=8, max_length=128
+    )
     acl_version: constr(min_length=1, max_length=32) | None = Field(
         None, description="Part of every cache key; a stale ACL must miss the cache."
     )
@@ -55,9 +59,15 @@ class Identity2(BaseModel):
     service_id: constr(min_length=1, max_length=64) = Field(
         ..., description="Set instead of user_id for a machine caller."
     )
-    job_id: UUID | None = None
-    run_id: UUID | None = None
-    correlation_id: constr(min_length=8, max_length=64)
+    job_id: constr(pattern=r"^[A-Za-z0-9_-]+$", min_length=1, max_length=64) | None = (
+        None
+    )
+    run_id: constr(pattern=r"^[A-Za-z0-9_-]+$", min_length=1, max_length=64) | None = (
+        None
+    )
+    correlation_id: constr(
+        pattern=r"^[A-Za-z0-9._-]{8,128}$", min_length=8, max_length=128
+    )
     acl_version: constr(min_length=1, max_length=32) | None = Field(
         None, description="Part of every cache key; a stale ACL must miss the cache."
     )

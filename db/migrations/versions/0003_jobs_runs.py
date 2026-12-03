@@ -68,6 +68,7 @@ from __future__ import annotations
 
 import sqlalchemy as sa
 from alembic import op
+from idshape import enforce_correlation_ids, enforce_ids
 from tenancy_rls import (
     ROLE_API,
     ROLE_AUDITOR,
@@ -114,19 +115,18 @@ def upgrade() -> None:
         "jobs",
         sa.Column(
             "job_id",
-            sa.Uuid(),
+            sa.Text(),
             primary_key=True,
-            server_default=sa.text("gen_random_uuid()"),
         ),
         sa.Column("tenant_id", sa.Uuid(), nullable=False),
         sa.Column("job_type", sa.Text(), nullable=False),
         sa.Column("state", sa.Text(), nullable=False, server_default="queued"),
-        sa.Column("document_id", sa.Uuid(), nullable=True),
+        sa.Column("document_id", sa.Text(), nullable=True),
         sa.Column("version_no", sa.Integer(), nullable=True),
         # Idempotency: a retried POST with the same key returns the first job, never a second.
         sa.Column("idempotency_key", sa.Text(), nullable=False),
         sa.Column("created_by_user_id", sa.Uuid(), nullable=True),
-        sa.Column("correlation_id", sa.Uuid(), nullable=False),
+        sa.Column("correlation_id", sa.Text(), nullable=False),
         sa.Column("priority", sa.SmallInteger(), nullable=False, server_default="5"),
         sa.Column("attempts", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("max_attempts", sa.Integer(), nullable=False, server_default="3"),
@@ -240,11 +240,10 @@ def upgrade() -> None:
         sa.Column("tenant_id", sa.Uuid(), nullable=False),
         sa.Column(
             "run_id",
-            sa.Uuid(),
+            sa.Text(),
             nullable=False,
-            server_default=sa.text("gen_random_uuid()"),
         ),
-        sa.Column("job_id", sa.Uuid(), nullable=False),
+        sa.Column("job_id", sa.Text(), nullable=False),
         sa.Column("attempt", sa.Integer(), nullable=False),
         sa.Column("state", sa.Text(), nullable=False, server_default="running"),
         sa.Column("worker_kind", sa.Text(), nullable=False),
@@ -319,7 +318,7 @@ def upgrade() -> None:
             "event_id", sa.BigInteger(), sa.Identity(always=True), nullable=False
         ),
         sa.Column("tenant_id", sa.Uuid(), nullable=False),
-        sa.Column("run_id", sa.Uuid(), nullable=False),
+        sa.Column("run_id", sa.Text(), nullable=False),
         sa.Column("seq", sa.Integer(), nullable=False),
         sa.Column("event_type", sa.Text(), nullable=False),
         # A code, never a message: a free-text detail would eventually carry content.
@@ -365,6 +364,14 @@ def upgrade() -> None:
     )
     # Access path: the 90-day purge sweep.
     op.create_index("run_events_age_idx", "run_events", ["tenant_id", "occurred_at"])
+
+
+    # ADR 0019: these columns hold opaque prefixed ids, so their shape is a CHECK
+    # rather than a uuid type. See db/migrations/idshape.py.
+    enforce_ids("jobs", "job_id", "document_id")
+    enforce_correlation_ids("jobs", "correlation_id")
+    enforce_ids("runs", "run_id", "job_id")
+    enforce_ids("run_events", "run_id")
 
     for table in ("jobs", "runs", "run_events"):
         enable_tenant_rls(table)

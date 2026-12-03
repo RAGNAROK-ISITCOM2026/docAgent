@@ -6,18 +6,40 @@ security-relevant is decided in this file, so a framework change cannot change a
 
 from __future__ import annotations
 
+import time
 import uuid
 from datetime import UTC, datetime
 from typing import Annotated
 
 from docagent_shared import Sensitivity
-from fastapi import APIRouter, Depends, File, Form, Path, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Header, Path, Query, UploadFile, status
 
-from ..core.deps import ContextDep, QuotaDep, get_document_repository
+from ..core.context import with_corpus
+from ..core.deps import (
+    ContextDep,
+    QuotaDep,
+    SettingsDep,
+    get_corpus_document_types,
+    get_document_repository,
+    get_idempotency_store,
+    get_job_repository,
+    get_legal_basis_registry,
+    get_publisher,
+    get_queue_depth,
+    get_rights_repository,
+    get_scanner,
+    get_usage_counter,
+)
+from ..core.logging import StructuredLogger
 from ..errors import PayloadTooLarge, ValidationFailed
-from ..policy import Action, require_permission
+from ..jobs import service as jobs
+from ..jobs.idempotency import remember, replay_or_reserve
+from ..jobs.routing import JobKind
+from ..policy import Action, QuotaKind, consume_usage_quota, require_permission
+from ..privacy.legal_basis import resolve_document_type
+from ..privacy.service import legal_basis_present
 from . import service
-from .quarantine import AntivirusVerdict
+from .antivirus import scan_upload
 from .schemas import (
     Document,
     DocumentAccepted,
@@ -29,9 +51,11 @@ from .schemas import (
 from .validation import SNIFF_LENGTH
 
 router = APIRouter(tags=["documents"])
+_log = StructuredLogger()
 
 # The request body is read in bounded chunks: a streamed upload must not become API memory.
 _CHUNK_BYTES = 256 * 1024
+_UPLOAD_ROUTE = "POST /documents"
 
 
 @router.post(
@@ -43,11 +67,34 @@ _CHUNK_BYTES = 256 * 1024
 async def create_document(
     context: ContextDep,
     quota_policy: QuotaDep,
+    settings: SettingsDep,
     file: Annotated[UploadFile, File()],
     corpus_id: Annotated[str, Form(max_length=64)],
+    repository: Annotated[object, Depends(get_document_repository)],
+    job_repository: Annotated[object, Depends(get_job_repository)],
+    publisher: Annotated[object, Depends(get_publisher)],
+    store: Annotated[object, Depends(get_idempotency_store)],
+    queue_depth: Annotated[int, Depends(get_queue_depth)],
+    scanner: Annotated[object, Depends(get_scanner)],
+    counter: Annotated[object, Depends(get_usage_counter)],
+    legal_basis: Annotated[object, Depends(get_legal_basis_registry)],
+    corpus_types: Annotated[object, Depends(get_corpus_document_types)],
     sensitivity: Annotated[str | None, Form()] = None,
     legal_basis_ref: Annotated[str | None, Form(max_length=64)] = None,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> DocumentAccepted:
+    """Scan, gate, persist, enqueue — and return the job id that actually exists.
+
+    The order is the whole point and it is not negotiable:
+
+      role -> bounded read -> antivirus -> quarantine gate -> document row -> job row -> publish
+
+    The antivirus runs *before* the gate because the gate's input is the verdict, and the gate
+    runs before anything is stored because a document must never be recorded in a state no
+    scanner authorised. The job row is written before the publish so a broker failure leaves a
+    visible job instead of a lost one, and the publish happens only when the gate released the
+    document: a quarantined document's OCR job stays in PostgreSQL, unpublished.
+    """
     require_permission(context, Action.DOCUMENT_UPLOAD)
     data = await _read_capped(file, quota_policy.max_file_bytes)
 
@@ -59,27 +106,138 @@ async def create_document(
         sensitivity=Sensitivity.resolve(sensitivity),
         legal_basis_ref=legal_basis_ref,
     )
+    # The ACL predicate scopes a document to one corpus, so the record and the request must agree
+    # on which one. The declared corpus binds the context for the rest of this request only; it
+    # grants nothing, because the grant is still the explicit principal entry built below.
+    context = with_corpus(context, declaration.corpus_id)
+
     document_id = f"doc-{uuid.uuid4().hex}"
+    version_id = f"v-{uuid.uuid4().hex}"
+    object_ref = service.upload_object_key(context, document_id=document_id, version_id=version_id)
+
+    # A retried upload must not produce a second document and a second OCR job. The key is
+    # optional today because the contract does not yet require it on this route; without one the
+    # retry is not protected, and that is recorded rather than hidden.
+    replay_payload = {
+        "corpus_id": declaration.corpus_id,
+        "byte_count": len(data),
+        "media_type": declaration.declared_media_type,
+    }
+    if idempotency_key:
+        replayed = await replay_or_reserve(
+            context,
+            route=_UPLOAD_ROUTE,
+            client_key=idempotency_key,
+            payload=replay_payload,
+            store=store,  # type: ignore[arg-type]
+        )
+        if replayed is not None:
+            return DocumentAccepted.model_validate_json(replayed.response_json)
+    else:
+        _log.warn("document.upload.not_idempotent", reason_code="no_idempotency_key")
+
+    # Fail closed: no scanner, a slow scanner or an unreadable answer all yield UNAVAILABLE,
+    # which the gate turns into quarantine plus an operational alert.
+    verdict = await scan_upload(
+        scanner,
+        data=data,
+        object_key=object_ref,
+        timeout_seconds=settings.antivirus_timeout_seconds,
+    )
+
+    now = datetime.now(UTC)
+    # The answer now comes from the register, not from the client. `bool(legal_basis_ref)` meant
+    # a caller established their own legal basis by sending any string; `legal_basis_present`
+    # checks that the tenant has a registered, active, purpose-covering basis for this document
+    # type. The type itself is resolved server-side from the corpus — a GDPR control must not take
+    # its input from the party it constrains — and an unmapped corpus raises `corpus_blocked`.
+    document_type = await resolve_document_type(
+        corpus_types,  # type: ignore[arg-type]
+        tenant_id=str(context.tenant_id),
+        corpus_id=declaration.corpus_id,
+    )
+    basis_present = legal_basis_present(
+        legal_basis,  # type: ignore[arg-type]
+        tenant_id=str(context.tenant_id),
+        document_type=document_type,
+        basis_ref=legal_basis_ref,
+        now=now,
+    )
     accepted = service.accept_upload(
         context,
         declaration,
         head=data[:SNIFF_LENGTH],
         data=data,
         quota_policy=quota_policy,
-        # The scan has not run yet, so there is no verdict: the document is quarantined and a
-        # scan job is what releases it later. This route never releases anything itself.
-        verdict=AntivirusVerdict.PENDING,
-        legal_basis_present=bool(legal_basis_ref),
+        verdict=verdict,
+        legal_basis_present=basis_present,
         document_id=document_id,
-        version_id=f"v-{uuid.uuid4().hex}",
-        now=datetime.now(UTC),
+        version_id=version_id,
+        now=now,
     )
-    return DocumentAccepted(
+    # Metered after validation and the gate, before anything is stored. Either order loses
+    # something: before validation, a rejected file would spend the tenant's daily allowance;
+    # after the write, a refusal would leave a document row with no job behind it.
+    # `consume_usage_quota` reserves atomically and raises `quota_exceeded` itself.
+    quota = await consume_usage_quota(
+        context,
+        QuotaKind.DOCUMENTS_PER_DAY,
+        policy=quota_policy,
+        counter=counter,  # type: ignore[arg-type]
+        now_epoch_seconds=int(time.time()),
+    )
+    await service.store_upload(
+        context,
+        accepted,
+        declaration=declaration,
+        repository=repository,  # type: ignore[arg-type]
+        now=now,
+    )
+    record = await jobs.create_job(
+        context,
+        kind=JobKind.OCR,
+        job_id=f"job-{uuid.uuid4().hex}",
+        run_id=None,
+        # References only. The bytes stay in object storage and the name the browser sent is
+        # never carried: `core.broker.guard_payload` refuses anything that is not in this shape.
+        references={
+            "document_id": accepted.document_id,
+            "version_id": accepted.version_id,
+            "corpus_id": declaration.corpus_id,
+            "object_ref": object_ref,
+            "page_count": declaration.declared_page_count,
+        },
+        policy=quota_policy,
+        used=quota.used,
+        queue_depth=queue_depth,
+        backpressure_threshold=settings.queue_backpressure_threshold,
+        repository=job_repository,  # type: ignore[arg-type]
+        publisher=publisher,  # type: ignore[arg-type]
+        now=now,
+        # The gate decides, not this route: `may_publish_ocr_job` is True only for a released,
+        # accepted document. Anything else is recorded and held.
+        publish=accepted.publish_ocr_job,
+        hold_reason_code=accepted.gate.reason.value,
+    )
+
+    response = DocumentAccepted(
         document_id=accepted.document_id,
         version_id=accepted.version_id,
         state=accepted.state,
-        job_id=f"job-{uuid.uuid4().hex}",
+        job_id=record.job_id,
     )
+    if idempotency_key:
+        await remember(
+            context,
+            route=_UPLOAD_ROUTE,
+            client_key=idempotency_key,
+            payload=replay_payload,
+            response_json=response.model_dump_json(),
+            status_code=status.HTTP_202_ACCEPTED,
+            now=now,
+            store=store,  # type: ignore[arg-type]
+        )
+    return response
 
 
 @router.get("/documents", response_model=DocumentPage, summary="List readable documents")
@@ -113,10 +271,17 @@ async def read_document(
     context: ContextDep,
     document_id: Annotated[str, Path(max_length=64)],
     repository: Annotated[object, Depends(get_document_repository)],
+    rights_repository: Annotated[object, Depends(get_rights_repository)],
 ) -> Document:
     # `service.read_document` raises `not_found` for a document the caller may not read: a 403
-    # would confirm the id exists, which across a tenant boundary is the leak itself.
-    return await service.read_document(context, document_id, repository=repository)  # type: ignore[arg-type]
+    # would confirm the id exists, which across a tenant boundary is the leak itself. The rights
+    # repository is what makes an open erasure or restriction request block the read.
+    return await service.read_document(
+        context,
+        document_id,
+        repository=repository,  # type: ignore[arg-type]
+        rights_repository=rights_repository,
+    )
 
 
 @router.get(
@@ -128,8 +293,14 @@ async def list_versions(
     context: ContextDep,
     document_id: str,
     repository: Annotated[object, Depends(get_document_repository)],
+    rights_repository: Annotated[object, Depends(get_rights_repository)],
 ) -> list[DocumentVersion]:
-    versions = await service.list_versions(context, document_id, repository=repository)  # type: ignore[arg-type]
+    versions = await service.list_versions(
+        context,
+        document_id,
+        repository=repository,  # type: ignore[arg-type]
+        rights_repository=rights_repository,
+    )
     return [
         DocumentVersion(
             version_id=version.version_id,

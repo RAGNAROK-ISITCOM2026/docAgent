@@ -27,6 +27,7 @@ from .identity import (
     TenantMembershipPort,
     TrustedProxies,
     forwarded_principal,
+    internal_principal,
     resolve_identity,
     trusted_correlation_id,
 )
@@ -42,6 +43,12 @@ PUBLIC_PATHS: Final[frozenset[str]] = frozenset(
     {"/healthz", "/readyz", "/api/v1/healthz", "/api/v1/readyz", "/api/v1/privacy/notice"}
 )
 
+# The service-to-service surface. Identity resolves differently here, and the difference is the
+# point: a worker has no tenant membership and no role, so `resolve_identity` would refuse it.
+# See `identity.internal_principal` for the two gates and `internal_v1.py` for what the routes
+# then do with the tenant the worker names.
+INTERNAL_PREFIX: Final[str] = "/internal/v1"
+
 
 class RequestContextMiddleware:
     """Builds the request context, or refuses the request. There is no third outcome."""
@@ -54,6 +61,8 @@ class RequestContextMiddleware:
         memberships: TenantMembershipPort | None = None,
         acl_versions: AclVersionSource | None = None,
         logger: StructuredLogger | None = None,
+        internal_peer_cidrs: tuple[str, ...] = (),
+        internal_service_ids: tuple[str, ...] = (),
     ) -> None:
         self._app = app
         self._trusted = TrustedProxies(trusted_proxy_cidrs)
@@ -63,6 +72,10 @@ class RequestContextMiddleware:
         self._memberships = memberships
         self._acl_versions = acl_versions
         self._log = logger or StructuredLogger()
+        # `TrustedProxies` refuses an empty set, so "no internal network configured" is modelled
+        # as None — and None makes `internal_principal` refuse every internal request.
+        self._internal = TrustedProxies(internal_peer_cidrs) if internal_peer_cidrs else None
+        self._internal_service_ids = tuple(internal_service_ids)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] not in {"http", "websocket"}:
@@ -85,6 +98,10 @@ class RequestContextMiddleware:
         if path in PUBLIC_PATHS:
             # No identity is derived, and none is believed: these handlers read no tenant data.
             await self._app(scope, receive, send)
+            return
+
+        if path.startswith(INTERNAL_PREFIX):
+            await self._internal_call(scope, receive, send, headers, peer, path, correlation_id)
             return
 
         try:
@@ -148,6 +165,66 @@ class RequestContextMiddleware:
             )
             reset_context(token)
 
+    async def _internal_call(
+        self,
+        scope: Scope,
+        receive: Receive,
+        send: Send,
+        headers: dict[str, str],
+        peer: str | None,
+        path: str,
+        correlation_id: str,
+    ) -> None:
+        """Gate the worker surface, then hand over without building a tenant context.
+
+        No `RequestContext` is bound here on purpose. The tenant is not a property of the caller
+        on this surface — it is a property of the job the caller names — so the route re-reads it
+        from PostgreSQL under a tenant-scoped query and builds the context from that. Binding a
+        tenant from a header would be exactly the trust the rest of this module exists to refuse.
+        """
+        try:
+            principal = internal_principal(
+                headers,
+                peer=peer,
+                internal=self._internal,
+                allowed_service_ids=self._internal_service_ids,
+            )
+        except IdentityNotTrusted as error:
+            reason = str(error.details.get("reason_code", ""))
+            self._log.security(
+                "identity.untrusted_peer" if reason == "untrusted_peer" else "identity.refused",
+                route=path,
+                method=scope.get("method", "WS"),
+                correlation_id=correlation_id,
+                **error.details,
+            )
+            await self._refuse(scope, send, error, correlation_id)
+            return
+
+        scope["internal_principal"] = principal
+        started = time.perf_counter()
+        status_holder: dict[str, int] = {}
+
+        async def capture(message: MutableMapping[str, Any]) -> None:
+            if message["type"] == "http.response.start":
+                status_holder["status"] = int(message["status"])
+            await send(message)
+
+        try:
+            await self._app(scope, receive, capture)
+        except DocAgentError as error:
+            status_holder["status"] = http_status_for(error)
+            await self._refuse(scope, send, error, correlation_id)
+        finally:
+            self._log.info(
+                "internal.completed",
+                route=path,
+                method=scope.get("method", "WS"),
+                service_id=principal.service_id,
+                status_code=status_holder.get("status", 0),
+                duration_ms=int((time.perf_counter() - started) * 1000),
+            )
+
     async def _refuse(
         self, scope: Scope, send: Send, error: Exception, correlation_id: str
     ) -> None:
@@ -183,4 +260,4 @@ def _from_app_state(scope: Scope, name: str) -> Any:
     return getattr(state, name, None) if state is not None else None
 
 
-__all__ = ["PUBLIC_PATHS", "RequestContextMiddleware"]
+__all__ = ["INTERNAL_PREFIX", "PUBLIC_PATHS", "RequestContextMiddleware"]

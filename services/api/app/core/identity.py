@@ -221,6 +221,64 @@ def forwarded_principal(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class InternalPrincipal:
+    """A worker calling `/internal/v1`. A service, never a person, and never a tenant.
+
+    There is no `roles` field on purpose. A worker holds no role from the role matrix: it reports
+    facts about work the API already authorized when it created the job. The tenant comes from the
+    job or run row the worker names, re-read under a tenant-scoped query — never from a header.
+    """
+
+    service_id: str
+
+
+def internal_principal(
+    headers: Mapping[str, str],
+    *,
+    peer: str | None,
+    internal: TrustedProxies | None,
+    allowed_service_ids: Sequence[str],
+) -> InternalPrincipal:
+    """The trust check for the service-to-service surface. Two independent gates, both mandatory.
+
+    1. The peer must be inside `API_INTERNAL_PEER_CIDRS` — the worker network, which
+       `Settings.__post_init__` refuses to let overlap `API_TRUSTED_PROXY_CIDRS`. A request that
+       arrived through `edge-auth` is therefore outside it by construction, so the browser plane
+       cannot reach these routes even if a reverse-proxy rule is missing or wrong.
+    2. The principal must be a `Remote-Service` named in the per-surface allowlist, and
+       `Remote-User` must be absent. A human identity here is refused, not downgraded: if a user
+       could present themselves on this surface they would be writing worker callbacks.
+
+    Both gates default to closed: no configured network and no configured service id refuse
+    everything, which is why `/internal/v1` is off until an operator turns it on.
+    """
+    if internal is None:
+        raise IdentityNotTrusted(
+            "the internal surface is not configured", reason_code="internal_disabled"
+        )
+    if not internal.contains(peer):
+        raise IdentityNotTrusted(
+            "internal surface refused from a non-worker peer", reason_code="untrusted_peer"
+        )
+
+    lowered = {key.lower(): value for key, value in headers.items()}
+    if (lowered.get(HEADER_USER) or "").strip():
+        raise IdentityNotTrusted(
+            "a user principal may not call the internal surface", reason_code="bad_principal"
+        )
+    service_id = (lowered.get(HEADER_SERVICE) or "").strip()
+    if not service_id or not _ID_PATTERN.match(service_id):
+        raise IdentityNotTrusted("forwarded service is malformed", reason_code="bad_principal")
+    if service_id not in set(allowed_service_ids):
+        # An allowlist, per surface: the OCR worker cannot post agent run callbacks and the agent
+        # worker cannot post OCR results, even though both are trusted services.
+        raise IdentityNotTrusted(
+            "service is not allowed on this surface", reason_code="service_not_allowed"
+        )
+    return InternalPrincipal(service_id=service_id)
+
+
 async def resolve_identity(
     principal: ForwardedPrincipal,
     *,
@@ -338,9 +396,11 @@ __all__ = [
     "ForwardedIdentity",
     "ForwardedPrincipal",
     "IdentityNotTrusted",
+    "InternalPrincipal",
     "TenantMembershipPort",
     "TrustedProxies",
     "forwarded_principal",
+    "internal_principal",
     "normalise_correlation_id",
     "parse_roles",
     "resolve_identity",

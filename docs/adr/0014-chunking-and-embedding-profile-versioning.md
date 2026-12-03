@@ -103,8 +103,8 @@ comme des données personnelles : même ACL, conservation et effacement que le d
 in the retention table with the document's own period and in the erasure table as point deletion by
 `tenant_id` and `document_id` followed by a verification search. See
 [`../../services/api/app/privacy/retention.py`](../../services/api/app/privacy/retention.py),
-[`../../db/schema/retention.md`](../../db/schema/retention.md) and
-[`../../db/schema/erasure.md`](../../db/schema/erasure.md). The chunk metadata contract includes an
+[`../../packages/db/schema/retention.md`](../../packages/db/schema/retention.md) and
+[`../../packages/db/schema/erasure.md`](../../packages/db/schema/erasure.md). The chunk metadata contract includes an
 expiry date for exactly this reason.
 
 Three further obligations attach to this decision and are easy to miss:

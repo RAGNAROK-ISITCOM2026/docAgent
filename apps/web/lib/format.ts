@@ -15,6 +15,24 @@ export function formatDateTime(locale: Locale, iso: string | null | undefined): 
   return new Intl.DateTimeFormat(locale, DATE[locale]).format(date);
 }
 
+/**
+ * A date with no time, for a value that carries none.
+ *
+ * `formatDateTime` adds `timeStyle: "short"`, so a date-only claim value like `2027-06-30`
+ * rendered as "Jun 30, 2027, 1:00 AM" — a time the document never stated, invented by the
+ * formatter and shifted by the host's offset into the bargain. A contract end date must not
+ * acquire an hour on its way to the screen.
+ *
+ * Formatted in UTC deliberately: `Date` parses a bare `YYYY-MM-DD` as midnight UTC, and
+ * rendering that in the host zone can move the date by a whole day.
+ */
+export function formatDateOnly(locale: Locale, iso: string | null | undefined): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" }).format(date);
+}
+
 export function formatInteger(locale: Locale, value: number | null | undefined): string {
   if (typeof value !== "number" || !Number.isFinite(value)) return "";
   return new Intl.NumberFormat(locale).format(value);

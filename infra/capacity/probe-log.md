@@ -41,3 +41,15 @@ content, no tenant filename, no environment value.
 - failing checks: 0
 - raw: -
 
+## 2026-12-03T21:16:23Z — unmeasured
+
+- commit: `e6a6203`
+- sampling: 3 sample(s) at 2s
+- host: 20 vCPU / 15665 MiB total, load 1.96 1.64 1.55 (contract profile 4 vCPU / 8192 MiB)
+- free system RAM: 5233 MiB (floor 1024 MiB, read from infra/capacity/budget.md)
+- units sampled: 0 — no running container carries label com.docker.compose.project=docagent
+- filesystem: /home/abdelkarim/Desktop/docAgent=50% used, 243632 MiB avail
+- filesystem: /var/lib/docker=50% used, 243632 MiB avail
+- failing checks: 0
+- raw: -
+

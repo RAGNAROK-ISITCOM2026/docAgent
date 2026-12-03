@@ -89,14 +89,25 @@ class RunIdentity(BaseModel):
             raise ValueError("correlation_id must be 8..64 characters")
         return value
 
-    @field_validator("run_id")
+    @field_validator("run_id", "job_id")
     @classmethod
-    def _run_id_shape(cls, value: str) -> str:
-        # The idempotency key of the whole delivery: a run message without one cannot be
-        # deduplicated, so it is refused here even though identity.json leaves it optional for
-        # the calls that carry no run at all.
-        if not value.strip() or len(value) > 64:
-            raise ValueError("run_id must be a non-empty identifier of at most 64 characters")
+    def _opaque_id_shape(cls, value: str | None) -> str | None:
+        """ADR 0019's opaque-id shape, enforced — not merely a length check.
+
+        `run_id` is the idempotency key of the whole delivery: a run message without one cannot
+        be deduplicated, so it is refused here even though identity.json leaves it optional for
+        the calls that carry no run at all.
+
+        The **pattern** matters as much as the length, and this validator did not check it until
+        ADR 0019 declared one. `adapters/internal_api.py` interpolates `run_id` into a request
+        path (`/runs/{run_id}/command`, `/runs/{run_id}/claim`), so a value carrying `/`, `..` or
+        whitespace would be a path-traversal and request-splitting surface on an authenticated
+        internal call. Parse nothing *out* of an id, but do insist on its shape.
+        """
+        if value is None:  # job_id is optional; run_id is required by the field declaration
+            return value
+        if not value.strip() or len(value) > 64 or not _ID_RE.match(value):
+            raise ValueError("must match ^[A-Za-z0-9_-]+$ and be 1..64 characters")
         return value
 
     @field_validator("user_id", "service_id")

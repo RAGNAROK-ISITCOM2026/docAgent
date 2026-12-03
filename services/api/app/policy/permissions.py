@@ -27,6 +27,15 @@ class Action(StrEnum):
     RUN_REVIEW = "run:review"
     RUN_SUBSCRIBE = "run:subscribe"
     REPORT_READ = "report:read"
+    # Distinct from REPORT_READ on purpose. The report is the deliverable and is gated behind a
+    # recorded review; findings and the claim-level analysis are the INPUT to that review, so a
+    # role that may decide has to be able to read them before any review exists. Folding them
+    # into REPORT_READ would have made the gate on the report also gate the evidence for it.
+    FINDING_READ = "finding:read"
+    ANALYSIS_READ = "analysis:read"
+    # Accepting or rejecting a block. Deliberately implied by neither REPORT_READ (reading is not
+    # deciding) nor RUN_REVIEW (a block decision is not the run's review verdict).
+    REPORT_PATCH = "report:patch"
     EXPORT_CREATE = "export:create"
     QA_ASK = "qa:ask"
     PRIVACY_REQUEST_OPEN = "privacy:request:open"
@@ -47,6 +56,8 @@ _READER: Final[frozenset[Action]] = frozenset(
         Action.RUN_READ,
         Action.RUN_SUBSCRIBE,
         Action.REPORT_READ,
+        Action.FINDING_READ,
+        Action.ANALYSIS_READ,
         Action.QA_ASK,
     }
 )
@@ -57,11 +68,14 @@ _EDITOR: Final[frozenset[Action]] = _READER | frozenset(
         Action.DOCUMENT_RECTIFY,
         Action.JOB_CREATE,
         Action.EXPORT_CREATE,
+        Action.REPORT_PATCH,
     }
 )
 
-# A reviewer decides; it does not get the editor's write surface.
-_REVIEWER: Final[frozenset[Action]] = _READER | frozenset({Action.RUN_REVIEW})
+# A reviewer decides; it does not get the editor's write surface. `REPORT_PATCH` is the one write
+# it does hold, because accepting and rejecting a block IS the deciding — and the vocabulary has
+# no field for a body or a citation, so it cannot author content (`jobs/patches.py`).
+_REVIEWER: Final[frozenset[Action]] = _READER | frozenset({Action.RUN_REVIEW, Action.REPORT_PATCH})
 
 _TENANT_ADMIN: Final[frozenset[Action]] = (
     _EDITOR
@@ -102,6 +116,9 @@ CONTENT_ACTIONS: Final[frozenset[Action]] = frozenset(
         Action.DOCUMENT_DELETE,
         Action.VERSION_LIST,
         Action.REPORT_READ,
+        Action.REPORT_PATCH,
+        Action.FINDING_READ,
+        Action.ANALYSIS_READ,
         Action.EXPORT_CREATE,
         Action.QA_ASK,
     }
@@ -109,7 +126,16 @@ CONTENT_ACTIONS: Final[frozenset[Action]] = frozenset(
 
 # A frozen document (art. 18/21 restriction) refuses these, whatever the caller's role.
 FROZEN_DOCUMENT_FORBIDDEN: Final[frozenset[Action]] = frozenset(
-    {Action.QA_ASK, Action.EXPORT_CREATE, Action.JOB_CREATE, Action.DOCUMENT_RECTIFY}
+    {
+        Action.QA_ASK,
+        Action.EXPORT_CREATE,
+        Action.JOB_CREATE,
+        Action.DOCUMENT_RECTIFY,
+        # Art. 18 restricts processing to storage. Reading a finding or an analysis that already
+        # exists is storage; recording a NEW decision about the document is processing, so the
+        # patch is refused while the restriction stands and the two reads are not.
+        Action.REPORT_PATCH,
+    }
 )
 
 

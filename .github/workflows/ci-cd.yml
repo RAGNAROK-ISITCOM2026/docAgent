@@ -66,8 +66,12 @@ jobs:
       - name: Compose renders
         run: docker compose -f infra/compose/compose.yaml config --quiet
 
+      # --synth-env is REQUIRED here, not optional. The script defaults SYNTH_ENV=false, and
+      # without it no throwaway env file is built, so every `${VAR:?}` in infra/compose/*.yaml
+      # is unset and all SEVEN compose-render assertions fail on a hosted runner. Verified
+      # locally: without the flag 9 assertions fail, with it 2 do.
       - name: Container hardening assertions
-        run: scripts/ci-verify-hardening.sh
+        run: scripts/ci-verify-hardening.sh --synth-env
 
       - name: Env examples carry names only
         run: scripts/ci-verify-env-examples.sh
@@ -131,7 +135,9 @@ jobs:
       # installed only once apps/web is actually present.
       - name: Set up bun
         if: steps.detect.outputs.node-present == 'true'
-        uses: oven-sh/setup-bun@0000000000000000000000000000000000000000 # v2.0.1 — TODO(pin): resolve with `gh api repos/oven-sh/setup-bun/commits/v2.0.1 --jq .sha`
+        # Resolved 2026-12-03 from the v2.0.1 tag:
+        #   gh api repos/oven-sh/setup-bun/git/ref/tags/v2.0.1 --jq .object.sha
+        uses: oven-sh/setup-bun@4bc047ad259df6fc24a6c9b0f9a0cb08cf17fbe5 # v2.0.1
         with:
           bun-version: '1.4.2' # fallback only; package.json `packageManager` wins
 
@@ -143,31 +149,176 @@ jobs:
           node --version
           if command -v bun >/dev/null 2>&1; then bun --version; else echo "bun: not installed (no package.json yet)"; fi
 
-      - name: Python suites
+      # Only the ENVIRONMENT is built here. Every verdict below comes from a script in
+      # scripts/, so CI and a developer run exactly the same gate: a check that exists only
+      # inside a workflow file is a check nobody can reproduce before pushing.
+      - name: Build the Python environment
         run: |
           set -Eeuo pipefail
           uv venv --python 3.12 .venv
-          for pkg in packages/contracts services/shared services/api services/worker-ocr services/worker-agent; do
-            [[ -f "$pkg/pyproject.toml" ]] || continue
+          # Discovered, not hardcoded, and by the SAME rule as scripts/test-unit.sh:256-260.
+          # A hardcoded list is how `db/` ended up with 44 tests that no CI loop ran: it had a
+          # pyproject.toml and tests, and simply was not in anyone's for-loop
+          # (db/README.md:104, packages/db/tests/README.md:93). Discovery means the next package added
+          # cannot be silently skipped.
+          mapfile -t pkgs < <(
+            find . -maxdepth 3 -name pyproject.toml \
+              -not -path './.*' -not -path '*/node_modules/*' -not -path '*/.venv/*' \
+              -printf '%h\n' | sed 's|^\./||' | sort -u
+          )
+          echo "python packages discovered: ${pkgs[*]}"
+          for pkg in "${pkgs[@]}"; do
             uv pip install --python .venv/bin/python -e "$pkg" --quiet
           done
-          uv pip install --python .venv/bin/python pytest datamodel-code-generator --quiet
-          for pkg in packages/contracts services/shared services/api services/worker-ocr services/worker-agent; do
-            [[ -f "$pkg/pyproject.toml" ]] || continue
-            ( cd "$pkg" && "${GITHUB_WORKSPACE}/.venv/bin/python" -m pytest -q )
-          done
+          # ruff and mypy are the gates lint.sh and typecheck.sh delegate to; pytest-cov and
+          # coverage are what makes the coverage floor measurable. Without them those scripts
+          # exit 2 ("the gate did NOT run"), which is correct but useless in CI.
+          uv pip install --python .venv/bin/python \
+            pytest pytest-cov coverage ruff mypy datamodel-code-generator alembic --quiet
 
-      - name: Web suite
+      - name: Install the web workspace
+        if: steps.detect.outputs.node-present == 'true'
         run: |
           set -Eeuo pipefail
           [[ -f bun.lock ]] || { echo "::error::package.json exists but bun.lock does not — refusing an unlocked install"; exit 2; }
           bun install --frozen-lockfile
-          bun run lint
-          bun run typecheck
-          bun run test
+
+      # scripts/lint.sh, not `bun run lint`: the script covers the Python packages too
+      # (ruff format --check, ruff check --no-fix) and never rewrites a file.
+      - name: Lint
+        run: scripts/lint.sh
+
+      - name: Typecheck
+        run: scripts/typecheck.sh
+
+      # --coverage-min 86 is a MEASURED floor, not a round number. Per-package line coverage
+      # measured 2026-12-03 with pytest-cov 7.1.0 / coverage 7.18.0 via this same script:
+      #   services/shared 99.67 | packages/contracts 99.40 | services/worker-agent 97.41
+      #   db 93.27 | services/worker-ocr 92.94 | services/api 86.13
+      # 86 is services/api's measured value floored to an integer -- the lowest package sets the
+      # floor, because the floor is enforced PER PACKAGE (test-unit.sh:419-422).
+      #
+      # It is a real gate, not a rubber stamp: the same command at --coverage-min 90 fails with
+      # "86.13% is below the 90% floor" (verified). Ratchet it upward as coverage rises; never
+      # downward to make a run pass.
+      #
+      # The flag is passed here because evaluation/baselines/unit-coverage.md does not yet
+      # declare `unit-coverage-min:`; once it does, a bare `scripts/test-unit.sh` resolves the
+      # same number and this flag can be dropped (requested as handoff G-5).
+      - name: Unit tests and the coverage floor
+        run: scripts/test-unit.sh --coverage-min 86
+
+      # Not owned by a script: scripts/test-unit.sh is the Python gate only.
+      - name: Web suite
+        if: steps.detect.outputs.node-present == 'true'
+        run: bun run test
+
+      # Read-only. --offline because this job has no database: it asserts the revision chain is
+      # single-headed and that every migration adding a personal-data column declares its
+      # retention and erasure entries. Pending-revision verification against a live database is
+      # part of deploy, not of a hosted runner.
+      - name: Migration chain and privacy declarations
+        run: scripts/migrate-check.sh --offline
+
+      - name: Security gate (dependency audit, hardening, scan policy)
+        run: scripts/test-security.sh
+
+      # --self-test is a REAL verdict and is blocking: it plants each of the 6 canary classes
+      # into the matcher and fails if any goes undetected, proving the detector works before
+      # anyone trusts a clean scan from it. It deliberately does NOT claim the platform is
+      # clean — the script says so itself ("this proves the matcher, NOT the platform"). The
+      # full gate needs a running target and lives in `release-gates` below.
+      - name: Log-leak matcher self-test
+        run: scripts/log-leak-test.sh --self-test
 
       - name: Contract drift (generated types match packages/contracts)
         run: scripts/contracts-generate.sh --check
+
+  # --------------------------------------------------------- 2b. release gates
+  # tenant-leak-test.sh (44 cross-tenant attacks x 8 surfaces), erasure-e2e-test.sh (15 stores
+  # cross-checked against packages/db/schema/erasure.md) and the FULL log-leak-test.sh cannot produce a
+  # verdict without a running target: they issue real requests, and log-leak/erasure upload a
+  # synthetic document. There is no stack on a hosted runner, so running them in `tests` would
+  # only ever report "environment unavailable" (exit 3) — a red tick that tests nothing, which
+  # is no better than a green one.
+  #
+  # They are therefore wired HERE, on demand, against an explicitly named NON-PRODUCTION target.
+  # Deliberately not attached to the production deploy: two of the three mutate the environment
+  # they test, and the right place for that is the integration stack (infra/compose/compose.it.yaml),
+  # never the tenant-facing one.
+  #
+  # FAILS LOUDLY BY DESIGN: if the job runs without DOCAGENT_GATE_TARGET it exits 1 rather than
+  # skipping. A release gate that silently does nothing is the exact failure mode these three
+  # scripts were written to prevent.
+  release-gates:
+    name: release gates (tenant leak, erasure e2e, log leak, schema drift) — on demand
+    needs: tests
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2 — TODO(pin)
+        with:
+          persist-credentials: false
+
+      - name: A gate without a target is not a gate
+        env:
+          GATE_TARGET: ${{ secrets.DOCAGENT_GATE_TARGET }}
+        run: |
+          set -Eeuo pipefail
+          if [[ -z "${GATE_TARGET:-}" ]]; then
+            echo "::error::DOCAGENT_GATE_TARGET is unset. These three gates were invoked and cannot run, so this job fails rather than reporting a pass it did not earn."
+            exit 1
+          fi
+          case "$GATE_TARGET" in
+            *prod*|*production*)
+              echo "::error::refusing to run mutating release gates against a production target"
+              exit 1 ;;
+          esac
+          echo "gate target accepted (value not printed)"
+
+      # Each script is blocking. Exit 3 (environment unavailable) fails the job on purpose:
+      # "the surface was missing" is a finding about the release, not an excuse.
+      - name: Inter-tenant leak gate
+        env:
+          GATE_TARGET: ${{ secrets.DOCAGENT_GATE_TARGET }}
+        run: scripts/tenant-leak-test.sh --target "$GATE_TARGET" --yes --json
+
+      - name: End-to-end erasure gate
+        env:
+          GATE_TARGET: ${{ secrets.DOCAGENT_GATE_TARGET }}
+        run: scripts/erasure-e2e-test.sh --target "$GATE_TARGET" --yes --json
+
+      - name: Log-leak gate (full, against the running target)
+        env:
+          GATE_TARGET: ${{ secrets.DOCAGENT_GATE_TARGET }}
+        run: scripts/log-leak-test.sh --target "$GATE_TARGET" --yes --json
+
+      # Needed only by the schema-drift gate below: it reads the live catalog through psycopg2
+      # and applies the chain to a scratch database through alembic.
+      - name: Python for the schema-drift gate
+        uses: actions/setup-python@42375524e23c412d93fb67b49958b491fce71c38 # v5.4.0 — TODO(pin): resolve with `gh api repos/actions/setup-python/commits/v5.4.0 --jq .sha`
+        with:
+          python-version: '3.12' # must match infra/docker conventions
+      - name: Install the drift gate's two dependencies
+        run: python -m pip install --quiet "alembic>=1.13" "psycopg2-binary>=2.9"
+
+      # Schema drift is the one gate that catches a migration edited in place. `alembic current`
+      # compares a version STRING, so an edited migration keeps its revision id and no version
+      # check can see the change: on 2026-12-03 the dev database held `run_id uuid` while the
+      # chain declared `text`, and every other tool in this workflow reported green.
+      # Exit 2 (no driver) and exit 3 (unreachable) both fail the job, by the same rule as above.
+      - name: Schema-drift gate (live catalog vs the chain's own output)
+        env:
+          GATE_TARGET: ${{ secrets.DOCAGENT_GATE_TARGET }}
+          DATABASE_URL: ${{ secrets.DOCAGENT_GATE_DATABASE_URL }}
+        run: |
+          set -Eeuo pipefail
+          if [[ -z "${DATABASE_URL:-}" ]]; then
+            echo "::error::DOCAGENT_GATE_DATABASE_URL is unset, so the schema-drift gate cannot run. Failing rather than reporting a pass it did not earn."
+            exit 1
+          fi
+          scripts/ci-verify-schema-drift.sh --target "$GATE_TARGET" --json
 
   # ------------------------------------------------------------------ 3. build
   # Only main builds images, so a fork or a pull request can never reach the self-hosted
@@ -245,10 +396,13 @@ jobs:
             # A failing scan fails the build: an unscanned image is not shippable.
             trivy image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed "$candidate"
 
-            # Promotion. :${SHA} is what compose resolves; :latest is the operator convenience
-            # tag. Both point at the one image the scan just cleared.
+            # Promotion. :${SHA} is the ONLY tag produced: it is what compose resolves and it is
+            # immutable. A `:latest` tag was written here as an operator convenience, and
+            # scripts/ci-verify-hardening.sh failed its `no-latest-tag` assertion for it --
+            # correctly. A floating tag anywhere in the deployment path lets two deploys resolve
+            # different bytes from one name, which is what digest pinning exists to prevent.
+            # Operators read the deployable tag from infra/env/images.digests.env.
             docker tag "$candidate" "${repo}:${SHA}"
-            docker tag "$candidate" "${repo}:latest"
             docker rmi "$candidate" >/dev/null
 
             echo "built and scanned ${repo}:${SHA}"

@@ -56,4 +56,4 @@ contents, a bound parameter, a connection string, or any part of `DATABASE_URL`.
 
 - [`../scope.md`](../scope.md) · [`../encryption.md`](../encryption.md) · [`../retention.md`](../retention.md)
 - [`../restore/runbook.md`](../restore/runbook.md) step 5 · [`../restore/erasure-replay.md`](../restore/erasure-replay.md)
-- [`../../../db/schema/overview.md`](../../../db/schema/overview.md) · [`../../../db/queries/pool.md`](../../../db/queries/pool.md)
+- [`../../../packages/db/schema/overview.md`](../../../packages/db/schema/overview.md) · [`../../../packages/db/queries/pool.md`](../../../packages/db/queries/pool.md)

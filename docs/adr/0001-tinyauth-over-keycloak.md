@@ -88,8 +88,8 @@ section 08A-A (*"Comptes, sécurité et exploitation du service"*). That store i
 retention table (accounts: period of use + 30 days) and in the erasure table (*"Tinyauth — compte et
 sessions supprimés"*); see
 [`../../services/api/app/privacy/retention.py`](../../services/api/app/privacy/retention.py),
-[`../../db/schema/retention.md`](../../db/schema/retention.md) and
-[`../../db/schema/erasure.md`](../../db/schema/erasure.md).
+[`../../packages/db/schema/retention.md`](../../packages/db/schema/retention.md) and
+[`../../packages/db/schema/erasure.md`](../../packages/db/schema/erasure.md).
 
 Because Tinyauth is self-hosted on the same VPS, this decision adds **no sub-processor and no
 international transfer**. That is a substantive part of its value: choosing a hosted identity

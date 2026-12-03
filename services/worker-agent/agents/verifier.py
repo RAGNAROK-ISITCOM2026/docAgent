@@ -8,6 +8,11 @@ inferred claim cannot be laundered into an extracted one at the final step, and
 
 It approves nothing. `requires_human_review` is raised when anything is contradicted or
 uncited, and there is no field anywhere below that lowers it.
+
+A contradiction is a finding, not a weak degree of support, so it is not reduced against the
+other cited passages: one contradicting passage decides the claim even when another supports it.
+Only an injected `SupportCheckPort` can assert one — the built-in `_match` is token overlap and
+cannot distinguish denial from silence.
 """
 
 from __future__ import annotations
@@ -277,6 +282,17 @@ def _match(statement: str, passage: str) -> tuple[Verdict, str | None]:
     return Verdict.UNSUPPORTED, REASON_NOT_IN_SOURCE
 
 
+# A checker reports a verdict, not a reason, so the reason key is derived here. Before this
+# existed every checker verdict borrowed REASON_PARTIAL_MATCH, which labelled a contradiction
+# and a verbatim match with the same key.
+_CHECKER_REASON: Final[dict[Verdict, str | None]] = {
+    Verdict.SUPPORTED: None,
+    Verdict.PARTIAL: REASON_PARTIAL_MATCH,
+    Verdict.UNSUPPORTED: REASON_NOT_IN_SOURCE,
+    Verdict.CONTRADICTED: REASON_CONTRADICTED,
+}
+
+
 def _demote(
     current: tuple[Verdict, str | None], proposed: Verdict, reason_key: str
 ) -> tuple[Verdict, str | None]:
@@ -316,18 +332,33 @@ def verify(
             if not checked:
                 current = (Verdict.UNSUPPORTED, REASON_NO_PASSAGE)
             else:
+                # Support is a best-of across the cited passages: one passage carrying the
+                # statement is enough to support it. A CONTRADICTION is not a weaker degree of
+                # support and therefore does not belong in that reduction — if one cited passage
+                # contradicts the statement, the conflict IS the finding, and another passage
+                # supporting it does not cure it. So a contradiction overrides the best-of
+                # instead of losing to it on rank.
                 best: tuple[Verdict, str | None] = (Verdict.UNSUPPORTED, REASON_NOT_IN_SOURCE)
+                contradiction: tuple[Verdict, str | None] | None = None
                 statement = claim.statement or ""
                 for citation in checked:
                     passage = passages[citation_key(citation)]
-                    candidate = (
-                        (checker.check(statement=statement, passage=passage), REASON_PARTIAL_MATCH)
-                        if checker is not None
-                        else _match(statement, passage)
-                    )
+                    if checker is not None:
+                        verdict = checker.check(statement=statement, passage=passage)
+                        candidate = (verdict, _CHECKER_REASON[verdict])
+                    else:
+                        # `_match` cannot return CONTRADICTED by design: token overlap cannot
+                        # tell "this passage denies the statement" from "this passage does not
+                        # mention it", and calling the second one a contradiction would turn
+                        # absence of evidence into proof of falsehood. Only an injected
+                        # SupportCheckPort (the P3 NLI) may assert a contradiction.
+                        candidate = _match(statement, passage)
+                    if candidate[0] is Verdict.CONTRADICTED:
+                        contradiction = candidate
+                        break  # absorbing: no later passage can lift it, so stop paying the checker
                     if candidate[0].rank > best[0].rank:
                         best = candidate
-                current = best
+                current = contradiction if contradiction is not None else best
                 if claim.support is ClaimSupport.INFERRED:
                     # An inference is derived from the source, so it is never verbatim-supported.
                     current = _demote(current, Verdict.PARTIAL, REASON_INFERENCE_CAP)
@@ -404,10 +435,12 @@ __all__ = [
     "REASON_BELOW_MIN_CONFIDENCE",
     "REASON_CITATION_NOT_SUPPLIED",
     "REASON_CLAIM_MISSING",
+    "REASON_CONTRADICTED",
     "REASON_INFERENCE_CAP",
     "REASON_NOT_IN_SOURCE",
     "REASON_NO_PASSAGE",
     "REASON_PARTIAL_MATCH",
+    "REASON_PRIOR_VERDICT",
     "REASON_UNCITED",
     "VERIFIER_CONTRACT",
     "ClaimVerdict",

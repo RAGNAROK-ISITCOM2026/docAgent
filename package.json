@@ -8,7 +8,7 @@
   },
   "scripts": {
     "build": "bun x --cwd apps/web next build",
-    "dev": "cd apps/web && bun x next dev -p 3200",
+    "dev": "test -f infra/env/web.env || { echo 'infra/env/web.env missing (gitignored) -- regenerate it before starting web.' >&2; exit 1; }; set -a && . infra/env/web.env && set +a && cd apps/web && bun x next dev -p 3200",
     "lint": "bun run --filter '*' lint",
     "typecheck": "bun run --filter '*' typecheck",
     "test": "bun run --filter '*' test",

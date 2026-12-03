@@ -24,7 +24,7 @@ refuses to start.
 
 None on production. A developer who runs the web unit directly on its own port bypasses the
 identity edge, which is the boundary most of the test suite exists to prove — so conclusions
-drawn from `localhost:3100` about authorization are worthless.
+drawn from `localhost:3200` about authorization are worthless.
 
 ## Checks
 
@@ -44,8 +44,11 @@ drawn from `localhost:3100` about authorization are worthless.
 2. In a second terminal, the api:
    `set -a && . infra/env/api.env && set +a && PYTHONPATH=services/api:services/shared \`
    `.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --app-dir services/api --reload`
-3. In a third, the web unit: `bun run dev`
-4. Open **http://localhost:8080** — never `:3100`, and never `127.0.0.1`. Credentials:
+3. In a third, the web unit: `bun run dev` — it sources `infra/env/web.env` itself. Started
+   without that file the web unit reads no `TRUSTED_PROXY_CIDRS`, discards the identity the
+   edge asserted, and `(app)/layout.tsx` bounces every signed-in visitor back to `/login` —
+   where Tinyauth, seeing a valid session, parks them on `/logout`.
+4. Open **http://localhost:8080** — never `:3200`, and never `127.0.0.1`. Credentials:
    `grep DEV_LOGIN infra/env/edge-auth.env`
    The Tinyauth session cookie is host-scoped to `APP_URL`, so reaching the edge as
    `127.0.0.1` after signing in on `localhost` silently drops the session and bounces
@@ -60,13 +63,12 @@ a container it did not create.
 
 ## Known gaps, in the order they bite
 
-1. **No tenant reaches the api.** `services/api/app/core/identity.py` requires `Remote-Tenant`;
-   `apps/web/lib/bff/headers.ts` sends `Remote-User`, `Remote-Groups` and `Remote-Email-Hash`
-   only, and `Session` in `apps/web/lib/session.ts` has no tenant field. Every tenant-scoped
-   call is therefore refused, and the workspace document list renders "Action non autorisée".
-   This is an unimplemented path, not a misconfiguration.
-2. **No seed data.** `compose.dev.yaml` references `docagent.devtools.seed`; the module does not
-   exist, and `tenants` / `users` / `memberships` are empty.
+1. ~~**No tenant reaches the api.**~~ Resolved, and the original entry had the mechanism
+   backwards: `services/api/app/core/identity.py` treats `Remote-Tenant` as **never trusted**
+   and resolves the tenant server-side from the principal through `TenantMembershipPort`. The
+   web unit is correct to send only `Remote-User` / `Remote-Groups` / `Remote-Email-Hash`.
+2. ~~**No seed data.**~~ Resolved: `tenants` / `users` / `memberships` each hold one row, and
+   `users.external_subject` matches `DEV_LOGIN_USERNAME`, so the dev login resolves to a tenant.
 3. **Tinyauth v3 has no group support**, so `Remote-Groups` cannot come from the forward-auth
    response. The dev edge injects `DEV_REMOTE_GROUPS`; production needs a real group source.
 4. **Tinyauth v3 cannot be served under a base path.** Its login SPA reads

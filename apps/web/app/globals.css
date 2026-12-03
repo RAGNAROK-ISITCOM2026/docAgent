@@ -1,6 +1,6 @@
 /* DocAgent — layout and composition.
 
-   Colour, type, space, radius and elevation are `--dga-*` tokens from @docagent/ui. No hex
+   Colour, type, space, radius and elevation are `--dga-*` tokens from `ds/`. No hex
    here; a derived tint is `color-mix()` of a token. Every box uses logical properties, so
    `dir="rtl"` lays out from the same rules.
 
@@ -1085,6 +1085,18 @@ legend {
 .state-text[data-state="quarantined"]::before { background: var(--dga-color-severity-high); }
 .state-text[data-state="rejected"]::before { background: var(--dga-color-status-failed); }
 .state-text[data-state="erased"]::before { background: var(--dga-color-status-cancelled); }
+
+/* Run and job states, for the Review Queue. The same six status tokens the document states
+   already use - no new hue - because the dot only repeats what the word says, and `queued` is
+   the right default for a state with nothing to report (`accepted`, `held`). */
+.state-text[data-state="planning"]::before,
+.state-text[data-state="running"]::before { background: var(--dga-color-status-running); }
+.state-text[data-state="awaiting_review"]::before { background: var(--dga-color-status-awaiting-review); }
+.state-text[data-state="completed"]::before,
+.state-text[data-state="succeeded"]::before { background: var(--dga-color-status-completed); }
+.state-text[data-state="failed"]::before,
+.state-text[data-state="dead_lettered"]::before { background: var(--dga-color-status-failed); }
+.state-text[data-state="cancelled"]::before { background: var(--dga-color-status-cancelled); }
 
 /* Sensitivity reads as a word with a shape, not a pill. The shape scale -
    ring, half disc, disc, diamond - carries the level without colour, so the
@@ -3169,6 +3181,14 @@ legend {
   color: var(--dga-color-ink-muted);
 }
 
+/* The export panel reuses .review-decision's shell; only the checkbox row is new. */
+.review-export__check {
+  display: flex;
+  align-items: center;
+  gap: var(--dga-space-2);
+  font-size: var(--dga-font-size-sm);
+}
+
 .review-diff {
   display: flex;
   flex-direction: column;
@@ -3627,9 +3647,682 @@ legend {
   .review-layout { display: block; }
   .review-toc,
   .review-decision,
+  .review-export,
   .privacy-side { display: none !important; }
   .review-sheet { padding: 0; box-shadow: none; background: none; }
   .privacy-scroll { overflow: visible; }
+}
+
+/* --- evaluation ---------------------------------------------------------- */
+
+/* The Evaluation Dashboard reads `evaluation/baselines/*.md`, where most files say
+   `unmeasured`. So this block is built to make an ABSENCE legible rather than to
+   dress up a number: every state carries a word and a shape, nothing is a gauge
+   (a gauge needs a target, and no target has been defended), and the weak axes
+   of a measurement get the same box as its headline. */
+
+/* A state as a word with a glyph. The glyph is the second channel, so the state
+   survives greyscale print and a reader who cannot separate the hues. */
+.eval-state {
+  display: inline-flex;
+  gap: var(--dga-space-2);
+  align-items: center;
+  white-space: nowrap;
+  font-size: var(--dga-font-size-sm);
+  font-weight: var(--dga-font-weight-medium);
+}
+
+.eval-state__glyph {
+  flex: none;
+  inline-size: 0.875rem;
+  block-size: 0.875rem;
+}
+
+/* `unmeasured` is not a fault, so it stays the quiet hue; a gate that was run and
+   did not finish takes the attention hue, because somebody has to come back to it. */
+.eval-state[data-state="measured"] { color: var(--dga-color-status-completed); }
+.eval-state[data-state="unmeasured"] { color: var(--dga-color-ink-subtle); }
+.eval-state[data-state="unverified"] { color: var(--dga-color-status-awaiting-review); }
+.eval-state[data-state="unstated"] { color: var(--dga-color-ink-subtle); }
+
+/* The ledger: how much of the registry is actually known. */
+.eval-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dga-space-4) var(--dga-space-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-inline-size: none;
+}
+
+.eval-counts__item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dga-space-1);
+  align-items: flex-start;
+  max-inline-size: 22ch;
+}
+
+.eval-counts__n {
+  font-family: var(--dga-font-serif);
+  font-size: var(--dga-font-size-3xl);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+/* Headline and weak axes side by side, in boxes of equal width. The equality is
+   the argument: the file's author bolded both in the same table. */
+.eval-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  gap: var(--dga-space-6) var(--dga-space-8);
+  align-items: start;
+}
+
+.eval-pair__side {
+  min-inline-size: 0;
+}
+
+.eval-pair__title {
+  font-size: var(--dga-font-size-lg);
+}
+
+/* The figure is display matter: serif, large, tabular, set close. */
+.eval-headline__label {
+  color: var(--dga-color-ink-subtle);
+  font-size: var(--dga-font-size-xs);
+}
+
+.eval-headline__value {
+  font-family: var(--dga-font-serif);
+  font-size: clamp(1.75rem, 1.3rem + 1.6vw, 2.5rem);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  max-inline-size: 30ch;
+}
+
+.eval-headline__metric {
+  font-size: var(--dga-font-size-sm);
+  color: var(--dga-color-ink-muted);
+}
+
+/* Provenance is marginalia: small, mono where it is a machine reference. */
+.eval-provenance {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: var(--dga-space-3) var(--dga-space-5);
+  margin: 0;
+  max-inline-size: none;
+}
+
+.eval-provenance__item > dt {
+  color: var(--dga-color-ink-subtle);
+  font-size: var(--dga-font-size-xs);
+}
+
+.eval-provenance__item > dd {
+  margin: 0;
+  font-family: var(--dga-font-mono);
+  font-size: var(--dga-font-size-xs);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
+}
+
+/* A flagged figure keeps a rule on its reading edge, so it is still marked when
+   the hue is gone. The hue is attention, never severity: a weak axis in a metric
+   is not an incident. */
+.eval-flagged {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: var(--dga-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-inline-size: none;
+}
+
+.eval-flagged__item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dga-space-1);
+  padding-block: var(--dga-space-3);
+  padding-inline: var(--dga-space-4);
+  border-inline-start: var(--dga-border-width-thick) solid var(--dga-color-status-awaiting-review);
+  background: var(--dga-color-surface-sunken);
+  max-inline-size: none;
+}
+
+.eval-flagged__value {
+  font-family: var(--dga-font-serif);
+  font-size: var(--dga-font-size-2xl);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+.eval-flagged__what {
+  font-size: var(--dga-font-size-sm);
+}
+
+.eval-flagged__row {
+  font-weight: var(--dga-font-weight-semibold);
+}
+
+.eval-flagged__column {
+  color: var(--dga-color-ink-muted);
+}
+
+/* The rest of the row, inline, so the figure is never read on its own. */
+.eval-flagged__context {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dga-space-1) var(--dga-space-3);
+  margin: 0;
+  max-inline-size: none;
+}
+
+.eval-flagged__context > div {
+  display: flex;
+  gap: var(--dga-space-1);
+  align-items: baseline;
+  font-family: var(--dga-font-mono);
+  font-size: var(--dga-font-size-2xs);
+}
+
+.eval-flagged__context dt {
+  color: var(--dga-color-ink-subtle);
+}
+
+.eval-flagged__context dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.eval-flagged__note {
+  color: var(--dga-color-ink-subtle);
+  font-size: var(--dga-font-size-2xs);
+  line-height: 1.5;
+}
+
+/* "No threshold" is a position that was argued for, so it is set as a statement
+   with its argument under it - not left as an empty cell. */
+.eval-threshold {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dga-space-2);
+  padding-block: var(--dga-space-4);
+  padding-inline: var(--dga-space-5);
+  border: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+  border-radius: var(--dga-radius-lg);
+  background: var(--dga-color-surface-sunken);
+}
+
+.eval-threshold__value {
+  font-family: var(--dga-font-serif);
+  font-size: var(--dga-font-size-lg);
+  max-inline-size: 74ch;
+}
+
+/* The caveat section travels with the number it qualifies. */
+.eval-caveat {
+  border-inline-start: var(--dga-border-width-thick) solid var(--dga-color-border);
+  padding-inline-start: var(--dga-space-4);
+}
+
+.eval-note {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dga-space-2);
+}
+
+.eval-note > h3 {
+  font-size: var(--dga-font-size-md);
+}
+
+.eval-note > p {
+  color: var(--dga-color-ink-muted);
+  font-size: var(--dga-font-size-sm);
+  line-height: 1.6;
+  max-inline-size: 78ch;
+}
+
+/* A table caption is the table's name, not a banner over it. */
+.eval-table__caption {
+  color: var(--dga-color-ink-subtle);
+  font-size: var(--dga-font-size-xs);
+  text-align: start;
+  padding-block-end: var(--dga-space-2);
+}
+
+/* A registry value is prose as often as it is a number ("unmeasured - there is no
+   baseline, so there is no threshold"), so it wraps instead of truncating: a
+   truncated reason is how a caveat stops being read. */
+.eval-value-cell {
+  font-variant-numeric: tabular-nums;
+  min-inline-size: 16ch;
+  max-inline-size: 48ch;
+}
+
+/* An absence is named, never blank. */
+.eval-absent {
+  color: var(--dga-color-ink-subtle);
+  font-style: italic;
+}
+
+@media print {
+  /* The registry is the point of printing this surface, so nothing in it is hidden
+     and the equal-width pair falls back to one column of running text. */
+  .eval-pair {
+    display: block;
+  }
+
+  .eval-flagged,
+  .eval-provenance {
+    display: block;
+  }
+
+  .eval-flagged__item {
+    break-inside: avoid;
+    margin-block-end: var(--dga-space-3);
+  }
+}
+
+/* --- audit & analysis ---------------------------------------------------- */
+
+/* Both surfaces are the marginalia layout at its most literal: the thing being
+   asserted sits in a measure, and its apparatus - severity, support,
+   provenance, confidence, who said it - sits in the margin beside it. Nothing
+   on either surface acts; they are reading surfaces, so there is no control
+   styling here at all. */
+
+/* Severity: five bars and a word. The bar COUNT carries the ranking, so it
+   survives greyscale print and a reader who cannot separate the hues; the hue
+   only reinforces what the word already says. */
+.severity {
+  display: inline-flex;
+  gap: var(--dga-space-2);
+  align-items: center;
+  white-space: nowrap;
+  font-size: var(--dga-font-size-sm);
+  font-weight: var(--dga-font-weight-medium);
+}
+
+.severity__bars {
+  display: inline-flex;
+  gap: 2px;
+  align-items: flex-end;
+}
+
+.severity__bar {
+  inline-size: 3px;
+  block-size: 0.5rem;
+  border-radius: 1px;
+  background: currentcolor;
+  opacity: 0.22;
+}
+
+.severity__bar[data-on="true"] {
+  opacity: 1;
+}
+
+.severity[data-severity="info"] { color: var(--dga-color-severity-info); }
+.severity[data-severity="low"] { color: var(--dga-color-severity-low); }
+.severity[data-severity="medium"] { color: var(--dga-color-severity-medium); }
+.severity[data-severity="high"] { color: var(--dga-color-severity-high); }
+.severity[data-severity="critical"] { color: var(--dga-color-severity-critical); }
+
+/* A finding's resolution state. Open is the quiet hue: an open finding is the
+   normal state of a finding, not an alarm. */
+.finding-status {
+  font-size: var(--dga-font-size-sm);
+  color: var(--dga-color-ink-muted);
+  white-space: nowrap;
+}
+
+.finding-status[data-status="open"] { color: var(--dga-color-status-awaiting-review); }
+.finding-status[data-status="resolved"] { color: var(--dga-color-status-completed); }
+
+/* A state the contract will not let us assert. Ruled rather than coloured,
+   because it is a refusal to display, not a status. */
+.finding-status--unprovable {
+  padding-inline-start: var(--dga-space-2);
+  border-inline-start: var(--dga-border-width-thick) solid var(--dga-color-severity-high);
+  color: var(--dga-color-ink);
+  font-style: italic;
+  white-space: normal;
+}
+
+.findings,
+.claims {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dga-space-5);
+}
+
+/* One finding: title and marks over a hairline, body in the measure, apparatus
+   in the margin on wide screens and under the body when there is no margin. */
+.finding {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--dga-space-4);
+  padding: var(--dga-space-5);
+  border: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+  border-radius: var(--dga-radius-lg);
+  background: var(--dga-color-surface);
+}
+
+.finding__head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dga-space-2) var(--dga-space-4);
+  align-items: baseline;
+  justify-content: space-between;
+  padding-block-end: var(--dga-space-3);
+  border-block-end: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+}
+
+/* The finding's type is the document speaking about itself, so it takes the
+   serif, like a report section title. */
+.finding__title {
+  font-family: var(--dga-font-serif);
+  font-size: var(--dga-font-size-lg);
+  margin: 0;
+}
+
+.finding__marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dga-space-2) var(--dga-space-4);
+  align-items: center;
+}
+
+.finding__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dga-space-2);
+}
+
+.finding-line {
+  font-size: var(--dga-font-size-sm);
+  max-inline-size: 74ch;
+}
+
+.finding-line__label {
+  color: var(--dga-color-ink-subtle);
+}
+
+.finding-line__key {
+  font-size: var(--dga-font-size-xs);
+}
+
+.finding__apparatus {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dga-space-3) var(--dga-space-6);
+  align-items: flex-start;
+  padding-block-start: var(--dga-space-3);
+  border-block-start: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+}
+
+.finding__apparatus > * {
+  max-inline-size: none;
+}
+
+/* An accusation with no page and no block. Ruled and named, never quiet: the
+   schema requires provenance, so its absence is a defect and reads as one. */
+.finding__no-evidence {
+  padding-inline-start: var(--dga-space-2);
+  border-inline-start: var(--dga-border-width-thick) solid var(--dga-color-severity-high);
+  color: var(--dga-color-severity-high);
+  font-family: var(--dga-font-sans);
+  font-style: italic;
+}
+
+.finding__meta,
+.audit-counters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dga-space-3) var(--dga-space-6);
+  margin: 0;
+  max-inline-size: none;
+}
+
+.finding__meta > div,
+.audit-counters > div {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.finding__meta dt,
+.audit-counters dt {
+  color: var(--dga-color-ink-subtle);
+  font-size: var(--dga-font-size-xs);
+}
+
+.finding__meta dd,
+.audit-counters dd {
+  margin: 0;
+  font-size: var(--dga-font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The counters are the audit's account of itself, so they are set larger than
+   the per-finding metadata: whether a check ran at all outranks any one result. */
+.audit-counters dd {
+  font-family: var(--dga-font-serif);
+  font-size: var(--dga-font-size-xl);
+  line-height: 1.1;
+}
+
+.audit-counters--severity dt {
+  color: var(--dga-color-ink);
+}
+
+.audit-counters--severity > div[data-severity="critical"] dd { color: var(--dga-color-severity-critical); }
+.audit-counters--severity > div[data-severity="high"] dd { color: var(--dga-color-severity-high); }
+.audit-counters--severity > div[data-severity="medium"] dd { color: var(--dga-color-severity-medium); }
+.audit-counters--severity > div[data-severity="low"] dd { color: var(--dga-color-severity-low); }
+.audit-counters--severity > div[data-severity="info"] dd { color: var(--dga-color-severity-info); }
+
+/* The severity filter is a row of links, so the filter lives in the URL and can
+   be sent to a colleague. `aria-current` carries the active one, and the style
+   follows the attribute rather than duplicating the decision. */
+.audit-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dga-space-2);
+  align-items: center;
+}
+
+.chip-link {
+  display: inline-flex;
+  gap: var(--dga-space-2);
+  align-items: center;
+  padding-block: var(--dga-space-1);
+  padding-inline: var(--dga-space-3);
+  border: var(--dga-border-width-thin) solid var(--dga-color-border);
+  border-radius: var(--dga-radius-pill);
+  color: var(--dga-color-ink-muted);
+  font-size: var(--dga-font-size-sm);
+  text-decoration: none;
+}
+
+.chip-link:hover {
+  color: var(--dga-color-ink);
+  border-color: var(--dga-color-border-strong);
+}
+
+.chip-link[aria-current="page"] {
+  border-color: var(--dga-color-ink);
+  color: var(--dga-color-ink);
+  font-weight: var(--dga-font-weight-medium);
+}
+
+/* One claim. Same division as a finding: the value and its sentence in the
+   measure, the support marker and provenance in the margin. */
+.claim {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--dga-space-3);
+  padding-block: var(--dga-space-4);
+  border-block-start: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+}
+
+.claim__main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dga-space-2);
+  align-items: flex-start;
+}
+
+/* A field key is a machine reference, never a sentence. */
+.claim__key {
+  font-size: var(--dga-font-size-xs);
+  color: var(--dga-color-ink-subtle);
+}
+
+/* The value is the answer, so it is display matter. */
+.claim__value {
+  display: inline-flex;
+  gap: var(--dga-space-2);
+  align-items: baseline;
+  flex-wrap: wrap;
+  font-family: var(--dga-font-serif);
+  font-size: var(--dga-font-size-xl);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+/* The unit sits beside the value, never folded into it: a quantity and its unit
+   are two facts and a reader has to be able to see both. */
+.claim__unit {
+  font-family: var(--dga-font-sans);
+  font-size: var(--dga-font-size-sm);
+  color: var(--dga-color-ink-muted);
+}
+
+/* An absence, ruled on the reading edge so it is not mistaken for an empty row. */
+.claim__missing {
+  padding-inline-start: var(--dga-space-3);
+  border-inline-start: var(--dga-border-width-thick) solid var(--dga-color-border);
+  color: var(--dga-color-ink-muted);
+  font-size: var(--dga-font-size-sm);
+  max-inline-size: 74ch;
+}
+
+.claim__apparatus {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: var(--dga-space-2) var(--dga-space-5);
+  align-items: center;
+}
+
+/* Support: a word with a glyph. Three shapes so extracted, inferred and missing
+   stay distinguishable without colour - the rule that an inferred claim is
+   never rendered as an extracted one. */
+.support {
+  display: inline-flex;
+  gap: var(--dga-space-2);
+  align-items: center;
+  white-space: nowrap;
+  font-family: var(--dga-font-sans);
+  font-size: var(--dga-font-size-xs);
+  font-weight: var(--dga-font-weight-semibold);
+  text-transform: lowercase;
+}
+
+.support__glyph {
+  flex: none;
+  inline-size: 0.8125rem;
+  block-size: 0.8125rem;
+}
+
+.support[data-support="extracted"] { color: var(--dga-color-ink); }
+.support[data-support="inferred"] { color: var(--dga-color-severity-medium); }
+.support[data-support="missing"] { color: var(--dga-color-ink-subtle); }
+
+.claim__basis,
+.claim__verification {
+  font-family: var(--dga-font-mono);
+  font-size: var(--dga-font-size-2xs);
+  color: var(--dga-color-ink-muted);
+}
+
+/* A demotion is worth seeing; a plain "supported" is not news. */
+.claim__verification[data-verification="unsupported"],
+.claim__verification[data-verification="contradicted"] {
+  color: var(--dga-color-severity-high);
+  font-weight: var(--dga-font-weight-semibold);
+}
+
+.claim__verification[data-verification="partial"] {
+  color: var(--dga-color-severity-medium);
+}
+
+/* A value with no citation is never shown as a fact; if one ever arrives, it is
+   marked as the defect it is. */
+.claim__uncited {
+  color: var(--dga-color-severity-high);
+  font-family: var(--dga-font-sans);
+  font-style: italic;
+}
+
+/* On a wide screen the apparatus moves into a real margin beside the measure,
+   which is the layout the whole visual language is named after. Logical
+   columns, so Arabic puts the margin on the other side for free. */
+@media (min-width: 64rem) {
+  .finding {
+    grid-template-columns: minmax(0, 1fr) 18rem;
+    grid-template-areas:
+      "head head"
+      "body apparatus";
+  }
+
+  .finding__head { grid-area: head; }
+  .finding__body { grid-area: body; }
+
+  .finding__apparatus {
+    grid-area: apparatus;
+    flex-direction: column;
+    gap: var(--dga-space-3);
+    padding-block-start: 0;
+    padding-inline-start: var(--dga-space-5);
+    border-block-start: 0;
+    border-inline-start: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+  }
+
+  .finding__meta {
+    flex-direction: column;
+    gap: var(--dga-space-2);
+  }
+
+  .claim {
+    grid-template-columns: minmax(0, 1fr) 18rem;
+  }
+
+  .claim__apparatus {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--dga-space-2);
+    padding-inline-start: var(--dga-space-5);
+    border-inline-start: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+  }
+}
+
+@media print {
+  /* Both surfaces print as evidence, so nothing is hidden and every card stays
+     whole. The filter is interface and goes. */
+  .audit-filter {
+    display: none !important;
+  }
+
+  .finding,
+  .claim {
+    break-inside: avoid;
+    border-color: var(--dga-color-border);
+  }
 }
 
 /* --- motion -------------------------------------------------------------- */

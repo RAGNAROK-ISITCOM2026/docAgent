@@ -5,14 +5,15 @@
 
 from __future__ import annotations
 
+from datetime import date
 from enum import StrEnum
-from uuid import UUID
 
 from pydantic import (
     AwareDatetime,
     BaseModel,
     ConfigDict,
     Field,
+    RootModel,
     confloat,
     conint,
     constr,
@@ -67,7 +68,9 @@ class Error(BaseModel):
         description="False for every authorization, isolation and policy refusal: retrying cannot help.",
     )
     retry_after_seconds: conint(ge=0) | None = None
-    correlation_id: constr(min_length=8, max_length=64)
+    correlation_id: constr(
+        pattern=r"^[A-Za-z0-9._-]{8,128}$", min_length=8, max_length=128
+    )
     details: dict[str, str | float | bool | None] | None = Field(
         None,
         description="Identifiers, counts and field NAMES only. A detail that quotes the offending value would leak it.",
@@ -86,6 +89,12 @@ class Provenance(BaseModel):
     )
     page_number: conint(ge=1)
     block_id: constr(min_length=1, max_length=64)
+
+
+class ResourceId(
+    RootModel[constr(pattern=r"^[A-Za-z0-9_-]+$", min_length=1, max_length=64)]
+):
+    root: constr(pattern=r"^[A-Za-z0-9_-]+$", min_length=1, max_length=64)
 
 
 class Sensitivity(StrEnum):
@@ -113,7 +122,7 @@ class DocumentAccepted(BaseModel):
     document_id: str
     version_id: str
     state: DocumentState
-    job_id: UUID
+    job_id: ResourceId
 
 
 class Document(BaseModel):
@@ -151,11 +160,102 @@ class DocumentPage(BaseModel):
     next_cursor: str | None = None
 
 
+class ProviderMode(StrEnum):
+    A_local = "A_local"
+    B_tenant_provider = "B_tenant_provider"
+    C_platform_key = "C_platform_key"
+
+
+class Activation(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    provider_id: ResourceId
+    tenant_id: ResourceId
+    mode: ProviderMode
+    endpoint_url: constr(max_length=2048) | None = Field(
+        None,
+        description="HTTPS only. Private, loopback and metadata addresses are refused; redirects and DNS are re-resolved.",
+    )
+    active: bool | None = False
+    confirmed_by: constr(max_length=64) | None = None
+    confirmed_at: AwareDatetime | None = None
+    displayed_text_hash: constr(max_length=128) | None = Field(
+        None,
+        description="A hash of what the confirming admin was shown - the audit trail of the instruction, not its text.",
+    )
+    dpa_on_file: bool | None = False
+    region: constr(max_length=64) | None = Field(
+        None,
+        description="No silent change of region. Pinned here so a change is a contract change.",
+    )
+    retention_days: conint(ge=0) | None = Field(
+        None, description="No silent change of retention policy."
+    )
+    external_sensitive_authorised: bool | None = Field(
+        False,
+        description="Whether this tenant has authorised Sensitive content leaving for this provider. Default false: unknown sensitivity is treated as Sensitive.",
+    )
+
+
+class TaskClass(RootModel[constr(max_length=64)]):
+    root: constr(max_length=64)
+
+
+class Capability(RootModel[constr(max_length=64)]):
+    root: constr(max_length=64)
+
+
+class Verification(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    verified_on: date | None = None
+    source: constr(pattern=r"^[A-Za-z0-9_.-]+$", max_length=64) | None = Field(
+        None, description="A reference to the evidence, not a description of it."
+    )
+
+
+class Governance(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    region: constr(max_length=64) | None = None
+    retention_days: conint(ge=0) | None = None
+    trains_on_data: bool | None = None
+    dpa_reference: constr(max_length=64) | None = None
+    transfer_mechanism: constr(max_length=64) | None = Field(
+        None,
+        description="The lawful basis for an international transfer, by reference.",
+    )
+    verification: Verification | None = None
+
+
+class CorpusMappingRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    document_type: constr(pattern=r"^[a-z0-9_]{1,64}$")
+
+
+class CorpusMapping(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    corpus_id: constr(max_length=64)
+    document_type: constr(pattern=r"^[a-z0-9_]{1,64}$")
+    active: bool
+
+
+class CorpusMappingPage(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    items: list[CorpusMapping]
+
+
 class Kind(StrEnum):
-    ocr = "ocr"
     agent = "agent"
-    export = "export"
-    privacy = "privacy"
 
 
 class JobRequest(BaseModel):
@@ -172,8 +272,16 @@ class JobRequest(BaseModel):
     idempotency_key: constr(max_length=128) | None = None
 
 
+class Kind1(StrEnum):
+    ocr = "ocr"
+    agent = "agent"
+    export = "export"
+    privacy = "privacy"
+
+
 class State(StrEnum):
     queued = "queued"
+    held = "held"
     running = "running"
     succeeded = "succeeded"
     failed = "failed"
@@ -195,7 +303,7 @@ class Run(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    run_id: UUID
+    run_id: ResourceId
     state: State1
     structure_id: str | None = None
     template_id: str | None = None
@@ -239,7 +347,7 @@ class ExportRequest(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    run_id: UUID
+    run_id: ResourceId
     format: Format
     include_citations: bool | None = True
     locale: constr(pattern=r"^[a-z]{2}(-[A-Z]{2})?$") | None = None
@@ -311,7 +419,7 @@ class RightsRequestState(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    request_id: UUID
+    request_id: ResourceId
     kind: str
     state: State3
     access_blocked: bool | None = Field(
@@ -334,26 +442,99 @@ class Event(StrEnum):
     run_cancelled = "run_cancelled"
 
 
-class AguiEvent(BaseModel):
+class Agent(StrEnum):
+    structurer = "structurer"
+    analyzer = "analyzer"
+    auditor = "auditor"
+    editor = "editor"
+    verifier = "verifier"
+    evaluator = "evaluator"
+
+
+class State4(StrEnum):
+    accepted = "accepted"
+    planning = "planning"
+    running = "running"
+    awaiting_review = "awaiting_review"
+    completed = "completed"
+    failed = "failed"
+    cancelled = "cancelled"
+
+
+class Metrics(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    duration_ms: conint(ge=0) | None = None
+    tool_calls_used: conint(ge=0) | None = None
+    steps_done: conint(ge=0) | None = None
+    steps_total: conint(ge=0) | None = None
+
+
+class ServerEvent(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
     event: Event
-    run_id: UUID
-    correlation_id: str | None = None
-    step: str | None = None
-    progress: confloat(ge=0.0, le=1.0) | None = None
-    error_code: str | None = None
+    run_id: constr(pattern=r"^[A-Za-z0-9_-]+$", min_length=1, max_length=64)
+    job_id: constr(pattern=r"^[A-Za-z0-9_-]+$", min_length=1, max_length=64) | None = (
+        None
+    )
+    correlation_id: constr(
+        pattern=r"^[A-Za-z0-9._-]{8,128}$", min_length=8, max_length=128
+    )
+    sequence: conint(ge=0) = Field(
+        ...,
+        description="Monotonic per run. Lets the client detect a gap after a reconnect instead of silently missing a step.",
+    )
+    emitted_at: AwareDatetime
+    step_id: constr(pattern=r"^[a-z0-9_-]+$", max_length=64) | None = None
+    agent: Agent | None = None
+    progress: confloat(ge=0.0, le=1.0) | None = Field(
+        None,
+        description="Fraction of the step, not of the document. Never a page count that would hint at the content.",
+    )
+    state: State4 | None = None
+    review_required: bool | None = None
+    review_record_id: constr(max_length=64) | None = None
+    reason_key: constr(pattern=r"^[a-z0-9._]+$", max_length=128) | None = Field(
+        None,
+        description="Catalogue key. A key cannot carry an excerpt; a formatted message could.",
+    )
+    error_code: constr(pattern=r"^[a-z_]+$", max_length=64) | None = Field(
+        None,
+        description="Mirrors common/error.json codes. The code only — no provider message, no stack, no detail value.",
+    )
+    retryable: bool | None = None
+    metrics: Metrics | None = Field(
+        None,
+        description="Counters and durations. Allowed because none of them reconstructs content.",
+    )
+
+
+class ModelEntry(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    provider_id: ResourceId
+    model_id: ResourceId
+    version: ResourceId
+    task_classes: list[TaskClass]
+    capabilities: list[Capability]
+    context_length: conint(ge=1)
+    max_output_tokens: conint(ge=1)
+    is_local: bool | None = False
+    governance: Governance | None = None
 
 
 class Job(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    job_id: UUID
-    kind: Kind
+    job_id: ResourceId
+    kind: Kind1
     state: State
-    run_id: UUID | None = None
+    run_id: ResourceId | None = None
     attempt: conint(ge=1) | None = None
     created_at: AwareDatetime
     error: Error | None = None
@@ -384,7 +565,7 @@ class Report(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    run_id: UUID
+    run_id: ResourceId
     structure_id: str
     template_id: str | None = None
     adapted: list[str] | None = Field(
@@ -392,3 +573,7 @@ class Report(BaseModel):
     )
     sections: list[ReportSection]
     generated_at: AwareDatetime
+
+
+class AguiEvent(RootModel[ServerEvent]):
+    root: ServerEvent

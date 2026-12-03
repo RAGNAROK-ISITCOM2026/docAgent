@@ -78,7 +78,7 @@ Read-only and ordered. **Do not restart, redeploy, flush or purge anything until
    scope report is counts and identifiers. **It never contains content, an excerpt, a filename or
    an email.**
 5. **Determine every store in scope.** Enumerate rather than guess; all fifteen are listed in
-   [`../../db/schema/erasure.md`](../../db/schema/erasure.md):
+   [`../../packages/db/schema/erasure.md`](../../packages/db/schema/erasure.md):
    ```
    scripts/erasure-e2e-test.sh --list-stores
    ```

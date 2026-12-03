@@ -98,8 +98,8 @@ Activating Qdrant is a **new store holding personal data**, so it may not be act
 appears in the retention and erasure tables — vectors inherit the document's retention period, and
 erasure means deleting points by `tenant_id` and `document_id` followed by a verification search. See
 [`../../services/api/app/privacy/retention.py`](../../services/api/app/privacy/retention.py),
-[`../../db/schema/retention.md`](../../db/schema/retention.md) and
-[`../../db/schema/erasure.md`](../../db/schema/erasure.md). Under the ADR rules in
+[`../../packages/db/schema/retention.md`](../../packages/db/schema/retention.md) and
+[`../../packages/db/schema/erasure.md`](../../packages/db/schema/erasure.md). Under the ADR rules in
 [`README.md`](README.md), enabling an optional component is itself an ADR, so activation produces a
 record of its own that supersedes the "not activated" state described here.
 

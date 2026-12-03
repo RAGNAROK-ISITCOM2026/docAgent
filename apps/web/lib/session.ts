@@ -97,6 +97,13 @@ export type Viewer = {
     readonly run: boolean;
     readonly review: boolean;
     readonly export: boolean;
+    /**
+     * Tenant configuration: the corpus-to-document-type mapping and provider activation.
+     * `tenant_admin` alone, with no `platform_admin` fallback — the API refuses that role
+     * (`llm/router.py` and `documents/corpora.py` both `require_roles(TENANT_ADMIN)`) because an
+     * operator must not decide which legal basis governs another party's corpus.
+     */
+    readonly admin: boolean;
   };
 };
 
@@ -113,6 +120,7 @@ export function toViewer(session: Session): Viewer {
       run: has("editor") || has("tenant_admin"),
       review: has("reviewer"),
       export: has("reviewer") || has("tenant_admin"),
+      admin: has("tenant_admin"),
     },
   };
 }

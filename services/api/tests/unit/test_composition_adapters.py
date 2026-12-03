@@ -1,0 +1,244 @@
+"""The composition root: the production guard, the catalogue, the resolver, the OCR write-back."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from docagent_shared import Sensitivity
+from factories import make_context
+
+from app.composition import (
+    InMemoryDocumentRepository,
+    RedisUsageCounter,
+    _Wiring,
+    load_model_registry,
+    system_resolver,
+)
+from app.core.settings import load_settings
+from app.documents.schemas import Document, DocumentState
+from app.documents.service import DocumentRow, NewDocument
+from app.documents.versions import VersionRecord
+from app.errors import EndpointRefused, InternalError
+from app.llm.endpoints import validate_endpoint
+from app.policy.acl import AclRecord, ResourceState
+from app.policy.usage import UsageUnavailable
+
+NOW = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+BASE_ENV = {
+    "API_ENV": "dev",
+    "API_TRUSTED_PROXY_CIDRS": "10.1.0.0/16",
+    "API_DB_DSN_REF": "T_DSN",
+    "API_REDIS_URL_REF": "T_REDIS",
+    "API_RABBITMQ_URL_REF": "T_AMQP",
+}
+HASH = "sha256:" + "a" * 64
+
+
+def _app() -> Any:
+    return SimpleNamespace(state=SimpleNamespace())
+
+
+def test_production_refuses_while_any_adapter_is_provisional() -> None:
+    """An API whose documents live in a dict would lose a tenant's data and report success."""
+    wiring = _Wiring(_app())
+    wiring.register("publisher", object())
+    wiring.register("document_repository", object(), provisional=True)
+    with pytest.raises(InternalError) as caught:
+        wiring.refuse_if_provisional(load_settings({**BASE_ENV, "API_ENV": "production"}))
+    assert caught.value.details["reason_code"] == "provisional_adapters_in_production"
+    assert "document_repository" in caught.value.details["missing"]
+
+
+def test_the_refusal_names_only_the_adapters_that_are_still_provisional() -> None:
+    """The guard shrinks as adapters become real, instead of being all-or-nothing."""
+    wiring = _Wiring(_app())
+    wiring.register("publisher", object())
+    wiring.register("usage_counter", object())
+    wiring.register("job_repository", object(), provisional=True)
+    with pytest.raises(InternalError) as caught:
+        wiring.refuse_if_provisional(load_settings({**BASE_ENV, "API_ENV": "production"}))
+    assert caught.value.details["missing"] == ["job_repository"]
+
+
+def test_production_is_allowed_once_nothing_is_provisional() -> None:
+    """The guard is a gate, not a permanent block: all-real passes."""
+    wiring = _Wiring(_app())
+    wiring.register("publisher", object())
+    wiring.refuse_if_provisional(load_settings({**BASE_ENV, "API_ENV": "production"}))
+
+
+def test_a_development_environment_may_run_the_provisional_adapters() -> None:
+    """That is what they exist for: exercising the transport seam before the tables land."""
+    wiring = _Wiring(_app())
+    wiring.register("document_repository", object(), provisional=True)
+    wiring.refuse_if_provisional(load_settings(BASE_ENV))
+
+
+def test_no_catalogue_means_no_model_is_offered() -> None:
+    """An entry without its governance facts would make the activation screen overstate them."""
+    assert load_model_registry(None).entries == ()
+
+
+def test_a_malformed_catalogue_is_a_startup_failure_not_an_empty_registry(tmp_path: Path) -> None:
+    """A typo must not quietly remove every model from the activation screen."""
+    bad = tmp_path / "models.json"
+    bad.write_text("{not json", encoding="utf-8")
+    with pytest.raises(InternalError) as caught:
+        load_model_registry(str(bad))
+    assert caught.value.details["reason_code"] == "bad_model_catalogue"
+
+
+def test_a_catalogue_entry_missing_its_governance_facts_is_refused(tmp_path: Path) -> None:
+    """`ModelEntry` is the gate: an unverified field is reported, never defaulted."""
+    bad = tmp_path / "models.json"
+    bad.write_text(json.dumps([{"provider_id": "p", "model_id": "m"}]), encoding="utf-8")
+    with pytest.raises(InternalError):
+        load_model_registry(str(bad))
+
+
+def test_a_valid_catalogue_loads(tmp_path: Path) -> None:
+    """The happy path: a complete entry is available for activation."""
+    good = tmp_path / "models.json"
+    good.write_text(
+        json.dumps(
+            [
+                {
+                    "provider_id": "local",
+                    "model_id": "qwen2.5",
+                    "version": "7b",
+                    "task_classes": ["economy"],
+                    "capabilities": ["chat"],
+                    "context_length": 8192,
+                    "max_output_tokens": 2048,
+                    "is_local": True,
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    assert [entry.model_id for entry in load_model_registry(str(good)).entries] == ["qwen2.5"]
+
+
+def test_the_resolver_returns_every_answer_so_one_bad_record_refuses_the_name() -> None:
+    """`validate_endpoint` refuses a whole name if any answer is non-public."""
+    assert "127.0.0.1" in system_resolver("localhost")
+
+
+def test_a_loopback_name_is_refused_by_the_ssrf_gate_through_this_resolver() -> None:
+    """The resolver and the gate together: in doubt, refuse."""
+    with pytest.raises(EndpointRefused):
+        validate_endpoint("https://localhost/v1", resolver=system_resolver)
+
+
+def test_an_unresolvable_name_yields_nothing_and_is_refused() -> None:
+    """A DNS failure is `dns_no_answer`, never a bypass."""
+    assert system_resolver("no-such-host.invalid") == ()
+    with pytest.raises(EndpointRefused):
+        validate_endpoint("https://no-such-host.invalid/v1", resolver=system_resolver)
+
+
+def test_a_usage_counter_without_a_window_is_unavailable() -> None:
+    """Redis is cache-only: a counter with no TTL would become a permanent store."""
+    counter = RedisUsageCounter("redis://127.0.0.1:1/0")
+    with pytest.raises(UsageUnavailable):
+        asyncio.run(counter.increment(key="quota:x:t:0", amount=1, window_seconds=0))
+
+
+def test_an_unreachable_usage_counter_raises_rather_than_reporting_zero() -> None:
+    """`policy.usage` turns this into `quota_exceeded`: an outage is not free capacity."""
+    counter = RedisUsageCounter("redis://127.0.0.1:1/0")
+    with pytest.raises(UsageUnavailable):
+        asyncio.run(counter.current(key="quota:x:t:0"))
+
+
+def _row(state: DocumentState) -> DocumentRow:
+    context = make_context()
+    return DocumentRow(
+        acl=AclRecord(
+            resource_id="doc-1",
+            tenant_id=str(context.tenant_id),
+            corpus_id=context.corpus_id,
+            acl_version=context.acl_version,
+            state=ResourceState(state.value),
+            sensitivity=Sensitivity.INTERNAL,
+            principals=frozenset({context.user_id}),
+        ),
+        metadata=Document(
+            document_id="doc-1",
+            corpus_id=context.corpus_id,
+            state=state,
+            sensitivity=Sensitivity.INTERNAL,
+            content_hash=HASH,
+            created_at=NOW,
+        ),
+    )
+
+
+def _seeded() -> tuple[Any, InMemoryDocumentRepository]:
+    context = make_context()
+    repository = InMemoryDocumentRepository()
+    asyncio.run(
+        repository.insert(
+            NewDocument(
+                tenant_id=str(context.tenant_id),
+                corpus_id=context.corpus_id,
+                owner_principal=context.user_id,
+                object_key=f"{context.tenant_id}/doc-1/v-1",
+                row=_row(DocumentState.ACCEPTED),
+                version=VersionRecord(
+                    document_id="doc-1", version_id="v-1", content_hash=HASH, created_at=NOW
+                ),
+            )
+        )
+    )
+    return context, repository
+
+
+def test_the_ocr_write_back_moves_the_acl_state_with_the_document() -> None:
+    """Leaving the ACL behind would keep a ready document permanently unreadable."""
+    context, repository = _seeded()
+    asyncio.run(
+        repository.record_ocr(
+            filters={
+                "tenant_id": str(context.tenant_id),
+                "document_id": "doc-1",
+                "version_id": "v-1",
+            },
+            state=DocumentState.READY,
+            page_count=3,
+            ir_object_ref="ir/doc-1/v-1.json",
+            error_code=None,
+        )
+    )
+    stored = asyncio.run(
+        repository.get(filters={"tenant_id": str(context.tenant_id), "document_id": "doc-1"})
+    )
+    assert stored is not None
+    assert stored.metadata.state is DocumentState.READY
+    assert stored.metadata.page_count == 3
+    assert stored.acl.state is ResourceState.READY
+
+
+def test_the_ocr_write_back_is_tenant_scoped() -> None:
+    """Another tenant's callback must not be able to move this document."""
+    context, repository = _seeded()
+    asyncio.run(
+        repository.record_ocr(
+            filters={"tenant_id": "tenant-b", "document_id": "doc-1", "version_id": "v-1"},
+            state=DocumentState.READY,
+            page_count=99,
+            ir_object_ref=None,
+            error_code=None,
+        )
+    )
+    stored = asyncio.run(
+        repository.get(filters={"tenant_id": str(context.tenant_id), "document_id": "doc-1"})
+    )
+    assert stored is not None
+    assert stored.metadata.state is DocumentState.ACCEPTED

@@ -13,7 +13,6 @@ import {
 export const dynamic = "force-dynamic";
 
 const ID = /^[A-Za-z0-9_.:-]{1,64}$/;
-const IDEMPOTENCY_KEY = /^[A-Za-z0-9_-]{1,128}$/;
 
 export const GET = withSession(async (session, request) => {
   const query = pickQuery(new URL(request.url).searchParams, ["limit", "cursor"]);
@@ -43,20 +42,21 @@ export const POST = withSession(async (session, request) => {
   // the API re-checks it regardless, but the UI never offers one and neither does this handler.
   const corpusId = defaultCorpusId();
   const subject = input["subject"];
-  const idempotencyKey = input["idempotency_key"];
 
   // `subject` is the user's own question: personal data, forwarded and never logged. It is
   // taken from the request body only — a subject composed from retrieved document text would
   // let a document write its own instruction.
+  //
+  // `idempotency_key` is deliberately NOT forwarded in the body. The API deduplicates on the
+  // `Idempotency-Key` HEADER and stores a hash of the body beside it, so a key that also sits
+  // in the body makes two identical submissions hash differently — turning the safety
+  // mechanism into either a second job or a 409. It travels as `clientKey` instead.
   const payload = {
     kind,
     ...(typeof documentId === "string" && ID.test(documentId) ? { document_id: documentId } : {}),
     corpus_id: corpusId,
     ...(typeof subject === "string" && subject.length > 0 && subject.length <= 2000
       ? { subject }
-      : {}),
-    ...(typeof idempotencyKey === "string" && IDEMPOTENCY_KEY.test(idempotencyKey)
-      ? { idempotency_key: idempotencyKey }
       : {}),
   } as JobRequest;
 
@@ -66,8 +66,10 @@ export const POST = withSession(async (session, request) => {
       path: "/jobs",
       method: "POST",
       json: payload,
-      // Retry is safe only because the caller supplied a key the API deduplicates on.
-      idempotent: "idempotency_key" in payload,
+      clientKey: input["idempotency_key"],
+      // Retry is safe: the client always carries a key the API deduplicates on, because
+      // `call` derives one for every JSON write.
+      idempotent: true,
     }),
     session.correlationId,
   );

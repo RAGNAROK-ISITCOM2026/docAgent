@@ -58,7 +58,7 @@ document by default.
 A copy of an identity document, collected and then kept, is itself a new processing activity with its
 own basis and retention. The platform stores a **keyed hash** of the contact point used to answer,
 not the contact point itself — `rights_requests.subject_contact_hmac`
-(`db/migrations/versions/0004_rights.py:10`), whose docstring records the reason: the register must
+(`packages/db/migrations/versions/0004_rights.py:10`), whose docstring records the reason: the register must
 not become a second copy of the identity it protects.
 
 **[NEEDS-SIGNOFF]** — the verification standard per situation.
@@ -159,17 +159,15 @@ today. Both are stated here so that no tenant assumes the platform supplies the 
 Each is a limit, not a refusal, and stating it is better than an assurance that does not hold. A
 blanket "all your data has been deleted" would be false.
 
-## 8. The defect that affects deadlines
+## 8. Deadline tracking: the defect and its fix
 
-Audited and reproducible. `_CHECKLIST_KINDS` (`services/api/app/privacy/rights.py:29`) includes only
-erasure, rectification and restriction. An **access**, **portability** or **objection** request
-therefore gets an empty store checklist, and `recompute` (`rights.py:75`) returns `completed` for an
-empty checklist. The request is stored as `open`, but every read path returns `recompute(state)`
-(`services/api/app/privacy/service.py:93`), so the API reports it as **completed**. Because
-`is_overdue` (`rights.py:132`) excludes completed requests, the one-month deadline **can never fire**
-for exactly the three request types that require a human to produce something.
+**The defect (now fixed in code).** `_CHECKLIST_KINDS` in `services/api/app/privacy/rights.py`
+listed only erasure, rectification and restriction. An **access**, **portability** or **objection**
+request therefore got an empty store checklist, `recompute` returned `completed` for an empty
+checklist, and because `is_overdue` excludes completed requests the one-month deadline **could
+never fire** for exactly the three request types that require a human to produce something.
 
-Observed:
+Observed before the fix:
 
 ```
 access       stored=open  api=completed  blocked=False  stores=0
@@ -178,9 +176,33 @@ objection    stored=open  api=completed  blocked=False  stores=0
 erasure      stored=open  api=open       blocked=True   stores=17
 ```
 
-Until this is fixed, **do not use the API's request state as the deadline tracker** for access,
-portability or objection requests. Track those manually. The fix is an open item in
-`services/api/app/privacy/README.md` §4.
+**What changed.** `services/api/app/privacy/checklists.py` now gives each of the six rights its own
+store list, derived from the retention table, with a per-store comment stating why the right does
+or does not reach that store. An access request is not an erasure request, so the lists differ:
+
+| Right | Stores on the checklist | Blocks access while open | Freezes the object |
+|---|---|---|---|
+| Access (art. 15) | 10 of 18 — searched and exported | no — it is read-only | no |
+| Portability (art. 20) | 5 of 18 — provided data only | no | no |
+| Rectification (art. 16) | all 18 | yes | no |
+| Erasure (art. 17) | all 18 | yes | no |
+| Restriction (art. 18) | all 18 | yes | yes |
+| Objection (art. 21) | 10 of 18 — derived copies deleted, source frozen | yes | yes |
+
+`recompute` no longer completes an empty checklist: it leaves the request **open**, so an
+unconfigured kind reads as unfinished rather than fulfilled. A seventh right added without a
+checklist raises instead of completing. The proof bar is right-specific: a read-side right is
+proven by a timed search that reports how much it returned (a count of 0 is a legitimate answer,
+a missing count is not an answer at all); a mutating right still requires zero residual matches.
+
+**Status: the deadline is now tracked for all six kinds** — `test_every_right_has_a_one_month_deadline_that_can_fire`
+in `services/api/tests/unit/test_privacy_rights_checklists.py` asserts it per kind.
+
+**What is still manual.** The checklist is now tracked, but **nothing produces an art. 15 or
+art. 20 export yet**: there is no export assembler and no `StoreEraser`/searcher adapter for any
+real store, so a human still has to do the work and report each store's result into the request.
+The deadline will now correctly show such a request as overdue, which is the intended behaviour —
+it is a prompt, not a failure of the tracker.
 
 ## 9. Related
 

@@ -5,35 +5,144 @@ Until this module existed `create_app()` wired nothing, so `core.deps.get_adapte
 authenticated request with `no_membership_source`. The routers, the policy layer and the ports
 were all finished; what was missing was the seam that joins them.
 
-Two rules shape what follows.
+Three rules shape what follows.
 
 **Tenancy comes from PostgreSQL, always.** `PostgresTenantMemberships` is the only adapter here
 that may decide which tenant a principal belongs to, because that decision is the tenant boundary
-itself. There is no in-memory stand-in for it: if the database cannot answer, `resolve_identity`
-turns the failure into a refusal (`membership_unavailable`) and the request stops.
+itself. There is no in-memory stand-in: if the database cannot answer, `resolve_identity` turns the
+failure into a refusal (`membership_unavailable`) and the request stops.
 
-**Every other adapter is explicitly provisional.** The in-memory implementations below hold state
-in this process only: they are lost on restart, not shared between workers, and are *not* a
-source of truth. They exist so the transport seam can be exercised end to end before the
-PostgreSQL repositories are written. `wire()` refuses to install them when `API_ENV` is a
-production environment, so a half-built plane cannot be deployed by accident.
+**Every adapter declares whether it is real.** `_Wiring.register` records each adapter with a
+`provisional=` flag and `wire()` refuses to start a production environment while *any* flag is
+still set, naming the offenders. The guard used to be a blanket refusal at the top of `wire()`,
+which meant making an adapter real changed nothing; now making one real removes it from the
+refusal and the refusal still fires for the rest.
+
+| adapter | state |
+| --- | --- |
+| `tenant_memberships` | **real** — `memberships` x `users` |
+| `publisher` | **real** — aio-pika, publisher confirms, persistent, bounded retry |
+| `queue_depth_probe` | **real** — passive queue declare, read per request |
+| `fanout` | **real** — Redis pub/sub, best effort by contract |
+| `usage_counter` | **real** — Redis, atomic `INCRBY` + `EXPIRE NX`, window in the key |
+| `scanner` | **real** — clamd, or `None`, which quarantines every upload |
+| `dns_resolver` | **real** — `socket.getaddrinfo`, all answers |
+| `document_repository`, `job_repository`, `event_journal`, `idempotency_store` | **real** under `sql_repositories` — see below |
+| `run_ledger` | **real** under `sql_repositories` — `run_claims`, one-statement check-and-take |
+| `run_documents` | **real** under `sql_repositories` — registered only there; absent is safe, partial is not |
+| `acl_version_registry` store | **real** under `sql_repositories` — `acl_versions` |
+| `run_repository`, `report_repository`, `run_command_repository` | provisional — `runs` has no review column; no table |
+| `rights_repository`, `legal_basis_registry` | provisional — owned by `privacy` |
+| `run_access_provider` | **real** — `runs -> jobs -> documents` x `document_acl` |
+| `corpus_document_types` | **real** — `corpus_document_types`, every query tenant-bound |
+| `model_registry`, `provider_repository`, `artifact_store` | provisional — catalogue is a file; no table; no sink |
+
+**`settings.sql_repositories` is what selects the SQL repositories, and the default is `False`.**
+The domain and transport suites run without a server, so a default that reached for a database
+would turn a missing DSN into a startup crash in every one of them. Production cannot inherit the
+default: with the flag off the stand-ins register `provisional=True` and `refuse_if_provisional`
+refuses to boot, naming each. Forgetting the flag is a refusal to start, never a silent run on
+dicts.
+
+**Two controls on every statement, in this order.** `tenant_id` is bound *in the statement* --
+that is the primary control, written out even where it looks redundant, because it holds
+regardless of role, session state or policy definition. The RLS GUC is set per transaction as a
+backstop. The second is not decoration and not optional:
+
+    -- as docagent_api (not a superuser), FORCEd policies, no GUC set
+    SELECT count(*) FROM documents;   -->  0
+    SELECT set_config('docagent.tenant_id', '<tenant A>', true);
+    SELECT count(*) FROM documents;   -->  1
+    SELECT set_config('docagent.tenant_id', '<tenant B>', true);
+    SELECT count(*) FROM documents;   -->  0
+
+So a repository that never armed the GUC would read **nothing** in production while passing every
+local check, because the development role is a superuser and bypasses RLS entirely. That is the
+fail-closed direction, and also a completely non-functional API. Arming it here is one half of a
+paired change: the other half is connecting as a role that RLS applies to, which is a deployment
+concern. Until that lands the backstop is still disarmed — by the role, no longer by the API.
+
+**What execution found that reading had not.** These are the defects a fake repository cannot
+show, each measured against the server:
+
+* `documents.av_scanned_at` -- a parameter inside `CASE WHEN ... THEN $n ELSE NULL END` has no
+  inferable type and PostgreSQL resolves it to `text`: "column av_scanned_at is of type timestamp
+  with time zone but expression is of type text". Every insert refused. Fixed with an explicit
+  `::timestamptz`.
+* `agui_event_journal.sequence` is `GENERATED ALWAYS AS IDENTITY`, so supplying a value -- even a
+  correctly computed per-run `max(sequence) + 1` -- fails outright. The column is now omitted and
+  the sequence is monotonic per *table*, which is all the resume contract needs.
+* **`JobKind` and `JobState` are not the vocabulary `jobs` accepts.** `JobState.HELD` has no value
+  in `jobs_state_known` at all, and it is the state that exists so a withheld job is *auditable*
+  rather than absent; `JobKind.PRIVACY` has none either, because the table splits that work into
+  `rights_request` and `retention_purge` and the record does not say which. `dead_lettered` and
+  `dead_letter` are the same fact under two spellings and are translated. The first two are
+  refused by name at the boundary: approximating `HELD` as `queued` would assert the broker had
+  seen a command it has not. Both need a decision between the enum and the CHECK, which is not
+  this module's to take alone.
+* `record_ocr` cannot mark a version `ready`: `document_versions_ready_needs_ir` requires
+  `ir_storage_key` AND `ir_sha256`, and the port is handed the IR's reference but never its hash.
+  The reference is recorded and the status is left alone; reads drive off `documents
+  .lifecycle_state`, which is updated. Writing a zero hash would turn a missing input into a false
+  claim of integrity.
+
+**What `insert` will not invent.** `documents.legal_basis` and `purpose` come from the tenant or
+they stay NULL, and `is_processable` is generated as clean-scan AND basis AND purpose AND not
+erased -- so a document with no recorded basis is unreadable. That is CLAUDE.md section 4 enforced
+by the schema rather than by a check someone has to remember, not a gap to paper over.
+`original_filename` is written NULL explicitly, and `owner_user_id` is resolved from the principal
+inside the statement, so an upload by a principal with no user row is refused rather than stored
+ownerless.
+
+`acl_version_registry` deserves its own warning even now that it is real: `policy/acl.py` step 4
+compares `record.acl_version` against `context.acl_version` by equality, so a wrong value here is
+not a partial outage but a **silent deny-all** — every read answers `acl_version_stale` and no log
+line says the counter is why. Verified against the server rather than assumed: a bump to 7 returns
+7, a later bump to 3 still returns 7 (the `GREATEST` is in the statement, so concurrent bumps
+cannot move it backwards), and a document whose `document_acl.acl_version` is `'7'` reads back
+under a context stamped 7. A document with **no** grant row gets `_NO_ACL_VERSION`, which is
+deliberately non-numeric: `INITIAL_ACL_VERSION` is `"0"`, so any numeric sentinel would start
+matching a fresh context by coincidence and widen access instead of denying it.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping, Sequence
+import json
+import socket
+from collections.abc import AsyncIterator, Mapping, Sequence
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any, Final
 
+from docagent_shared import Role, Sensitivity, TenantIsolationError
+
+from .core.identity import TrustedProxies
 from .core.logging import StructuredLogger
 from .core.settings import Settings
-from .documents.service import DocumentRow
-from .errors import InternalError
+from .documents.antivirus import ClamdScanner
+from .documents.schemas import Document, DocumentState
+from .documents.service import DocumentRow, NewDocument
+from .documents.versions import VersionRecord
+from .errors import Conflict, InternalError, NotFound, ValidationFailed
 from .jobs.idempotency import IdempotencyRecord
-from .jobs.schemas import Job
+from .jobs.routing import JobKind, JobState
+from .jobs.schemas import Analysis, Finding, Job, Report, ReportVersion, Run, RunState
 from .jobs.service import JobRecord
+from .llm.modes import Activation
+from .llm.registry import ModelEntry, ModelRegistry
+from .policy.acl import AclRecord, ResourceState
 from .policy.acl_versions import AclVersionRegistry
+from .policy.usage import UsageUnavailable
+from .privacy.corpus_types import CorpusDocumentTypeRepository, CorpusMapping
+from .privacy.erasure_stores import build_erasers, not_provisioned_stores, unwired_stores
+from .privacy.key_provisioning import select_key_custody
+from .privacy.legal_basis import InMemoryLegalBasisRegistry
+from .privacy.purge_stores import build_purgers, unpurged_stores
 from .privacy.schemas import RightsRequestState
+from .realtime.authorization import RunAccess
 from .realtime.service import MAX_RESUME_EVENTS
 
 _log = StructuredLogger()
@@ -41,7 +150,11 @@ _log = StructuredLogger()
 # asyncpg is the API unit's only database driver. It is imported inside `open_pool` so the domain
 # suite keeps running in an environment that has no driver installed.
 DEFAULT_POOL_TIMEOUT_SECONDS: Final = 5.0
-
+# Publishing is bounded: three attempts over a few hundred milliseconds, then the job row is
+# flagged and the request fails. An unbounded retry would hold a web worker on an 8 GB host.
+PUBLISH_ATTEMPTS: Final = 3
+PUBLISH_BACKOFF_SECONDS: Final = 0.2
+PUBLISH_TIMEOUT_SECONDS: Final = 5.0
 # Resolves `Remote-User` against `users.external_subject`, never against `email`: the forwarded
 # principal is pseudonymous by contract (`core.identity` refuses one containing "@"), and joining
 # on an email would make personal data the join key of every authenticated request.
@@ -56,6 +169,23 @@ _TENANTS_FOR_PRINCIPAL: Final = """
        AND (m.expires_at IS NULL OR m.expires_at > now())
      ORDER BY 1
 """
+
+# How long a granted claim is honoured before another delivery may take it. Longer than a run
+# should take and shorter than a human waits: a crashed worker must not strand a run for hours,
+# and a slow one must not have its run stolen mid-flight.
+LEASE_SECONDS: Final = 900
+
+_TERMINAL_RUN_STATES: Final = frozenset({RunState.COMPLETED, RunState.FAILED, RunState.CANCELLED})
+
+# Sort order for a findings page: critical first. By value rather than by the enum, so the real
+# SQL adapter can use the same mapping in an `ORDER BY CASE`.
+_SEVERITY_RANK: Final[dict[str, int]] = {
+    "info": 0,
+    "low": 1,
+    "medium": 2,
+    "high": 3,
+    "critical": 4,
+}
 
 
 class PostgresTenantMemberships:
@@ -74,6 +204,312 @@ class PostgresTenantMemberships:
     async def tenants_for(self, principal: str) -> Sequence[str]:
         rows = await self._pool.fetch(_TENANTS_FOR_PRINCIPAL, principal)
         return [row[0] for row in rows]
+
+
+_CURRENT_ACL_VERSION: Final = """
+    SELECT version::text FROM acl_versions WHERE tenant_id = $1::uuid
+"""
+
+# Monotonic by construction: the GREATEST() is in the statement, so two concurrent bumps cannot
+# move the counter backwards whichever order the database serialises them in.
+_BUMP_ACL_VERSION: Final = """
+    INSERT INTO acl_versions (tenant_id, version)
+         VALUES ($1::uuid, $2::bigint)
+    ON CONFLICT (tenant_id)
+      DO UPDATE SET version = GREATEST(acl_versions.version, EXCLUDED.version),
+                    bumped_at = now()
+      RETURNING version::text
+"""
+
+
+class PostgresAclVersions:
+    """`AclVersionStore` over `acl_versions`. Replaces the in-memory counter, which reset on
+    every restart — and a reset silently widened every read, because `policy.acl.evaluate`
+    compares the record's snapshot against this value and a record stamped `7` would start
+    matching a fresh `0` only by coincidence.
+
+    It is also what makes `PostgresRunAccess` able to grant anything at all: the grants in
+    `document_acl` carry a real `acl_version`, so a context stamped with the in-memory `0` denied
+    every one of them as stale.
+    """
+
+    __slots__ = ("_pool",)
+
+    def __init__(self, pool: Any) -> None:
+        self._pool = pool
+
+    async def current(self, tenant_id: str) -> str | None:
+        return await self._pool.fetchval(_CURRENT_ACL_VERSION, tenant_id)
+
+    async def bump_if_newer(self, tenant_id: str, candidate: str) -> str:
+        value = await self._pool.fetchval(_BUMP_ACL_VERSION, tenant_id, _as_int(candidate))
+        return str(value)
+
+
+# `runs -> jobs -> documents`, with the grant alongside. Every join after `runs` is a LEFT JOIN
+# on purpose: a document with no `document_acl` row must come back WITH NO GRANTS so the
+# predicate denies it, and must never be dropped from the result. Dropping it would shrink the
+# set `_decide` iterates over, and `_decide` denies only on the documents it is given — so a
+# missing grant row would make the run look MORE readable, not less.
+_RUN_ACCESS: Final = """
+    SELECT r.state                                   AS run_state,
+           j.document_id                             AS document_id,
+           d.corpus_id                               AS corpus_id,
+           d.sensitivity                             AS sensitivity,
+           d.quarantine_state                        AS quarantine_state,
+           d.is_processable                          AS is_processable,
+           (d.erased_at IS NOT NULL)                 AS erased,
+           a.acl_version                             AS acl_version,
+           a.principals                              AS principals,
+           a.roles_allowed                           AS roles_allowed,
+           a.rag_enabled                             AS rag_enabled
+      FROM runs r
+      JOIN jobs j
+        ON j.tenant_id = r.tenant_id AND j.job_id = r.job_id
+      LEFT JOIN documents d
+        ON d.tenant_id = j.tenant_id AND d.document_id = j.document_id
+      LEFT JOIN document_acl a
+        ON a.tenant_id = d.tenant_id AND a.document_id = d.document_id
+     WHERE r.tenant_id = $1::uuid
+       AND r.run_id = $2
+"""
+
+# `runs.state` is ("running", "succeeded", "failed", "cancelled", "timed_out"). Everything that
+# is not "running" is terminal, so a state added later is treated as terminal and refuses a
+# command rather than accepting one against a finished run.
+_LIVE_RUN_STATES: Final = frozenset({"running"})
+
+
+class RedisUsageCounter:
+    """`policy.usage.UsageCounterPort` over Redis. The quota that was never counted.
+
+    Both job routes used to pass `used=0`, so `consume_quota` compared 0 against the limit and no
+    per-period quota could ever trip. `policy.usage` is the predicate half (teammate B owns it);
+    this is the storage half.
+
+    Redis is the right store here and that is a considered choice, not a shortcut: the value is a
+    tenant id and an integer — no personal data — and `policy.usage.usage_key` puts the window
+    start *in the key*, so expiry is structural and needs no sweep. The TTL is set on creation and
+    is the quota window, which is what keeps this cache-only (ADR 0006).
+
+    `INCRBY` plus `EXPIRE NX` in one pipeline is what makes the check atomic: `increment` returns
+    the value *after* adding, so `consume_usage_quota` can compare without a read-then-write race
+    that would let two concurrent requests both spend the last unit. Every failure is re-raised as
+    `UsageUnavailable`, which `policy.usage` turns into `quota_exceeded` — an outage must not read
+    as free capacity.
+    """
+
+    __slots__ = ("_client", "_url")
+
+    def __init__(self, url: str) -> None:
+        self._url = url
+        self._client: Any = None
+
+    def _connect(self) -> Any:
+        if self._client is None:
+            import redis.asyncio as redis
+
+            self._client = redis.from_url(self._url, decode_responses=True)
+        return self._client
+
+    async def increment(self, *, key: str, amount: int, window_seconds: int) -> int:
+        if window_seconds <= 0:
+            # TTL is mandatory: a counter without one would become a permanent store.
+            raise UsageUnavailable("quota_window_invalid")
+        try:
+            client = self._connect()
+            pipe = client.pipeline(transaction=True)
+            pipe.incrby(key, amount)
+            # `nx=True`: the window's TTL is set once, by whoever created the key. Refreshing it
+            # on every request would slide the window and never let the allowance reset.
+            pipe.expire(key, window_seconds, nx=True)
+            result = await pipe.execute()
+        except Exception as exc:
+            raise UsageUnavailable("usage_counter_error") from exc
+        return int(result[0])
+
+    async def release(self, *, key: str, amount: int) -> None:
+        try:
+            await self._connect().decrby(key, amount)
+        except Exception as exc:
+            raise UsageUnavailable("usage_counter_error") from exc
+
+    async def current(self, *, key: str) -> int:
+        try:
+            value = await self._connect().get(key)
+        except Exception as exc:
+            raise UsageUnavailable("usage_counter_error") from exc
+        return int(value or 0)
+
+    async def close(self) -> None:
+        if self._client is not None:
+            await self._client.aclose()
+        self._client = None
+
+
+class AmqpPublisher:
+    """`core.broker.Publisher` over aio-pika, with publisher confirms and a bounded retry.
+
+    This replaces `LoggingPublisher`, which logged `broker.publish_dropped` and **discarded the
+    message**: every job row the API wrote was orphaned, because nothing ever reached a worker.
+
+    Three properties make the publish trustworthy rather than merely attempted:
+
+    * **Confirms.** The channel is opened with `publisher_confirms=True`, so `publish()` returns
+      only once the broker has acknowledged. Without confirms a successful `await` means "handed
+      to a socket", which is not durability.
+    * **Persistence.** Messages are `DeliveryMode.PERSISTENT` onto a durable topic exchange, so a
+      broker restart does not silently drop queued work.
+    * **Bounded retry, then surface.** Three attempts with a short backoff; after that the error
+      propagates, `jobs.service.create_job` flags the row through `mark_publish_failed` and the
+      request fails. Nothing is swallowed, so a job never looks queued when it is not.
+
+    The connection is made once (aio-pika reconnects underneath) and the channel is per publish,
+    because a channel is cheap and a channel error must not poison later publishes.
+    """
+
+    __slots__ = ("_connection", "_lock", "_url")
+
+    def __init__(self, url: str) -> None:
+        self._url = url
+        self._connection: Any = None
+        self._lock = asyncio.Lock()
+
+    async def _channel(self) -> Any:
+        import aio_pika
+
+        async with self._lock:
+            if self._connection is None or self._connection.is_closed:
+                self._connection = await aio_pika.connect_robust(self._url)
+        return await self._connection.channel(publisher_confirms=True)
+
+    async def publish(
+        self, exchange: str, routing_key: str, payload: dict[str, Any], headers: dict[str, str]
+    ) -> None:
+        import aio_pika
+
+        last: Exception | None = None
+        for attempt in range(1, PUBLISH_ATTEMPTS + 1):
+            try:
+                channel = await self._channel()
+                try:
+                    target = await channel.declare_exchange(
+                        exchange, aio_pika.ExchangeType.TOPIC, durable=True
+                    )
+                    message = aio_pika.Message(
+                        # `guard_payload` has already proved this is flat references only.
+                        body=json.dumps(payload, separators=(",", ":"), default=str).encode(),
+                        content_type="application/json",
+                        delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
+                        headers=dict(headers),
+                        correlation_id=headers.get("correlation_id"),
+                    )
+                    await asyncio.wait_for(
+                        target.publish(message, routing_key=routing_key),
+                        timeout=PUBLISH_TIMEOUT_SECONDS,
+                    )
+                finally:
+                    await channel.close()
+                return
+            except Exception as exc:  # noqa: BLE001 - retried below, then surfaced
+                last = exc
+                # The routing key is a stable code. The payload is never logged, not even its
+                # keys: they identify which references a tenant's command carried.
+                _log.warn(
+                    "broker.publish_retry",
+                    kind=routing_key,
+                    attempt=attempt,
+                    reason_code="publish_failed",
+                )
+                if attempt < PUBLISH_ATTEMPTS:
+                    await asyncio.sleep(PUBLISH_BACKOFF_SECONDS * attempt)
+        raise InternalError(
+            "the broker did not confirm the message", reason_code="publish_failed"
+        ) from last
+
+    async def close(self) -> None:
+        if self._connection is not None and not self._connection.is_closed:
+            await self._connection.close()
+        self._connection = None
+
+
+class AmqpQueueDepth:
+    """The back-pressure probe. Replaces the literal `0` that made back-pressure unreachable.
+
+    A *passive* declare is used deliberately: it reads the queue's message count without creating
+    it, so the probe cannot conjure the queue it is measuring and a missing queue is an error
+    rather than a reassuring zero. `core.deps.get_queue_depth` turns any failure into a depth over
+    the threshold, so a broker the API cannot observe refuses new work.
+    """
+
+    __slots__ = ("_connection", "_lock", "_queue", "_url")
+
+    def __init__(self, url: str, queue: str) -> None:
+        self._url = url
+        self._queue = queue
+        self._connection: Any = None
+        self._lock = asyncio.Lock()
+
+    async def __call__(self) -> int:
+        import aio_pika
+
+        async with self._lock:
+            if self._connection is None or self._connection.is_closed:
+                self._connection = await aio_pika.connect_robust(self._url)
+        channel = await self._connection.channel()
+        try:
+            queue = await channel.declare_queue(self._queue, passive=True)
+            return int(queue.declaration_result.message_count or 0)
+        finally:
+            await channel.close()
+
+    async def close(self) -> None:
+        if self._connection is not None and not self._connection.is_closed:
+            await self._connection.close()
+        self._connection = None
+
+
+class RedisFanout:
+    """`realtime.service.Fanout` over Redis pub/sub.
+
+    Consistent with "Redis is cache-only": pub/sub stores nothing at all. The durable journal is
+    written *first* by `realtime.service.emit`, which then treats a fan-out failure as degradation
+    and logs `realtime.fanout.degraded`. A reconnecting client replays from PostgreSQL, so losing
+    a published frame costs latency and never an event.
+    """
+
+    __slots__ = ("_client", "_url")
+
+    def __init__(self, url: str) -> None:
+        self._url = url
+        self._client: Any = None
+
+    async def publish(self, channel: str, payload: str) -> None:
+        if self._client is None:
+            import redis.asyncio as redis
+
+            self._client = redis.from_url(self._url, decode_responses=True)
+        await self._client.publish(channel, payload)
+
+    async def close(self) -> None:
+        if self._client is not None:
+            await self._client.aclose()
+        self._client = None
+
+
+def system_resolver(host: str) -> Sequence[str]:
+    """`llm.endpoints.Resolver`: every address the name resolves to, for the SSRF gate.
+
+    *Every* address, not the first: `validate_endpoint` refuses the whole name if any answer is
+    non-public, which is what makes one poisoned record enough to refuse. A resolution failure
+    returns nothing, and `validate_endpoint` turns that into `dns_no_answer` — a refusal, not a
+    bypass.
+    """
+    try:
+        answers = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
+    except OSError:
+        return ()
+    return tuple({str(answer[4][0]) for answer in answers})
 
 
 class InMemoryAclVersions:
@@ -112,13 +548,74 @@ class InMemoryDocumentRepository:
     clause: a row whose `tenant_id` differs is invisible, not merely unranked.
     """
 
-    __slots__ = ("_rows",)
+    __slots__ = ("_rows", "_versions")
 
     def __init__(self) -> None:
         self._rows: list[tuple[dict[str, Any], DocumentRow]] = []
+        self._versions: list[tuple[dict[str, Any], Any]] = []
 
     def add(self, keys: Mapping[str, Any], row: DocumentRow) -> None:
         self._rows.append((dict(keys), row))
+
+    async def insert(self, record: NewDocument) -> None:
+        # The keys are the columns a query may scope by. `object_key` and `owner_principal` are
+        # stored on the row, never used as a filter: neither is a thing a reader searches on.
+        self._rows.append(
+            (
+                {
+                    "tenant_id": record.tenant_id,
+                    "document_id": record.row.metadata.document_id,
+                    "corpus_id": record.corpus_id,
+                    "state": record.row.metadata.state.value,
+                },
+                record.row,
+            )
+        )
+        self._versions.append(
+            (
+                {
+                    "tenant_id": record.tenant_id,
+                    "document_id": record.version.document_id,
+                    "version_id": record.version.version_id,
+                },
+                record.version,
+            )
+        )
+
+    async def record_ocr(
+        self,
+        *,
+        filters: Mapping[str, Any],
+        state: DocumentState,
+        page_count: int | None,
+        ir_object_ref: str | None,
+        error_code: str | None,
+    ) -> None:
+        # `version_id` scopes the version row, not the document row, so it is dropped here.
+        document_filters = {k: v for k, v in filters.items() if k != "version_id"}
+        for index, (keys, row) in enumerate(self._rows):
+            if not _matches(keys, document_filters):
+                continue
+            metadata = row.metadata.model_copy(
+                update={
+                    "state": state,
+                    "page_count": page_count,
+                    "needs_review": state is DocumentState.NEEDS_REVIEW,
+                }
+            )
+            # The ACL record's state is what `policy.acl.evaluate` reads, so it has to move with
+            # the document's: leaving it behind would keep a ready document unreadable.
+            #
+            # The ENUM, not `state.value`. `model_copy` does not re-validate, so assigning the
+            # raw string leaves `AclRecord.state` a `str` — and `evaluate` step 3 asks
+            # `record.state is ResourceState.ERASED`, which a string never satisfies. That would
+            # make an erased document readable: a fail-open, from a one-word shortcut.
+            acl = row.acl.model_copy(update={"state": ResourceState(state.value)})
+            self._rows[index] = (
+                {**keys, "state": state.value},
+                DocumentRow(acl=acl, metadata=metadata),
+            )
+            return
 
     async def get(self, *, filters: Mapping[str, Any]) -> DocumentRow | None:
         for keys, row in self._rows:
@@ -136,6 +633,9 @@ class InMemoryDocumentRepository:
         return page, nxt
 
     async def versions(self, *, filters: Mapping[str, Any]) -> Sequence[Any]:
+        stored = [version for keys, version in self._versions if _matches(keys, filters)]
+        if stored:
+            return stored
         row = await self.get(filters=filters)
         return list(getattr(row.metadata, "versions", ())) if row is not None else []
 
@@ -178,6 +678,456 @@ class InMemoryJobRepository:
         page = matched[start : start + limit]
         nxt = str(start + limit) if start + limit < len(matched) else None
         return [_as_job(record) for record in page], nxt
+
+
+class InMemoryRunRepository:
+    """`realtime.execution.RunRepository`. Provisional — `runs` has no column for a review.
+
+    Registered rather than left absent for one reason: `run_repository` is named by
+    `api_v1.read_run`, `api_v1.review_run`, `internal_v1.report_run` and the command executor, and
+    its absence made every one of them 500 with `missing_adapter`. A provisional repository that is
+    honest about being one is better than a surface nobody can exercise.
+    """
+
+    __slots__ = ("_reviews", "_runs")
+
+    def __init__(self) -> None:
+        self._runs: dict[tuple[str, str], Run] = {}
+        self._reviews: dict[tuple[str, str], str] = {}
+
+    def add(self, tenant_id: str, run: Run) -> None:
+        self._runs[(tenant_id, run.run_id)] = run
+
+    async def get(self, *, filters: Mapping[str, Any]) -> Run | None:
+        return self._runs.get(_run_key(filters))
+
+    async def record_review(
+        self,
+        *,
+        filters: Mapping[str, Any],
+        decision: str,
+        reason_key: str | None,
+        note: str | None,
+    ) -> Run | None:
+        key = _run_key(filters)
+        run = self._runs.get(key)
+        if run is None:
+            return None
+        # `note` is accepted and dropped rather than logged: it is free text a reviewer typed and
+        # it belongs in PostgreSQL, which this adapter is not.
+        self._reviews[key] = decision
+        updated = run.model_copy(
+            update={
+                "state": RunState.COMPLETED if decision == "approve" else RunState.FAILED,
+                "review_required": False,
+            }
+        )
+        self._runs[key] = updated
+        return updated
+
+    async def record_state(self, *, filters: Mapping[str, Any], state: RunState) -> Run | None:
+        key = _run_key(filters)
+        run = self._runs.get(key)
+        if run is None:
+            return None
+        updated = run.model_copy(update={"state": state})
+        self._runs[key] = updated
+        return updated
+
+    def review_of(self, tenant_id: str, run_id: str) -> str | None:
+        return self._reviews.get((tenant_id, run_id))
+
+
+@dataclass(frozen=True, slots=True)
+class ClaimOutcome:
+    """What `POST /internal/v1/runs/{id}/claim` answers with.
+
+    Three states, not two, and conflating any pair of them loses a run: granted, already settled
+    (the worker acknowledges), and held by a live lease (the worker requeues).
+    """
+
+    claimed: bool
+    held_by_another: bool = False
+    reason: str | None = None
+
+
+class InMemoryRunLedger:
+    """`worker-agent` `RunLedgerPort` over a lease table. Provisional — see the module docstring.
+
+    This is the only thing standing between a redelivery and a second execution of a run, so the
+    rules are worth stating:
+
+    * A **settled** run refuses every later claim (`already_settled`), which is what makes a
+      redelivery a duplicate the worker can safely acknowledge.
+    * A claim is granted with a **lease**. A worker that dies mid-run leaves its claim open, and
+      the expiry here is what releases it — the worker never decides a foreign claim is stale and
+      its port offers no method to, because only the ledger can see all the claimants.
+    * While a lease is live, another delivery is **held**, never refused. `claimed: false` makes
+      the consumer acknowledge and drop the delivery, so answering false for a busy run would
+      lose it silently; the route turns `held_by_another` into `423`, which the worker requeues.
+    * The same holder re-claiming is granted. That is a redelivery to the worker that already
+      owns the run — refusing it would strand the delivery behind its own lease.
+    """
+
+    __slots__ = ("_claims", "_lease_seconds", "_lock", "_settled")
+
+    def __init__(self, *, lease_seconds: int = LEASE_SECONDS) -> None:
+        self._claims: dict[tuple[str, str], tuple[str, datetime]] = {}
+        self._settled: set[tuple[str, str]] = set()
+        self._lease_seconds = lease_seconds
+        self._lock = asyncio.Lock()
+
+    async def claim(
+        self,
+        *,
+        filters: Mapping[str, Any],
+        attempt: int,
+        holder: str,
+        now: datetime | None = None,
+    ) -> ClaimOutcome:
+        key = _run_key(filters)
+        moment = now or datetime.now(UTC)
+        # One lock around read-and-write: checking the lease and then taking it in two steps is
+        # the race this whole object exists to prevent.
+        async with self._lock:
+            if key in self._settled:
+                return ClaimOutcome(claimed=False, reason="already_settled")
+            held = self._claims.get(key)
+            if held is not None:
+                owner, expires_at = held
+                if expires_at > moment and owner != holder:
+                    return ClaimOutcome(claimed=False, held_by_another=True, reason="lease_held")
+            self._claims[key] = (holder, moment + timedelta(seconds=self._lease_seconds))
+            return ClaimOutcome(claimed=True, reason=None if held is None else "lease_taken_over")
+
+    async def finish(
+        self, *, filters: Mapping[str, Any], status: str, failure_code: str | None
+    ) -> None:
+        """Settle the run. Only a settled run makes a later redelivery a duplicate."""
+        key = _run_key(filters)
+        async with self._lock:
+            self._settled.add(key)
+            self._claims.pop(key, None)
+        _log.info("ledger.run_settled", run_id=key[1], state=status, error_code=failure_code)
+
+    def is_settled(self, tenant_id: str, run_id: str) -> bool:
+        return (tenant_id, run_id) in self._settled
+
+
+class InMemoryArtifactStore:
+    """`jobs.exports.ArtifactStore`. Provisional — nothing writes an artefact yet.
+
+    `worker-agent`'s export consumer writes through its own `ArtifactSinkPort` and owns no store,
+    so there is no sink adapter and therefore no artefact to read. Registering an empty store
+    rather than leaving the adapter absent is the honest shape: the routes answer 404 (or 409
+    while a render is in flight) instead of 500 `missing_adapter`, which is what a client should
+    see for an export that does not exist.
+
+    **Retention is owed when a real sink lands.** `ExportManifest.expires_at` exists and nothing
+    populates it; the first adapter that actually stores bytes owes a retention and erasure row
+    in the same change (CLAUDE.md section 3). Flagged to teammate B rather than left implicit.
+    """
+
+    __slots__ = ("_artifacts", "_states")
+
+    def __init__(self) -> None:
+        self._artifacts: dict[tuple[str, str], Any] = {}
+        self._states: dict[tuple[str, str], str] = {}
+
+    def add(self, tenant_id: str, export_id: str, artifact: Any) -> None:
+        self._artifacts[(tenant_id, export_id)] = artifact
+
+    def set_state(self, tenant_id: str, export_id: str, state: str) -> None:
+        self._states[(tenant_id, export_id)] = state
+
+    async def get(self, *, filters: Mapping[str, Any]) -> Any:
+        return self._artifacts.get(_export_key(filters))
+
+    async def status_of(self, *, filters: Mapping[str, Any]) -> str | None:
+        return self._states.get(_export_key(filters))
+
+
+class InMemoryReportRepository:
+    """Report reads for `api_v1.read_report`. Provisional — there is no `reports` table."""
+
+    __slots__ = ("_reports",)
+
+    def __init__(self) -> None:
+        self._reports: dict[tuple[str, str], Report] = {}
+
+    def add(self, tenant_id: str, report: Report) -> None:
+        self._reports[(tenant_id, report.run_id)] = report
+
+    async def get(self, *, filters: Mapping[str, Any]) -> Report | None:
+        return self._reports.get(_run_key(filters))
+
+
+class InMemoryRunDocuments:
+    """`runs_for_document` for `jobs.findings.list_document_runs`. Provisional, and *bounded*.
+
+    `wire()` registers `PostgresRunDocuments` only under `sql_repositories`, with the recorded
+    reason that "absent is safe here in a way that partial is not" — because
+    `realtime.authorization._decide` authorises against the subset it is handed, so an incomplete
+    set there fails **open**.
+
+    That reason does not extend to this adapter, and the distinction is the whole justification
+    for its existence: nothing authorises against it. `list_document_runs` puts the document
+    through the document read path first and returns run *identifiers* only; every run is then
+    authorised again by `GET /runs/{run_id}/analysis`, which is where data is actually released.
+    So an incomplete index costs a missing row in a list — it cannot widen access. It is still
+    `provisional=True`, so production refuses to start on it.
+
+    It is deliberately **not** registered under the name a future authorising consumer would
+    reach for by habit: if one appears, it must go through `PostgresRunDocuments` or state its own
+    case, rather than inheriting this one.
+    """
+
+    __slots__ = ("_runs",)
+
+    def __init__(self) -> None:
+        self._runs: dict[tuple[str, str], list[str]] = {}
+
+    def add(self, tenant_id: str, document_id: str, run_id: str) -> None:
+        held = self._runs.setdefault((tenant_id, document_id), [])
+        if run_id not in held:
+            held.append(run_id)
+
+    async def runs_for_document(self, *, tenant_id: str, document_id: str) -> list[str]:
+        if not tenant_id.strip():
+            raise TenantIsolationError(
+                "repository query built without a tenant scope",
+                tenant_id="",
+                reason_code="unscoped_query",
+            )
+        return list(self._runs.get((tenant_id, document_id), ()))
+
+
+class InMemoryFindingRepository:
+    """`jobs.findings.list_findings`. Provisional — there is no `findings` table.
+
+    Registered rather than left absent, for the same reason `InMemoryArtifactStore` is: the route
+    then answers an empty page for a run with no findings instead of 500 `missing_adapter`, which
+    is what a client should see for "nothing was raised". The filtering is done here rather than
+    in the route so the real adapter has a predicate to port into SQL: `tenant_id` and `run_id`
+    are part of the key, so a scan never visits another tenant's bucket.
+    """
+
+    __slots__ = ("_findings",)
+
+    def __init__(self) -> None:
+        self._findings: dict[tuple[str, str], list[Finding]] = {}
+
+    def add(self, tenant_id: str, run_id: str, *findings: Finding) -> None:
+        self._findings.setdefault((tenant_id, run_id), []).extend(findings)
+
+    async def list(
+        self,
+        *,
+        filters: Mapping[str, Any],
+        severity: str | None = None,
+        status: str | None = None,
+        limit: int = 50,
+        cursor: str | None = None,
+    ) -> dict[str, Any]:
+        tenant_id = _scoped_tenant(filters)
+        run_id = str(filters.get("run_id") or "")
+        rows = [
+            finding
+            for finding in self._findings.get((tenant_id, run_id), [])
+            if (severity is None or finding.severity.value == severity)
+            and (status is None or finding.status.value == status)
+        ]
+        # Severity first so the Audit Center's first page is the part that matters, then the
+        # detection time, then the id — a total order, so a cursor cannot skip or repeat a row.
+        rows.sort(key=lambda f: (-_SEVERITY_RANK[f.severity.value], f.detected_at, f.finding_id))
+        start = _cursor_offset(cursor)
+        page = rows[start : start + limit]
+        more = start + limit < len(rows)
+        return {"items": page, "next_cursor": str(start + limit) if more else None}
+
+
+class InMemoryAnalysisRepository:
+    """`jobs.findings.read_analysis`. Provisional — there is no `run_analyses` table.
+
+    `None` for an unknown run is meaningful: the route turns it into 404, so a run that has not
+    reached the Analyzer reads as "no analysis yet" rather than as an empty one, which would
+    report full coverage over zero claims.
+    """
+
+    __slots__ = ("_analyses",)
+
+    def __init__(self) -> None:
+        self._analyses: dict[tuple[str, str], Analysis] = {}
+
+    def add(self, tenant_id: str, analysis: Analysis) -> None:
+        self._analyses[(tenant_id, analysis.run_id)] = analysis
+
+    async def get(self, *, filters: Mapping[str, Any]) -> Analysis | None:
+        return self._analyses.get(_run_key(filters))
+
+
+class InMemoryReportVersionRepository:
+    """`jobs.patches`. Provisional — there is no `report_versions` table.
+
+    `append` enforces the one invariant the store itself must hold, rather than trusting the
+    caller to have computed it: a version may only be added at `head + 1`, and an existing
+    version is never replaced. The domain already refuses a stale `base_version`, but the store
+    is where two concurrent requests actually race, so the check belongs in both places. The real
+    adapter gets the same property from a primary key on `(tenant_id, run_id, version)`.
+    """
+
+    __slots__ = ("_versions",)
+
+    def __init__(self) -> None:
+        self._versions: dict[tuple[str, str], dict[int, ReportVersion]] = {}
+
+    def add(self, tenant_id: str, version: ReportVersion) -> None:
+        self._versions.setdefault((tenant_id, version.run_id), {})[version.version] = version
+
+    async def append(self, *, filters: Mapping[str, Any], version: ReportVersion) -> None:
+        key = _run_key(filters)
+        held = self._versions.setdefault(key, {})
+        if version.version in held:
+            raise Conflict(
+                "that report version already exists",
+                run_id=version.run_id,
+                version=version.version,
+            )
+        expected = (max(held) + 1) if held else 1
+        if version.version != expected:
+            raise Conflict(
+                "report versions are append-only and contiguous",
+                run_id=version.run_id,
+                version=version.version,
+            )
+        held[version.version] = version
+
+    async def head(self, *, filters: Mapping[str, Any]) -> ReportVersion | None:
+        held = self._versions.get(_run_key(filters))
+        return held[max(held)] if held else None
+
+    async def get(self, *, filters: Mapping[str, Any], version: int) -> ReportVersion | None:
+        return self._versions.get(_run_key(filters), {}).get(int(version))
+
+    async def list(self, *, filters: Mapping[str, Any]) -> list[ReportVersion]:
+        held = self._versions.get(_run_key(filters), {})
+        return [held[number] for number in sorted(held)]
+
+
+class InMemoryRunCommandRepository:
+    """`GET /internal/v1/runs/{run_id}/command`. Provisional — no table holds a run command.
+
+    An absent command is `None`, which the route turns into 404. A worker therefore gets a clean
+    "nothing stored for that run" rather than an empty envelope it would try to execute.
+    """
+
+    __slots__ = ("_commands",)
+
+    def __init__(self) -> None:
+        self._commands: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def add(self, tenant_id: str, run_id: str, command: Mapping[str, Any]) -> None:
+        self._commands[(tenant_id, run_id)] = dict(command)
+
+    async def get(
+        self, *, filters: Mapping[str, Any], plan_ref: str | None = None
+    ) -> dict[str, Any] | None:
+        return self._commands.get(_run_key(filters))
+
+
+class InMemoryProviderRepository:
+    """Provider activations for `llm/router.py`. Provisional — no activation table exists.
+
+    `get` returning `None` is meaningful rather than empty: `modes.require_active` turns it into
+    `provider_not_activated`, so an unstored provider is refused — which is the default the spec
+    asks for ("no provider is active by default").
+    """
+
+    __slots__ = ("_activations",)
+
+    def __init__(self) -> None:
+        self._activations: dict[tuple[str, str], Activation] = {}
+
+    async def save(self, activation: Activation) -> None:
+        self._activations[(activation.tenant_id, activation.provider_id)] = activation
+
+    async def get(self, *, tenant_id: str, provider_id: str) -> Activation | None:
+        return self._activations.get((tenant_id, provider_id))
+
+    async def list(self, *, tenant_id: str) -> list[Activation]:
+        """Every activation for one tenant, ordered so the Admin surface renders stably.
+
+        Scoped in the lookup, not filtered afterwards: the tenant is half the dict key, so a key
+        for another tenant is never visited. `llm/router.list_providers` re-checks each row
+        anyway, because a post-check over a store that cannot be wrong is what catches the store
+        that becomes wrong.
+        """
+        return [
+            activation
+            for (held, _provider), activation in sorted(self._activations.items())
+            if held == tenant_id
+        ]
+
+
+class InMemoryCorpusDocumentTypes:
+    """`privacy.corpus_types.CorpusDocumentTypeRepository`'s surface, with no database.
+
+    Provisional, and it exists for two callers: a stack with no PostgreSQL, and the transport
+    suite. It implements the **whole** repository surface — the read port *and* the admin writes
+    — because a stand-in that satisfies only half a port is a stand-in that passes a test the
+    real adapter would fail.
+
+    Empty by default, and empty **blocks every upload** with `corpus_blocked`. That is the
+    project's "no legal basis and purpose -> corpus blocked" rule in force rather than described:
+    the document type selects which legal basis gates an upload, so it is resolved server-side
+    from the corpus and never taken from a form field the uploader controls.
+    """
+
+    __slots__ = ("_types",)
+
+    def __init__(self) -> None:
+        # (tenant_id, corpus_id) -> (document_type, active)
+        self._types: dict[tuple[str, str], tuple[str, bool]] = {}
+
+    def register(self, *, tenant_id: str, corpus_id: str, document_type: str) -> None:
+        self._types[(tenant_id, corpus_id)] = (document_type, True)
+
+    async def document_type_for(self, *, tenant_id: str, corpus_id: str) -> str | None:
+        # `active` is part of the lookup, not a flag the caller checks afterwards: deactivating
+        # a corpus has to stop its uploads immediately.
+        entry = self._types.get((tenant_id, corpus_id))
+        if entry is None or not entry[1]:
+            return None
+        return entry[0]
+
+    async def configure(
+        self, *, tenant_id: str, corpus_id: str, document_type: str, actor_user_id: str | None
+    ) -> CorpusMapping:
+        self._types[(tenant_id, corpus_id)] = (document_type, True)
+        return CorpusMapping(
+            tenant_id=tenant_id, corpus_id=corpus_id, document_type=document_type, active=True
+        )
+
+    async def deactivate(
+        self, *, tenant_id: str, corpus_id: str, actor_user_id: str | None
+    ) -> None:
+        entry = self._types.get((tenant_id, corpus_id))
+        if entry is None:
+            # Same answer the SQL repository gives: a corpus that was never configured cannot be
+            # deactivated, and reporting success would be a lie an operator would act on.
+            raise NotFound("corpus is not configured for this tenant", corpus_id=corpus_id)
+        self._types[(tenant_id, corpus_id)] = (entry[0], False)
+
+    async def list_for_tenant(
+        self, *, tenant_id: str, limit: int = 100
+    ) -> tuple[CorpusMapping, ...]:
+        return tuple(
+            CorpusMapping(
+                tenant_id=tenant_id, corpus_id=corpus_id, document_type=entry[0], active=entry[1]
+            )
+            for (held, corpus_id), entry in sorted(self._types.items())
+            if held == tenant_id
+        )[:limit]
 
 
 class InMemoryRightsRepository:
@@ -250,11 +1200,11 @@ class InMemoryIdempotencyStore:
 
 
 class LoggingPublisher:
-    """`Publisher` that records the command instead of sending it.
+    """`Publisher` that records the command instead of sending it. **Tests only.**
 
-    No AMQP client is a dependency of this unit yet. Logging the routing key and the payload's
-    KEYS — never its values, which carry object references — keeps the publish observable without
-    pretending a worker received it.
+    Kept because the suite needs a publisher with no broker, and because asserting on `published`
+    is how the ordering tests show the row preceded the message. `wire()` never registers it —
+    `AmqpPublisher` is what a deployment gets. It logs the routing key as a code and nothing else.
     """
 
     __slots__ = ("_published",)
@@ -270,13 +1220,199 @@ class LoggingPublisher:
         self, exchange: str, routing_key: str, payload: dict[str, Any], headers: dict[str, str]
     ) -> None:
         self._published.append((exchange, routing_key))
-        _log.warn(
-            "broker.publish_dropped",
-            exchange=exchange,
-            routing_key=routing_key,
-            payload_keys=",".join(sorted(payload)),
-            reason_code="no_broker_client",
+        _log.warn("broker.publish_dropped", kind=routing_key, reason_code="no_broker_client")
+
+
+def load_model_registry(path: str | None) -> ModelRegistry:
+    """Read the model catalogue from a file, or return an empty registry.
+
+    Empty is the honest default: `ModelEntry` requires the governance facts (region, retention,
+    trains-on-data, verification date and source), and an entry without them would make the
+    activation screen overstate what we know. No file therefore means no model is offered, not a
+    model with reassuring blanks. A malformed file is a startup failure rather than a silent empty
+    registry — a typo must not quietly remove every model.
+    """
+    if not path:
+        _log.warn("llm.registry.empty", reason_code="no_catalogue_configured")
+        return ModelRegistry(())
+    try:
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+        entries = tuple(ModelEntry.model_validate(item) for item in raw)
+    except Exception as exc:
+        raise InternalError(
+            "the model catalogue could not be read",
+            reason_code="bad_model_catalogue",
+            setting="LLM_MODEL_CATALOGUE_PATH",
+        ) from exc
+    _log.info("llm.registry.loaded", result_count=len(entries))
+    return ModelRegistry(entries)
+
+
+def resource_state_of(row: Mapping[str, Any]) -> ResourceState:
+    """A document row -> the state `policy.acl.evaluate` reads. Fail closed in every branch.
+
+    `documents.quarantine_state` is about the *scan* ("quarantined", "scanning", "clean",
+    "infected", "scan_unavailable") and is not the lifecycle vocabulary `ResourceState` uses, so
+    it cannot be cast across. The mapping leans on `documents.is_processable`, which the database
+    computes and no caller can assert: clean antivirus AND a legal basis AND a purpose AND not
+    erased. Anything short of that is not readable.
+    """
+    if row.get("erased"):
+        return ResourceState.ERASED
+    if row.get("quarantine_state") == "infected":
+        return ResourceState.REJECTED
+    if not row.get("is_processable"):
+        # Covers a pending or unavailable scan *and* a clean document with no legal basis. One
+        # branch, because the consequence is identical: it may not be read.
+        return ResourceState.QUARANTINED
+    return ResourceState.ACCEPTED
+
+
+class PostgresRunAccess:
+    """`run_access_provider` over `runs -> jobs -> documents`, with `document_acl` alongside.
+
+    Until this existed the provider returned `documents=()`, and
+    `realtime.authorization._decide` denies on an empty tuple — so **every** subscribe was
+    refused `acl_denied` and the entire realtime surface was unreachable: the SSE route, the
+    WebSocket, `GET /runs/{id}`, the review route and the report route. Four teammates' work sat
+    behind this one join. It was recorded as "the fail-closed direction", which was true and
+    incomplete: it was also simply broken.
+
+    **Why a partial result must refuse rather than authorise.** `_decide` iterates the documents
+    it is handed and denies if any one fails. Hand it a subset and it authorises against the
+    subset — so a caller who may read one of a run's three documents would be allowed to
+    subscribe to all three. An incomplete join therefore fails *open*, not closed, which is the
+    opposite of what it looks like. Two defences:
+
+    * every join after `runs` is a LEFT JOIN, so a document with no grant row comes back with no
+      grants and denies, instead of vanishing from the set;
+    * `jobs` has one `document_id` column, so a run naming several documents cannot be recorded
+      completely. `JobRecord.document_count` carries how many were named, so the gap is visible
+      in the row rather than inferred. The real fix is a `run_documents` table, requested from
+      teammate B.
+
+    **Paths this join does NOT cover.** Each one makes the set smaller, and a smaller set is a
+    *wider* grant, so none of these is safe to leave implicit. Recorded here rather than
+    discovered later, because every one of them looks exactly like the bug this class fixed:
+
+    1. **A run naming several documents — closed, by an interim guard upstream.** `agent.runs`
+       permits `document_ids` up to 100 and `jobs` has one column, so only the first could be
+       recorded, and this provider would then authorise against a subset. That *was* the live
+       over-grant. It is now refused at creation instead: `jobs.service.create_job` rejects a job
+       naming more than one document (`document_set_not_recordable`), so every persisted run
+       names at most one and the set this join returns is complete by construction. The guard is
+       upstream rather than here because refusing at read time needs the count persisted and no
+       column holds it — `JobRecord.document_count` never reaches the database. **`run_documents`
+       removes the need for the guard** and turns multi-document runs from refused into working;
+       until then the invariant is structural, which is stronger than a check.
+    2. **A corpus-scoped run.** An agent run carries `corpus_id`, and retrieval over a corpus
+       touches documents nobody enumerated at creation time. The join cannot see them even in
+       principle; only a post-retrieval re-check can, which is `worker-agent`'s
+       `assert_export_allowed`/retrieval ACL and not this adapter's job.
+    3. **A re-run or a retry under a new job id.** `runs.job_id` points at one job; a run
+       re-queued under a different job row would resolve through whichever job the `runs` row
+       names, so a document added on the second attempt is invisible.
+    4. **A document reached through a derived artefact.** An export's sources are recorded in its
+       manifest, not in `jobs`; that path is authorised separately by
+       `documents.service.assert_sources_readable`, which is why it exists.
+    5. **`review_required`.** Not in the schema at all. Defaulted to True here, which is the
+       conservative direction, so a report read demands a recorded human decision.
+
+    Items 2 and 4 are correct-by-design: those documents are authorised where they are actually
+    resolved. Items 1 and 3 are gaps in what is *persisted*, and both close with a
+    `run_documents` table.
+    """
+
+    __slots__ = ("_pool",)
+
+    def __init__(self, pool: Any) -> None:
+        self._pool = pool
+
+    async def __call__(self, context: Any, run_id: str) -> RunAccess | None:
+        tenant_id = str(context.tenant_id)
+        rows = await self._pool.fetch(_RUN_ACCESS, tenant_id, run_id)
+        if not rows:
+            # No run, or another tenant's. The caller is told "not found" either way.
+            return None
+
+        run_state = str(rows[0]["run_state"])
+        documents: list[AclRecord] = []
+        for row in rows:
+            if not row["document_id"]:
+                # The run's job names no document. Nothing to authorise against, so nothing is
+                # authorised; the empty set below denies.
+                continue
+            documents.append(
+                AclRecord(
+                    resource_id=str(row["document_id"]),
+                    tenant_id=tenant_id,
+                    corpus_id=str(row["corpus_id"] or ""),
+                    # No grant row -> no acl_version to match -> stale -> deny. The document
+                    # stays in the set so that denial actually happens.
+                    acl_version=str(row["acl_version"] or ""),
+                    state=resource_state_of(row),
+                    sensitivity=Sensitivity.resolve(row["sensitivity"]),
+                    principals=frozenset(row["principals"] or ()),
+                    roles_allowed=frozenset(
+                        _role_or_none(value) for value in (row["roles_allowed"] or ())
+                    )
+                    - {None},  # type: ignore[arg-type]
+                    rag_enabled=bool(row["rag_enabled"]),
+                )
+            )
+        if not documents:
+            _log.warn(
+                "run_access.no_documents",
+                run_id=run_id,
+                tenant_id=tenant_id,
+                reason_code="run_names_no_document",
+            )
+        return RunAccess(
+            run_id=run_id,
+            tenant_id=tenant_id,
+            documents=tuple(documents),
+            # `runs` records no review requirement, so this cannot be read from the schema.
+            # True is the conservative answer: it makes `assert_review_satisfied` demand a
+            # recorded human decision before a report may be read. False would skip a review
+            # that policy imposed, which is the one direction that must never be guessed.
+            review_required=True,
+            terminal=run_state not in _LIVE_RUN_STATES,
         )
+
+
+def _role_or_none(value: object) -> Role | None:
+    """An unrecognised role name grants nothing rather than raising: least privilege by default,
+    and the same rule `identity.parse_roles` applies to a forwarded group."""
+    try:
+        return Role(str(value).strip().lower())
+    except ValueError:
+        return None
+
+
+def default_run_access(repository: InMemoryRunRepository) -> Any:
+    """`run_access_provider`: the callable `realtime.ws_router._run_access` expects.
+
+    Its absence alone took six of eleven business routes out with `missing_adapter`. The ACL facts
+    it returns come from the run's documents, because a subscription must not outlive the ACL of
+    what the run reads — and a run with no readable document yields an empty `documents`, which
+    `authorization._decide` denies on rather than defaulting to allow. Provisional with the
+    repository it reads: once `runs` can be joined to the documents a run touched, this returns
+    their real `AclRecord`s.
+    """
+
+    async def provide(context: Any, run_id: str) -> RunAccess | None:
+        run = await repository.get(filters={"tenant_id": str(context.tenant_id), "run_id": run_id})
+        if run is None:
+            return None
+        return RunAccess(
+            run_id=run_id,
+            tenant_id=str(context.tenant_id),
+            documents=(),
+            review_required=run.review_required,
+            terminal=run.state in _TERMINAL_RUN_STATES,
+        )
+
+    return provide
 
 
 async def open_pool(settings: Settings) -> Any:
@@ -306,47 +1442,1251 @@ async def open_pool(settings: Settings) -> Any:
     )
 
 
+# --- the SQL repositories -----------------------------------------------------------------------
+# Two controls, in this order, on every statement below.
+#
+# 1. `tenant_id` is bound **in the statement**. That is the primary control and it is written out
+#    even where it looks redundant, because it is the only one that holds regardless of role,
+#    session state or policy definition.
+# 2. The RLS GUC is set per transaction, as a backstop. This is not decoration: the policies are
+#    FORCEd and deny by default, and the `docagent_api` role is NOT a superuser, so a statement
+#    that never set `docagent.tenant_id` returns zero rows in production. The dev role *is* a
+#    superuser and bypasses RLS entirely, which means a repository leaning on the policy alone
+#    passes every local check and denies everything once deployed. `set_config(..., true)` is
+#    transaction-local, so a pooled connection cannot carry one tenant's scope into the next
+#    caller's query.
+_SET_TENANT_GUC: Final = "SELECT set_config('docagent.tenant_id', $1::text, true)"
+
+
+@asynccontextmanager
+async def _tenant_scope(pool: Any, tenant_id: str) -> AsyncIterator[Any]:
+    """One connection, one transaction, the tenant GUC bound for its duration."""
+    async with pool.acquire() as connection, connection.transaction():
+        await connection.execute(_SET_TENANT_GUC, tenant_id)
+        yield connection
+
+
+def _scoped_tenant(filters: Mapping[str, Any]) -> str:
+    """The repository's own tenant assertion, not the caller's.
+
+    `policy.tenant.require_scoped` already runs in the service layer, and this repeats its first
+    and most important check one layer lower on purpose: a helper that performs its own read
+    deserves its own assertion. `require_scoped` itself needs a `RequestContext`, which a
+    repository is deliberately not given — so what is re-asserted here is the part that does not
+    need one. An unscoped filter raises instead of issuing a statement that would be bounded by
+    nothing but RLS.
+    """
+    tenant_id = filters.get("tenant_id")
+    if not tenant_id or not str(tenant_id).strip():
+        raise TenantIsolationError(
+            "repository query built without a tenant scope",
+            tenant_id="",
+            reason_code="unscoped_query",
+        )
+    return str(tenant_id)
+
+
+def _recheck(tenant_id: str, rows: Sequence[Any]) -> Sequence[Any]:
+    """Re-check the tenant on the result (CLAUDE.md section 2: before the read *and* after).
+
+    Every read below selects `tenant_id::text`, so there is always something to compare. A row
+    whose tenant differs cannot be returned to the caller even once, so this raises rather than
+    filtering: a store that answered outside its scope is broken, and quietly dropping the row
+    would hide that.
+    """
+    for row in rows:
+        held = row["tenant_id"]
+        if held is not None and str(held) != tenant_id:
+            raise TenantIsolationError(
+                "stored row does not belong to the querying tenant",
+                tenant_id=tenant_id,
+                reason_code="row_not_scoped",
+            )
+    return rows
+
+
+# `documents.quarantine_state` is the *scan* vocabulary and `lifecycle_state` is the lifecycle
+# one; `documents_readable_requires_clean_scan` ties them together, so the pair is derived here
+# rather than stored twice by the caller. Unknown maps to "quarantined": fail closed.
+_QUARANTINE_FOR_STATE: Final = {
+    DocumentState.QUARANTINED: "quarantined",
+    DocumentState.SCANNING: "scanning",
+    DocumentState.REJECTED: "infected",
+    DocumentState.ACCEPTED: "clean",
+    DocumentState.EXTRACTING: "clean",
+    DocumentState.READY: "clean",
+    DocumentState.NEEDS_REVIEW: "clean",
+    DocumentState.ERASED: "clean",
+}
+
+# A grant row that does not exist must deny, and `policy.acl.evaluate` step 4 compares
+# `acl_version` by equality. "0" would be wrong here: `core.identity.INITIAL_ACL_VERSION` is "0",
+# so a document with no grant row would start *matching* a fresh context. `acl_versions.version`
+# is `>= 1` and rendered as digits, so a non-numeric sentinel can never equal a real version.
+_NO_ACL_VERSION: Final = "no-acl"
+
+# The owning principal is resolved to the `users` surrogate key inside the statement.
+# `RequestContext.user_id` is an `external_subject` (pseudonymous, possibly an email in some
+# deployments), never the uuid `users.user_id`, and the API has no other way to reach it:
+# `PostgresTenantMemberships` deliberately returns tenant ids only. An unknown principal makes
+# this subquery NULL, which the NOT NULL column refuses -- so an upload by a principal with no
+# user row fails rather than being stored ownerless.
+_USER_SURROGATE: Final = """
+    (SELECT u.user_id FROM users u
+      WHERE u.tenant_id = $1::uuid AND u.external_subject = $2 AND u.erased_at IS NULL)
+"""
+
+_DOCUMENT_READ_COLUMNS: Final = """
+           d.tenant_id::text                         AS tenant_id,
+           d.document_id                             AS document_id,
+           d.corpus_id                               AS corpus_id,
+           d.lifecycle_state                         AS lifecycle_state,
+           d.sensitivity                             AS sensitivity,
+           d.page_count                              AS page_count,
+           encode(d.content_sha256, 'hex')           AS content_hash,
+           d.rag_enabled                             AS rag_enabled,
+           d.created_at                              AS created_at,
+           d.quarantine_state                        AS quarantine_state,
+           d.is_processable                          AS is_processable,
+           (d.erased_at IS NOT NULL)                 AS erased,
+           a.acl_version                             AS acl_version,
+           a.principals                              AS principals,
+           a.roles_allowed                           AS roles_allowed,
+           a.rag_enabled                             AS acl_rag_enabled
+"""
+
+_INSERT_DOCUMENT: Final = f"""
+    INSERT INTO documents (
+           tenant_id, document_id, owner_user_id, corpus_id, original_filename,
+           mime_type, byte_size, content_sha256, page_count, sensitivity,
+           lifecycle_state, quarantine_state, av_scanned_at, legal_basis, purpose,
+           rag_enabled, current_version_no, storage_bucket, storage_key, created_at, updated_at)
+    VALUES ($1::uuid, $3, {_USER_SURROGATE}, $4, NULL,
+            $5, $6, decode($7, 'hex'), $8, $9,
+            $10, $11,
+            -- `documents_clean_needs_scan` requires a scan timestamp exactly when the scan came
+            -- back clean, so the column is derived from the state rather than passed separately.
+            -- The cast is load-bearing: inside a CASE whose other branch is NULL the parameter's
+            -- type cannot be inferred from context, and PostgreSQL resolves it to `text` --
+            -- "column av_scanned_at is of type timestamp with time zone but expression is of
+            -- type text". A fake repository never sees it; the server refuses every insert.
+            CASE WHEN $11 = 'clean' THEN $12::timestamptz ELSE NULL END, $13, $14,
+            false, 1, $15, $16, $12::timestamptz, $12::timestamptz)
+"""
+
+_INSERT_VERSION: Final = f"""
+    INSERT INTO document_versions (
+           tenant_id, document_id, version_no, version_id, status,
+           content_sha256, byte_size, page_count, created_by_user_id, created_at)
+    VALUES ($1::uuid, $3, 1, $4, $5, decode($6, 'hex'), $7, $8, {_USER_SURROGATE}, $9)
+"""
+
+_GET_DOCUMENT: Final = f"""
+    SELECT {_DOCUMENT_READ_COLUMNS}
+      FROM documents d
+      LEFT JOIN document_acl a
+        ON a.tenant_id = d.tenant_id AND a.document_id = d.document_id
+     WHERE d.tenant_id = $1::uuid
+       AND d.document_id = $2
+       AND ($3::text IS NULL OR d.corpus_id = $3)
+       AND ($4::text IS NULL OR d.lifecycle_state = $4)
+"""
+
+# `OFFSET` rather than a keyset cursor, to keep the opaque-cursor contract the in-memory
+# repository established (`DocumentListQuery.cursor` is an opaque string the client echoes back).
+# Bounded by `limit <= 100` from the query model, so the scan cannot grow without bound.
+_LIST_DOCUMENTS: Final = f"""
+    SELECT {_DOCUMENT_READ_COLUMNS}
+      FROM documents d
+      LEFT JOIN document_acl a
+        ON a.tenant_id = d.tenant_id AND a.document_id = d.document_id
+     WHERE d.tenant_id = $1::uuid
+       AND ($2::text IS NULL OR d.corpus_id = $2)
+       AND ($3::text IS NULL OR d.lifecycle_state = $3)
+     ORDER BY d.created_at DESC, d.document_id
+     LIMIT $4 OFFSET $5
+"""
+
+_LIST_VERSIONS: Final = """
+    SELECT v.tenant_id::text                         AS tenant_id,
+           v.document_id                             AS document_id,
+           v.version_id                              AS version_id,
+           encode(v.content_sha256, 'hex')           AS content_hash,
+           v.created_at                              AS created_at,
+           (SELECT p.version_id FROM document_versions p
+             WHERE p.tenant_id = v.tenant_id
+               AND p.document_id = v.document_id
+               AND p.version_no = v.supersedes_version_no) AS supersedes
+      FROM document_versions v
+     WHERE v.tenant_id = $1::uuid
+       AND v.document_id = $2
+       AND ($3::text IS NULL OR v.version_id = $3)
+     ORDER BY v.version_no
+"""
+
+_RECORD_OCR_DOCUMENT: Final = """
+    UPDATE documents
+       SET lifecycle_state = $3,
+           page_count = COALESCE($4, page_count),
+           updated_at = now()
+     WHERE tenant_id = $1::uuid
+       AND document_id = $2
+ RETURNING tenant_id::text AS tenant_id
+"""
+
+# Only a failure moves `status`. A success cannot: `document_versions_ready_needs_ir` requires
+# `ir_storage_key` AND `ir_sha256` for 'ready', and `DocumentRepository.record_ocr` is handed the
+# IR's object reference but never its hash -- so there is no honest way to mark the version ready
+# from here. The IR reference is still recorded. Reported rather than worked around: writing a
+# zero hash, or relaxing the CHECK, would both turn a missing input into a false claim of
+# integrity. Reads drive off `documents.lifecycle_state`, which is updated above.
+_RECORD_OCR_VERSION: Final = """
+    UPDATE document_versions
+       SET status = CASE WHEN $5::text IS NOT NULL THEN 'ocr_failed' ELSE status END,
+           page_count = COALESCE($4, page_count),
+           ir_storage_key = COALESCE($6, ir_storage_key)
+     WHERE tenant_id = $1::uuid
+       AND document_id = $2
+       AND ($3::text IS NULL OR version_id = $3)
+"""
+
+
+def _as_document_row(row: Mapping[str, Any]) -> DocumentRow:
+    """One joined row -> `DocumentRow`. The ACL half is built from `document_acl`, the metadata
+    half from `documents`, and the readable state from `resource_state_of` so the database's
+    generated `is_processable` is what decides readability rather than anything a caller asserted.
+    """
+    state = DocumentState(row["lifecycle_state"])
+    metadata = Document(
+        document_id=row["document_id"],
+        corpus_id=row["corpus_id"],
+        state=state,
+        sensitivity=Sensitivity(row["sensitivity"]),
+        page_count=row["page_count"],
+        content_hash=row["content_hash"],
+        needs_review=state is DocumentState.NEEDS_REVIEW,
+        created_at=row["created_at"],
+        rag_enabled=bool(row["rag_enabled"]),
+    )
+    acl = AclRecord(
+        resource_id=row["document_id"],
+        tenant_id=row["tenant_id"],
+        corpus_id=row["corpus_id"],
+        acl_version=row["acl_version"] or _NO_ACL_VERSION,
+        state=resource_state_of(row),
+        sensitivity=Sensitivity(row["sensitivity"]),
+        principals=frozenset(row["principals"] or ()),
+        # An unrecognised role name is dropped, not carried: a role this build does not know
+        # cannot be matched against the caller's roles, so dropping it can only ever deny.
+        roles_allowed=frozenset(
+            Role(name) for name in (row["roles_allowed"] or ()) if name in _ROLE_VALUES
+        ),
+        rag_enabled=bool(row["acl_rag_enabled"]),
+    )
+    return DocumentRow(acl=acl, metadata=metadata)
+
+
+_ROLE_VALUES: Final = frozenset(role.value for role in Role)
+
+
+class PostgresDocumentRepository:
+    """`DocumentRepository` over `documents` x `document_versions` x `document_acl`.
+
+    Replaces the in-process list, which lost every upload on restart and was never shared between
+    web workers. Three things are worth knowing before changing it:
+
+    * **The filename column is written NULL, explicitly.** `documents.original_filename` is
+      nullable precisely so this plane can decline it; passing the value through would store
+      personal data the logging layer forbids by field name.
+    * **`insert` is one transaction.** The document row and its first version land together or
+      not at all; a committed document with no version is a row no reader can resolve.
+    * **A document with no legal basis is unreadable, and that is the rule, not a gap.**
+      `documents.is_processable` is generated as clean-scan AND legal basis AND purpose AND not
+      erased, and `resource_state_of` maps a false value to `QUARANTINED`. So a corpus with no
+      recorded basis yields documents nothing can read -- CLAUDE.md section 4, enforced by the
+      schema rather than by a check someone has to remember.
+    """
+
+    __slots__ = ("_document_bucket", "_pool", "_quarantine_bucket")
+
+    def __init__(self, pool: Any, *, document_bucket: str, quarantine_bucket: str) -> None:
+        self._pool = pool
+        self._document_bucket = document_bucket
+        self._quarantine_bucket = quarantine_bucket
+
+    async def insert(self, record: NewDocument) -> None:
+        metadata = record.row.metadata
+        state = metadata.state
+        quarantine = _QUARANTINE_FOR_STATE.get(state, "quarantined")
+        if record.mime_type is None or record.byte_size is None:
+            # Both columns are NOT NULL and neither is derivable. Refusing is the only honest
+            # branch: a placeholder media type would be a fact about the document that nothing
+            # measured, stored in the column other services route on.
+            raise InternalError(
+                "document record carries no validated media type or size",
+                reason_code="document_facts_missing",
+                document_id=metadata.document_id,
+            )
+        # A document that has not been cleared stays in the quarantine bucket. The bucket follows
+        # the scan, so releasing a document is a deliberate move between buckets rather than a
+        # flag change on a row that readers already point at.
+        bucket = self._document_bucket if quarantine == "clean" else self._quarantine_bucket
+        async with _tenant_scope(self._pool, record.tenant_id) as connection:
+            await connection.execute(
+                _INSERT_DOCUMENT,
+                record.tenant_id,
+                record.owner_principal,
+                metadata.document_id,
+                record.corpus_id,
+                record.mime_type,
+                record.byte_size,
+                metadata.content_hash,
+                metadata.page_count,
+                metadata.sensitivity.value,
+                state.value,
+                quarantine,
+                metadata.created_at,
+                record.legal_basis,
+                record.purpose,
+                bucket,
+                record.object_key,
+            )
+            await connection.execute(
+                _INSERT_VERSION,
+                record.tenant_id,
+                record.owner_principal,
+                record.version.document_id,
+                record.version.version_id,
+                "ocr_pending" if quarantine == "clean" else "draft",
+                record.version.content_hash,
+                record.byte_size,
+                metadata.page_count,
+                record.version.created_at,
+            )
+
+    async def record_ocr(
+        self,
+        *,
+        filters: Mapping[str, Any],
+        state: DocumentState,
+        page_count: int | None,
+        ir_object_ref: str | None,
+        error_code: str | None,
+    ) -> None:
+        tenant_id = _scoped_tenant(filters)
+        document_id = str(filters.get("document_id", ""))
+        version_id = filters.get("version_id")
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            rows = await connection.fetch(
+                _RECORD_OCR_DOCUMENT, tenant_id, document_id, state.value, page_count
+            )
+            _recheck(tenant_id, rows)
+            await connection.execute(
+                _RECORD_OCR_VERSION,
+                tenant_id,
+                document_id,
+                str(version_id) if version_id else None,
+                page_count,
+                error_code,
+                ir_object_ref,
+            )
+
+    async def get(self, *, filters: Mapping[str, Any]) -> DocumentRow | None:
+        tenant_id = _scoped_tenant(filters)
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            rows = await connection.fetch(
+                _GET_DOCUMENT,
+                tenant_id,
+                str(filters.get("document_id", "")),
+                filters.get("corpus_id"),
+                _state_filter(filters),
+            )
+        _recheck(tenant_id, rows)
+        return _as_document_row(rows[0]) if rows else None
+
+    async def list(
+        self, *, filters: Mapping[str, Any], limit: int, cursor: str | None
+    ) -> tuple[Sequence[DocumentRow], str | None]:
+        tenant_id = _scoped_tenant(filters)
+        start = int(cursor) if cursor and cursor.isdigit() else 0
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            rows = await connection.fetch(
+                _LIST_DOCUMENTS,
+                tenant_id,
+                filters.get("corpus_id"),
+                _state_filter(filters),
+                limit + 1,
+                start,
+            )
+        _recheck(tenant_id, rows)
+        # One row beyond the page is fetched purely to decide whether a cursor is owed, so an
+        # exact multiple of `limit` does not hand out a cursor to an empty next page.
+        has_more = len(rows) > limit
+        return [_as_document_row(row) for row in rows[:limit]], (
+            str(start + limit) if has_more else None
+        )
+
+    async def versions(self, *, filters: Mapping[str, Any]) -> Sequence[Any]:
+        tenant_id = _scoped_tenant(filters)
+        version_id = filters.get("version_id")
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            rows = await connection.fetch(
+                _LIST_VERSIONS,
+                tenant_id,
+                str(filters.get("document_id", "")),
+                str(version_id) if version_id else None,
+            )
+        _recheck(tenant_id, rows)
+        return [
+            VersionRecord(
+                document_id=row["document_id"],
+                version_id=row["version_id"],
+                content_hash=row["content_hash"],
+                created_at=row["created_at"],
+                supersedes=row["supersedes"],
+            )
+            for row in rows
+        ]
+
+
+def _state_filter(filters: Mapping[str, Any]) -> str | None:
+    state = filters.get("state")
+    if state is None:
+        return None
+    return state.value if isinstance(state, DocumentState) else str(state)
+
+
+_INSERT_JOB: Final = """
+    INSERT INTO jobs (tenant_id, job_id, job_type, state, document_id, idempotency_key,
+                      correlation_id, attempts, queued_at)
+         VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9)
+    ON CONFLICT (tenant_id, job_id) DO NOTHING
+"""
+
+# The row stays and only the operator-visible state moves: dropping it would destroy the evidence
+# that a command was accepted and never reached the broker.
+_MARK_PUBLISH_FAILED: Final = """
+    UPDATE jobs
+       SET state = 'failed', error_code = 'publish_failed', finished_at = now()
+     WHERE tenant_id = $1::uuid
+       AND job_id = $2
+       AND state = 'queued'
+ RETURNING tenant_id::text AS tenant_id
+"""
+
+_JOB_READ_COLUMNS: Final = """
+           j.tenant_id::text AS tenant_id,
+           j.job_id          AS job_id,
+           j.job_type        AS job_type,
+           j.state           AS state,
+           j.attempts        AS attempts,
+           j.queued_at       AS queued_at,
+           (SELECT r.run_id FROM runs r
+             WHERE r.tenant_id = j.tenant_id AND r.job_id = j.job_id
+             ORDER BY r.started_at DESC NULLS LAST LIMIT 1) AS run_id
+"""
+
+_GET_JOB: Final = f"""
+    SELECT {_JOB_READ_COLUMNS} FROM jobs j
+     WHERE j.tenant_id = $1::uuid AND j.job_id = $2
+"""
+
+_LIST_JOBS: Final = f"""
+    SELECT {_JOB_READ_COLUMNS} FROM jobs j
+     WHERE j.tenant_id = $1::uuid
+     ORDER BY j.queued_at DESC, j.job_id
+     LIMIT $2 OFFSET $3
+"""
+
+
+# The application enum and the table's CHECK constraints are NOT the same vocabulary, and
+# execution is what exposed it. Only the spellings below are the same fact under two names, so
+# only these are translated; everything absent from the map is refused by name rather than
+# bent into the nearest value.
+#
+#   JobState.DEAD_LETTERED ("dead_lettered")  <->  jobs_state_known ("dead_letter")
+_JOB_STATE_TO_DB: Final = {
+    JobState.QUEUED: "queued",
+    JobState.RUNNING: "running",
+    JobState.SUCCEEDED: "succeeded",
+    JobState.FAILED: "failed",
+    JobState.CANCELLED: "cancelled",
+    JobState.DEAD_LETTERED: "dead_letter",
+}
+_JOB_STATE_FROM_DB: Final = {value: key for key, value in _JOB_STATE_TO_DB.items()}
+
+_JOB_KIND_TO_DB: Final = {
+    JobKind.OCR: "ocr",
+    JobKind.AGENT: "agent",
+    JobKind.EXPORT: "export",
+}
+_JOB_KIND_FROM_DB: Final = {value: key for key, value in _JOB_KIND_TO_DB.items()}
+
+
+class PostgresJobRepository:
+    """`JobRepository` over `jobs`, mapping the internal record to the public schema on read.
+
+    The write and read sides speak different types and this is where they meet, exactly as in the
+    in-memory version: `insert` takes `JobRecord` (which carries `tenant_id`), while `get` and
+    `list` return `Job` (which deliberately does not). `jobs.created_by_user_id` is left NULL
+    because it is a uuid surrogate and `JobRecord` carries no principal to resolve it from; the
+    column is nullable, so this is an absent fact rather than an invented one.
+
+    **Two job values cannot be stored at all, and this refuses rather than approximates them.**
+    Found by executing the statement, not by reading either side:
+
+    * `JobState.HELD` has no value in `jobs_state_known`. It is the state a job takes when the
+      quarantine gate withheld the publish, and it exists specifically so a withheld job is
+      auditable instead of absent. Writing it as `queued` would assert the broker has seen a
+      command it has not, so the one state whose whole purpose is an honest audit trail is the one
+      the schema cannot hold.
+    * `JobKind.PRIVACY` has no value either: the table splits that work into `rights_request` and
+      `retention_purge`, and `JobRecord` does not say which, so any translation would be a guess
+      that discards the distinction the schema was designed around.
+
+    Both need a decision between the two vocabularies -- an enum change here or a CHECK change in
+    `db/migrations` -- and neither is this module's to take unilaterally. Until then an affected
+    job fails loudly at the boundary, naming the value and the constraint.
+    """
+
+    __slots__ = ("_pool",)
+
+    def __init__(self, pool: Any) -> None:
+        self._pool = pool
+
+    async def insert(self, record: JobRecord) -> None:
+        kind = _JOB_KIND_TO_DB.get(record.kind)
+        state = _JOB_STATE_TO_DB.get(record.state)
+        if kind is None:
+            raise InternalError(
+                "job kind has no value in the jobs_type_known constraint",
+                reason_code="job_kind_not_representable",
+                job_id=record.job_id,
+                kind=record.kind.value,
+            )
+        if state is None:
+            raise InternalError(
+                "job state has no value in the jobs_state_known constraint",
+                reason_code="job_state_not_representable",
+                job_id=record.job_id,
+                state=record.state.value,
+            )
+        async with _tenant_scope(self._pool, str(record.tenant_id)) as connection:
+            await connection.execute(
+                _INSERT_JOB,
+                str(record.tenant_id),
+                record.job_id,
+                kind,
+                state,
+                record.document_id,
+                # `jobs.idempotency_key` is NOT NULL and the unique index
+                # `(tenant_id, job_type, idempotency_key)` is what makes a retried POST collide
+                # instead of creating a second job. `JobRecord` carries no key, so the job id is
+                # used: it is unique per job, which preserves the NOT NULL and the index without
+                # inventing a client key. A retry that must collide is caught one layer up by
+                # `idempotency_store`, which is the layer that actually sees the client's key.
+                record.job_id,
+                str(record.run_id) if record.run_id else record.job_id,
+                record.attempt,
+                record.created_at,
+            )
+
+    async def mark_publish_failed(self, *, tenant_id: str, job_id: str) -> None:
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            rows = await connection.fetch(_MARK_PUBLISH_FAILED, tenant_id, job_id)
+        _recheck(tenant_id, rows)
+        _log.error("job.publish_failed", job_id=job_id, code="publish_failed")
+
+    async def get(self, *, filters: Mapping[str, Any]) -> Job | None:
+        tenant_id = _scoped_tenant(filters)
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            rows = await connection.fetch(_GET_JOB, tenant_id, str(filters.get("job_id", "")))
+        _recheck(tenant_id, rows)
+        return _job_from_row(rows[0]) if rows else None
+
+    async def list(
+        self, *, filters: Mapping[str, Any], limit: int = 50, cursor: str | None = None
+    ) -> tuple[Sequence[Job], str | None]:
+        tenant_id = _scoped_tenant(filters)
+        start = int(cursor) if cursor and cursor.isdigit() else 0
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            rows = await connection.fetch(_LIST_JOBS, tenant_id, limit + 1, start)
+        _recheck(tenant_id, rows)
+        has_more = len(rows) > limit
+        return [_job_from_row(row) for row in rows[:limit]], (
+            str(start + limit) if has_more else None
+        )
+
+
+def _job_from_row(row: Mapping[str, Any]) -> Job:
+    """A stored row -> the public schema, translating the two vocabularies back.
+
+    `JobKind(row["job_type"])` and `JobState(row["state"])` would raise `ValueError` on any value
+    the enum does not carry -- `dead_letter`, `av_scan`, `rights_request`, `retention_purge`,
+    `rag_index` -- turning a readable row into a 500 on a route that only wanted to list jobs.
+    An unmappable value is reported as a named internal error instead of an enum traceback.
+    """
+    kind = _JOB_KIND_FROM_DB.get(row["job_type"])
+    state = _JOB_STATE_FROM_DB.get(row["state"])
+    if kind is None or state is None:
+        raise InternalError(
+            "stored job uses a vocabulary this build cannot represent",
+            reason_code="job_vocabulary_unknown",
+            job_id=row["job_id"],
+        )
+    return Job(
+        job_id=row["job_id"],
+        kind=kind,
+        state=state,
+        run_id=row["run_id"],
+        attempt=row["attempts"],
+        created_at=row["queued_at"],
+    )
+
+
+# `sequence` is assigned by the database and is deliberately NOT in the column list: it is
+# `GENERATED ALWAYS AS IDENTITY`, so supplying a value -- even a correctly computed
+# `max(sequence) + 1` for the run -- fails outright with "cannot insert a non-DEFAULT value into
+# column sequence". Measured against the server; no fake journal can show it.
+#
+# The consequence is worth stating because it reads like a bug and is not: identity makes the
+# sequence monotonic **per table**, not per run, so one run's numbers have gaps where another
+# run's events interleave. That is exactly what the in-memory journal did and all the resume
+# contract needs -- `since` filters by run and a client only ever compares sequences within one
+# run. What identity buys over a per-run `max() + 1` is that two API replicas appending to the
+# same run cannot both compute 5: the counter is outside the transaction, so there is no race to
+# lose. `expires_at` is likewise generated (7 days from `occurred_at`) and must be omitted too.
+_APPEND_EVENT: Final = """
+    INSERT INTO agui_event_journal (tenant_id, run_id, event_type, step_code,
+                                    progress_ratio, error_code, correlation_id)
+         VALUES ($1::uuid, $2, $3, $4, $5::numeric, $6, $7)
+      RETURNING sequence
+"""
+
+_EVENTS_SINCE: Final = """
+    SELECT tenant_id::text        AS tenant_id,
+           run_id                 AS run_id,
+           sequence               AS sequence,
+           event_type             AS event_type,
+           step_code              AS step_code,
+           progress_ratio         AS progress_ratio,
+           error_code             AS error_code,
+           correlation_id         AS correlation_id
+      FROM agui_event_journal
+     WHERE tenant_id = $1::uuid
+       AND run_id = $2
+       AND sequence > $3
+     ORDER BY sequence
+     LIMIT $4
+"""
+
+
+class PostgresEventJournal:
+    """`EventJournal` over `agui_event_journal` -- **not** `run_events`.
+
+    The two are different journals and the distinction is load-bearing: `run_events` is the OCR
+    worker's progress journal (the api role holds SELECT only on it), while this table matches
+    `realtime.events.journal_row` field for field and is the one the resume contract reads.
+
+    The sequence is **assigned by the database**, via an identity column. The in-memory version
+    used a process-wide counter, which was adequate only because one process held every event;
+    with two replicas both would mint the same number and a resuming client would skip events it
+    had never seen. Identity is monotonic per table rather than per run, so a single run's
+    sequences have gaps -- which the resume contract tolerates, because `since` filters by run and
+    a client only ever compares sequences within one run.
+    """
+
+    __slots__ = ("_pool",)
+
+    def __init__(self, pool: Any) -> None:
+        self._pool = pool
+
+    async def append(self, row: dict[str, object]) -> int:
+        tenant_id = _scoped_tenant(row)
+        progress = row.get("progress_ratio")
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            sequence = await connection.fetchval(
+                _APPEND_EVENT,
+                tenant_id,
+                str(row.get("run_id", "")),
+                str(row.get("event_type", "")),
+                row.get("step_code"),
+                None if progress is None else str(progress),
+                row.get("error_code"),
+                row.get("correlation_id"),
+            )
+        return int(sequence)
+
+    async def since(
+        self, *, tenant_id: str, run_id: str, after: int, limit: int
+    ) -> Sequence[dict[str, object]]:
+        if not tenant_id:
+            raise TenantIsolationError(
+                "journal resume built without a tenant scope",
+                tenant_id="",
+                reason_code="unscoped_query",
+            )
+        capped = min(limit, MAX_RESUME_EVENTS)
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            rows = await connection.fetch(_EVENTS_SINCE, tenant_id, run_id, after, capped)
+        _recheck(tenant_id, rows)
+        return [
+            {
+                "tenant_id": row["tenant_id"],
+                "run_id": row["run_id"],
+                "sequence": int(row["sequence"]),
+                "event_type": row["event_type"],
+                "step_code": row["step_code"],
+                "progress_ratio": (
+                    None if row["progress_ratio"] is None else float(row["progress_ratio"])
+                ),
+                "error_code": row["error_code"],
+                "correlation_id": row["correlation_id"],
+            }
+            for row in rows
+        ]
+
+
+# `client_key` holds the derived key, which already hashes tenant + subject + route + client key
+# (`jobs.idempotency.derive_key`), so `(tenant_id, client_key)` is unique per user and route even
+# though the index also names `user_id` and `route`.
+_PUT_IDEMPOTENCY: Final = f"""
+    INSERT INTO idempotency_records (tenant_id, user_id, route, client_key, request_hash,
+                                     response_json, status_code, created_at)
+         VALUES ($1::uuid, {_USER_SURROGATE}, $3, $4, decode($5, 'hex'), $6, $7, $8)
+    ON CONFLICT (tenant_id, user_id, route, client_key) DO NOTHING
+"""
+
+_GET_IDEMPOTENCY: Final = """
+    SELECT tenant_id::text                 AS tenant_id,
+           route                           AS route,
+           client_key                      AS client_key,
+           encode(request_hash, 'hex')     AS request_hash,
+           response_json                   AS response_json,
+           status_code                     AS status_code,
+           created_at                      AS created_at
+      FROM idempotency_records
+     WHERE tenant_id = $1::uuid
+       AND client_key = $2
+       AND expires_at > now()
+"""
+
+
+class PostgresIdempotencyStore:
+    """`IdempotencyStore` over `idempotency_records`. Without it a retried POST creates a second
+    job, a second document and a second export, because the first response was never stored
+    anywhere a second web worker could find it.
+
+    The 24-hour TTL is the schema's: `expires_at` is a generated column, and the read filters on
+    it so an expired record is invisible rather than relying on a sweep having run.
+
+    `response_json` is bounded to 16 KiB by CHECK. The bodies stored here are a `Job` or a
+    `DocumentAccepted` -- identifiers, a state, a timestamp -- so the bound is comfortable and is
+    deliberately not raised: it is what stops a replay cache from becoming a document store.
+    """
+
+    __slots__ = ("_pool",)
+
+    def __init__(self, pool: Any) -> None:
+        self._pool = pool
+
+    async def get(self, *, tenant_id: str, key: str) -> IdempotencyRecord | None:
+        if not tenant_id:
+            raise TenantIsolationError(
+                "idempotency read built without a tenant scope",
+                tenant_id="",
+                reason_code="unscoped_query",
+            )
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            rows = await connection.fetch(_GET_IDEMPOTENCY, tenant_id, key)
+        _recheck(tenant_id, rows)
+        if not rows:
+            return None
+        row = rows[0]
+        return IdempotencyRecord(
+            key=row["client_key"],
+            tenant_id=row["tenant_id"],
+            route=row["route"],
+            request_hash=row["request_hash"],
+            response_json=row["response_json"],
+            status_code=row["status_code"],
+            created_at=row["created_at"],
+            user_principal=None,
+        )
+
+    async def put(self, record: IdempotencyRecord) -> None:
+        if not record.user_principal:
+            # `idempotency_records.user_id` is NOT NULL and the subject is part of the uniqueness
+            # that stops a same-tenant cross-user replay. A record with no principal cannot be
+            # stored under one, and guessing would be the defect `derive_key` exists to prevent.
+            raise InternalError(
+                "idempotency record carries no principal to scope it to",
+                reason_code="idempotency_subject_missing",
+            )
+        async with _tenant_scope(self._pool, record.tenant_id) as connection:
+            await connection.execute(
+                _PUT_IDEMPOTENCY,
+                record.tenant_id,
+                record.user_principal,
+                record.route,
+                record.key,
+                record.request_hash,
+                record.response_json,
+                record.status_code,
+                record.created_at,
+            )
+
+
+# The whole check-and-take, in one statement. PostgreSQL evaluates the `WHERE` of the
+# `DO UPDATE` while holding the conflicting row's lock, so this is atomic across every replica
+# with no advisory lock and no application-side read-then-write.
+_CLAIM_RUN: Final = """
+    INSERT INTO run_claims (tenant_id, run_id, holder, attempt, lease_expires_at)
+         VALUES ($1::uuid, $2, $3, $4, now() + ($5::text || ' seconds')::interval)
+    ON CONFLICT (tenant_id, run_id) DO UPDATE
+            SET holder = EXCLUDED.holder,
+                attempt = EXCLUDED.attempt,
+                claimed_at = now(),
+                lease_expires_at = EXCLUDED.lease_expires_at
+          WHERE run_claims.settled_at IS NULL
+            AND (run_claims.lease_expires_at <= now() OR run_claims.holder = EXCLUDED.holder)
+      RETURNING holder, (claimed_at = lease_expires_at) AS unused
+"""
+
+# Zero rows from the claim is a refusal, and the two refusals the port must report differently
+# are split here rather than guessed.
+_CLAIM_REFUSAL: Final = """
+    SELECT (settled_at IS NOT NULL) AS settled
+      FROM run_claims
+     WHERE tenant_id = $1::uuid AND run_id = $2
+"""
+
+_SETTLE_RUN: Final = """
+    INSERT INTO run_claims (tenant_id, run_id, holder, attempt, settled_at,
+                            settled_status, failure_code)
+         VALUES ($1::uuid, $2, $3, 1, now(), $4, $5)
+    ON CONFLICT (tenant_id, run_id) DO UPDATE
+            SET settled_at = now(), settled_status = $4, failure_code = $5
+"""
+
+
+class PostgresRunLedger:
+    """The run lease as a row, so "exactly one worker executes this run" survives a second replica.
+
+    `InMemoryRunLedger` implemented every rule correctly and all of it was process-local: two API
+    replicas would hold two dictionaries, both would grant the same run, and the run would execute
+    twice. A process-local lease is not a lease once a second replica exists -- which is why this
+    is the one provisional adapter that was *wrong* rather than merely volatile.
+
+    The three outcomes are preserved exactly, because conflating any pair loses a run:
+
+    * **settled** -> `claimed: false`. The consumer acknowledges and drops the delivery, so this
+      value may mean only "settled" and nothing else.
+    * **a live lease held by someone else** -> `claimed: false, held_by_another: true`, which the
+      route turns into `423` and the worker client treats as transient and requeues. Answering a
+      plain `false` here would silently discard a live run.
+    * **granted** -> `claimed: true`, including for the same holder re-claiming (a redelivery to
+      the worker that already owns the run) and for a lease that has expired.
+    """
+
+    __slots__ = ("_lease_seconds", "_pool")
+
+    def __init__(self, pool: Any, *, lease_seconds: int = LEASE_SECONDS) -> None:
+        self._pool = pool
+        self._lease_seconds = lease_seconds
+
+    async def claim(
+        self,
+        *,
+        filters: Mapping[str, Any],
+        attempt: int,
+        holder: str,
+        now: datetime | None = None,
+    ) -> ClaimOutcome:
+        tenant_id = _scoped_tenant(filters)
+        run_id = str(filters.get("run_id", ""))
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            granted = await connection.fetchrow(
+                _CLAIM_RUN, tenant_id, run_id, holder, attempt, str(self._lease_seconds)
+            )
+            if granted is not None:
+                return ClaimOutcome(claimed=True)
+            settled = await connection.fetchval(_CLAIM_REFUSAL, tenant_id, run_id)
+        if settled:
+            return ClaimOutcome(claimed=False, reason="already_settled")
+        return ClaimOutcome(claimed=False, held_by_another=True, reason="lease_held")
+
+    async def finish(
+        self, *, filters: Mapping[str, Any], status: str, failure_code: str | None
+    ) -> None:
+        tenant_id = _scoped_tenant(filters)
+        run_id = str(filters.get("run_id", ""))
+        # Must satisfy `run_claims_holder_is_service_id`; `svc-api` is the settling plane itself,
+        # used when no claim row exists yet (the INSERT branch of the upsert).
+        holder = str(filters.get("holder") or "svc-api")
+        # `run_claims_failure_has_code` makes the pair exact in both directions:
+        # `settled_status = 'failed'` iff `failure_code IS NOT NULL`. Checked here because the
+        # database would otherwise refuse the settle, and a refused settle is the dangerous
+        # failure: an unsettled run stays claimable, so a redelivery re-executes work that has
+        # already finished. Raising names the real problem instead of surfacing a CHECK violation.
+        if (status == "failed") != (failure_code is not None):
+            raise InternalError(
+                "a failed run must carry a failure code, and only a failed run may carry one",
+                reason_code="settle_status_code_mismatch",
+                run_id=run_id,
+                state=status,
+            )
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            await connection.execute(_SETTLE_RUN, tenant_id, run_id, holder, status, failure_code)
+        _log.info("ledger.run_settled", run_id=run_id, state=status, error_code=failure_code)
+
+
+_RECORD_RUN_DOCUMENT: Final = """
+    INSERT INTO run_documents (tenant_id, run_id, document_id)
+         VALUES ($1::uuid, $2, $3)
+    ON CONFLICT (tenant_id, run_id, document_id) DO NOTHING
+"""
+
+_DOCUMENTS_FOR_RUN: Final = """
+    SELECT tenant_id::text AS tenant_id, document_id
+      FROM run_documents
+     WHERE tenant_id = $1::uuid AND run_id = $2
+     ORDER BY document_id
+"""
+
+_RUNS_FOR_DOCUMENT: Final = """
+    SELECT tenant_id::text AS tenant_id, run_id
+      FROM run_documents
+     WHERE tenant_id = $1::uuid AND document_id = $2
+     ORDER BY run_id
+"""
+
+
+class PostgresRunDocuments:
+    """Every document a run touches, so the authorisation join can deny on all of them.
+
+    The table exists because a **partial** authorisation set fails OPEN:
+    `realtime.authorization._decide` iterates the documents it is handed, so a set missing one
+    document authorises against the subset. An empty set denies, which is safe; a partial set
+    widens access, which is not.
+
+    Today `create_job` refuses a job naming more than one document, so the set the join returns is
+    complete by construction and this table is what makes multi-document runs *possible* rather
+    than what makes them *safe*. Whoever lifts that restriction must populate this table in the
+    same change: the moment a run may name two documents, an incomplete set here fails open again.
+
+    `MAX_DOCUMENTS_PER_RUN` is enforced in the API plane because a row count cannot be a CHECK.
+    """
+
+    __slots__ = ("_pool",)
+
+    # Matches `queues/agent.runs.json`, named in `0011_run_documents` as living here.
+    MAX_DOCUMENTS_PER_RUN: Final = 100
+
+    def __init__(self, pool: Any) -> None:
+        self._pool = pool
+
+    async def record(self, *, tenant_id: str, run_id: str, document_ids: Sequence[str]) -> None:
+        if not tenant_id:
+            raise TenantIsolationError(
+                "run document set built without a tenant scope",
+                tenant_id="",
+                reason_code="unscoped_query",
+            )
+        if len(document_ids) > self.MAX_DOCUMENTS_PER_RUN:
+            raise ValidationFailed(
+                "run names more documents than a run may carry",
+                field="document_ids",
+                limit=self.MAX_DOCUMENTS_PER_RUN,
+            )
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            for document_id in document_ids:
+                # The composite FK to `documents(tenant_id, document_id)` is what refuses a row
+                # naming another tenant's document: a cross-tenant entry here would be a direct
+                # disclosure, so the database rejects it rather than the application catching it.
+                await connection.execute(_RECORD_RUN_DOCUMENT, tenant_id, run_id, document_id)
+
+    async def for_run(self, *, tenant_id: str, run_id: str) -> Sequence[str]:
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            rows = await connection.fetch(_DOCUMENTS_FOR_RUN, tenant_id, run_id)
+        _recheck(tenant_id, rows)
+        return [row["document_id"] for row in rows]
+
+    async def runs_for_document(self, *, tenant_id: str, document_id: str) -> Sequence[str]:
+        """Which runs touched this document -- the question an erasure sweep asks, and the reason
+        `run_documents_document_idx` exists alongside the run-leading primary key."""
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            rows = await connection.fetch(_RUNS_FOR_DOCUMENT, tenant_id, document_id)
+        _recheck(tenant_id, rows)
+        return [row["run_id"] for row in rows]
+
+
+class _Wiring:
+    """Attach adapters and remember which of them are still provisional.
+
+    The production guard used to be one refusal at the top of `wire()`, which meant making an
+    adapter real changed nothing at all. Recording the flag per adapter makes the refusal shrink
+    as adapters become real, and keeps it firing — by name — for everything that has not.
+    """
+
+    __slots__ = ("_app", "provisional")
+
+    def __init__(self, app: Any) -> None:
+        self._app = app
+        self.provisional: list[str] = []
+
+    def register(self, name: str, adapter: Any, *, provisional: bool = False) -> Any:
+        setattr(self._app.state, name, adapter)
+        if provisional:
+            self.provisional.append(name)
+        return adapter
+
+    def refuse_if_provisional(self, settings: Settings) -> None:
+        if not settings.is_production or not self.provisional:
+            return
+        raise InternalError(
+            "some adapters are still provisional and must not run in production",
+            reason_code="provisional_adapters_in_production",
+            missing=sorted(self.provisional),
+        )
+
+
 async def wire(app: Any, settings: Settings) -> None:
     """Attach every adapter to `app.state`. Called from the lifespan, before the first request.
 
-    Production refuses the provisional adapters outright: shipping an API whose documents live in
-    a dict would lose a tenant's data on the next restart and report success while doing it.
+    Production refuses any adapter still backed by a dict: shipping an API whose documents live in
+    this process would lose a tenant's data on the next restart and report success while doing it.
+    The refusal is per adapter now — see `_Wiring` — so the list shrinks as the migrations land.
     """
-    if settings.is_production:
-        raise InternalError(
-            "the composition root has no production adapters yet",
-            reason_code="provisional_adapters_in_production",
-        )
+    wiring = _Wiring(app)
 
     pool = await open_pool(settings)
     app.state.db_pool = pool
-    app.state.tenant_memberships = PostgresTenantMemberships(pool)
+    wiring.register("tenant_memberships", PostgresTenantMemberships(pool))
     # The registry, not the bare store: `AclVersionSource.current` must return a `str`, and only
     # the registry turns an absent row into `INITIAL_VERSION` and refuses a store that errors.
     # Attaching the store directly makes `resolve_identity` stamp `acl_version=None`, which then
     # fails Pydantic validation deep inside the request instead of at the boundary.
-    app.state.acl_version_registry = AclVersionRegistry(InMemoryAclVersions())
+    # The registry, not the bare store: `AclVersionSource.current` must return a `str`, and only
+    # the registry turns an absent row into `INITIAL_VERSION` and refuses a store that errors.
+    # Attaching the store directly makes `resolve_identity` stamp `acl_version=None`, which then
+    # fails validation deep inside the request instead of at the boundary.
+    #
+    # REAL as of `0008_acl_and_corpus`: `acl_versions` is the per-tenant monotonic counter.
+    # This is deliberately not a cosmetic swap. `policy.acl.evaluate` step 4 compares
+    # `record.acl_version` against `context.acl_version` by equality and denies on a mismatch, so
+    # this registry decides the value every `document_acl.acl_version` row must equal. Getting it
+    # wrong is a **silent deny-all**, not a partial outage: every read returns `acl_version_stale`
+    # and nothing in a log says the counter is the reason. The in-memory counter reset to absent
+    # on every restart, which made `resolve_identity` fall back to `INITIAL_ACL_VERSION` ("0") and
+    # silently widened every cached read; it is kept for the suites that run without a server.
+    wiring.register(
+        "acl_version_registry",
+        AclVersionRegistry(
+            PostgresAclVersions(pool) if settings.sql_repositories else InMemoryAclVersions()
+        ),
+        provisional=not settings.sql_repositories,
+    )
 
-    app.state.document_repository = InMemoryDocumentRepository()
-    app.state.job_repository = InMemoryJobRepository()
-    app.state.rights_repository = InMemoryRightsRepository()
-    app.state.event_journal = InMemoryEventJournal()
-    app.state.idempotency_store = InMemoryIdempotencyStore()
-    app.state.publisher = LoggingPublisher()
-    # There is no broker probe yet. Zero is the only honest value while nothing is published:
-    # `get_queue_depth` treats an absent depth as over the threshold, which would refuse every
-    # job creation on a stack that has no queue at all.
-    app.state.queue_depth = 0
+    # --- real adapters -----------------------------------------------------------------------
+    publisher = wiring.register("publisher", AmqpPublisher(settings.rabbitmq_url.resolve()))
+    depth = wiring.register(
+        "queue_depth_probe",
+        AmqpQueueDepth(settings.rabbitmq_url.resolve(), settings.broker_backpressure_queue),
+    )
+    fanout = wiring.register("fanout", RedisFanout(settings.redis_url.resolve()))
+    # `policy.usage.UsageCounterPort`, requested by teammate B in handoff.md: the
+    # predicate is theirs, the storage is the composition root's.
+    usage = wiring.register("usage_counter", RedisUsageCounter(settings.redis_url.resolve()))
+    wiring.register("dns_resolver", system_resolver)
+    # `None` here is a configuration, not a gap: no scanner means every upload is quarantined
+    # with an operational alert, which is why `core.deps.get_scanner` returns it as-is.
+    wiring.register(
+        "scanner",
+        ClamdScanner(
+            settings.antivirus_host,
+            settings.antivirus_port,
+            connect_timeout_seconds=min(5.0, settings.antivirus_timeout_seconds),
+        )
+        if settings.antivirus_host
+        else None,
+    )
+    if settings.antivirus_host is None:
+        _log.error("composition.no_scanner", reason_code="antivirus_unavailable")
+    # The internal-surface peer set, read by `internal_v1._principal`. Absent when unconfigured,
+    # which makes `internal_principal` refuse the whole surface.
+    app.state.internal_proxies = (
+        TrustedProxies(settings.internal_peer_cidrs) if settings.internal_peer_cidrs else None
+    )
+
+    # --- the SQL repositories, and the stand-ins that remain ---------------------------------
+    # `settings.sql_repositories` selects between them. It defaults to False so the domain and
+    # transport suites keep running without a server; production cannot inherit that default,
+    # because the stand-ins register `provisional=True` and `refuse_if_provisional` then refuses
+    # to boot and names them. Forgetting the flag is a refusal to start, not a silent run on
+    # dicts.
+    sql = settings.sql_repositories
+    wiring.register(
+        "document_repository",
+        PostgresDocumentRepository(
+            pool,
+            document_bucket=settings.document_bucket,
+            quarantine_bucket=settings.quarantine_bucket,
+        )
+        if sql
+        else InMemoryDocumentRepository(),
+        provisional=not sql,
+    )
+    wiring.register(
+        "job_repository",
+        PostgresJobRepository(pool) if sql else InMemoryJobRepository(),
+        provisional=not sql,
+    )
+    wiring.register("rights_repository", InMemoryRightsRepository(), provisional=True)
+    # Teammate B's art. 6 register (handoff.md B-2). Provisional: PostgreSQL
+    # `legal_basis_per_document_type` is the source of truth and does not exist yet, and an empty
+    # register answers False for every document — which quarantines every upload. That is the
+    # fail-closed direction and it is deliberate, not an oversight.
+    wiring.register("legal_basis_registry", InMemoryLegalBasisRegistry(), provisional=True)
+    # REAL as of B's `0008_acl_and_corpus`: `corpus_document_types` exists and
+    # `CorpusDocumentTypeRepository` binds `tenant_id` in every statement with RLS beneath it.
+    # `pool.acquire` is the `ConnectionSource` — the pool stays here, in the composition root.
+    wiring.register("corpus_document_types", CorpusDocumentTypeRepository(pool.acquire))
+    # `agui_event_journal`, NOT `run_events`: the latter is the OCR worker's journal and the api
+    # role holds SELECT only on it. The sequence moves from a process-wide counter to a per-run
+    # one the database assigns, so two replicas cannot mint the same number for one run.
+    wiring.register(
+        "event_journal",
+        PostgresEventJournal(pool) if sql else InMemoryEventJournal(),
+        provisional=not sql,
+    )
+    wiring.register(
+        "idempotency_store",
+        PostgresIdempotencyStore(pool) if sql else InMemoryIdempotencyStore(),
+        provisional=not sql,
+    )
+    wiring.register("run_repository", InMemoryRunRepository(), provisional=True)
+    # REAL: the `runs -> jobs -> documents` join, with `document_acl` beside it. Its absence
+    # refused every subscribe, so the whole realtime surface authorised through a tuple that was
+    # always empty. `default_run_access` stays in the module for a stack with no database.
+    wiring.register("run_access_provider", PostgresRunAccess(pool))
+    wiring.register("report_repository", InMemoryReportRepository(), provisional=True)
+    # The three stores the new run-scoped surfaces read. All provisional for the same reason as
+    # `report_repository`: no `findings`, `run_analyses` or `report_versions` table exists. They
+    # are registered rather than absent so the routes answer "nothing yet" (404 / an empty page)
+    # instead of 500 `missing_adapter`, and so `refuse_if_provisional` names them in production.
+    wiring.register("finding_repository", InMemoryFindingRepository(), provisional=True)
+    wiring.register("analysis_repository", InMemoryAnalysisRepository(), provisional=True)
+    wiring.register(
+        "report_version_repository", InMemoryReportVersionRepository(), provisional=True
+    )
+    wiring.register("run_command_repository", InMemoryRunCommandRepository(), provisional=True)
+    # The run ledger: the idempotency boundary for an agent delivery (worker-agent's
+    # `RunLedgerPort`). This was the most urgent of the stand-ins because it was the only one that
+    # was *wrong* rather than merely volatile: a process-local lease is not a lease once a second
+    # API replica exists, since both would grant the same run and it would execute twice.
+    # `run_claims` makes check-and-take one statement, atomic across replicas under the row lock.
+    wiring.register(
+        "run_ledger",
+        PostgresRunLedger(pool) if sql else InMemoryRunLedger(),
+        provisional=not sql,
+    )
+    # Every document a run touches, so the authorisation join can deny on all of them. No
+    # in-memory counterpart: nothing consumed it before, and a stand-in whose set is incomplete
+    # would fail OPEN — `realtime.authorization._decide` authorises against the subset it is
+    # handed. Absent is safe here in a way that partial is not.
+    # `PostgresRunDocuments` when there is a database; otherwise the bounded stand-in, whose
+    # docstring records why a partial index is admissible for a discovery read and would not be
+    # for an authorising one. Previously the adapter was simply absent without SQL, which made
+    # `GET /documents/{id}/runs` answer 500 `missing_adapter` — a wiring-bug signal for what is
+    # actually a deployment that has no index to read.
+    wiring.register(
+        "run_documents",
+        PostgresRunDocuments(pool) if sql else InMemoryRunDocuments(),
+        provisional=not sql,
+    )
+    wiring.register("artifact_store", InMemoryArtifactStore(), provisional=True)
+    wiring.register("provider_repository", InMemoryProviderRepository(), provisional=True)
+    # Teammate B's key custody (handoff.md B-5), read by `llm/keys.py`, and W5-1 item 3.
+    # `select_key_custody()` replaces the hardcoded `RefusingKeyCustody()`: with
+    # `DOCAGENT_PROVIDER_KEY_MASTER` unset it returns exactly that backend, so this changes no
+    # behaviour today — it adds a REASON an operator can read (`master_key_unavailable`) instead
+    # of a refusal with no explanation. No KEK is defaulted or generated here, deliberately.
+    custody = select_key_custody()
+    wiring.register("provider_key_custody", custody.backend, provisional=True)
+    app.state.provider_key_custody_reason = custody.reason_code
+    wiring.register(
+        "model_registry", load_model_registry(settings.model_catalogue_path), provisional=True
+    )
+
+    # --- erasure and retention (W5-1) ---------------------------------------------------------
+    # `pool.acquire` is the `ConnectionSource`: the pool stays in the composition root and
+    # `app/privacy/` never sees a DSN or a credential. This turns 7 PostgreSQL policy ids into
+    # real erasers and registers `NotProvisionedEraser` for `langgraph.checkpoints`.
+    #
+    # **`redis_keyspace` and `queue_references` are deliberately not passed.** Both ports need a
+    # `count_*` that really counts *after* the delete, and `core.cache.CacheBackend` has
+    # `delete_prefix` with no count at all. An adapter whose count returns 0 without looking is
+    # the single failure this design cannot detect, so those two stores keep reporting
+    # `unverifiable` — which is the true answer — until a counting adapter exists.
+    #
+    # The nine stores with no adapter are likewise left alone. `unwired_stores` names them; a
+    # stand-in that returned success would close a request on stores nobody erased.
+    erasers = wiring.register("erasers", build_erasers(connection_source=pool.acquire))
+    purgers = wiring.register("purgers", build_purgers(connection_source=pool.acquire))
+    # **No purge-run repository, and that is a refusal rather than an omission.**
+    # `retention_purge_runs.policy_id` is `NOT NULL` with a composite FK into
+    # `retention_policies(tenant_id, policy_id)`, and `purge_job.PurgeRunRecord` carries no
+    # `policy_id` — so an adapter here would have to invent one, or write a sweep against a
+    # policy row that does not exist. Either way the proof art. 5(1)(e) needs would be a
+    # fabrication. `run_purge(repository=None)` still runs and still returns its record; what is
+    # missing is the durable row, and it stays missing visibly. Raised as I1-3 in handoff.md.
+    app.state.purge_run_repository = None
+    # What an operator has to be able to read before believing an erasure report. Each list is a
+    # different kind of gap and they are kept apart on purpose: `unwired` needs an adapter,
+    # `not_provisioned` needs the store to be built, `unpurged` needs a scheduled sweep.
+    app.state.erasure_readiness = {
+        "unwired_stores": unwired_stores(erasers),
+        "not_provisioned_stores": not_provisioned_stores(),
+        "unpurged_stores": unpurged_stores(purgers),
+        "purge_run_recording": "unavailable_policy_id_required",
+        "provider_key_custody": custody.reason_code,
+    }
+    _log.info(
+        "composition.erasure_wired",
+        result_count=len(erasers),
+        dropped_count=len(unwired_stores(erasers)),
+        reason_code=custody.reason_code,
+    )
+
+    wiring.refuse_if_provisional(settings)
 
     async def database_probe() -> None:
         await pool.fetchval("SELECT 1")
 
-    app.state.readiness_probes = {"database": database_probe}
-    _log.info("composition.wired", kind=settings.env, adapters="postgres_memberships+in_memory")
+    async def broker_probe() -> None:
+        # Readiness asks the broker the same question back-pressure does, so a broker the API
+        # cannot measure makes the instance unready instead of silently refusing every job.
+        await depth()
+
+    app.state.readiness_probes = {"database": database_probe, "broker": broker_probe}
+    app.state.closeables = [publisher, depth, fanout, usage]
+    _log.info(
+        "composition.wired",
+        kind=settings.env,
+        result_count=len(wiring.provisional),
+        missing=sorted(wiring.provisional),
+    )
 
 
 async def dispose(app: Any) -> None:
-    """Release the pool. A lifespan that opened one must close it."""
+    """Release every client and the pool. A lifespan that opened one must close it."""
+    for closeable in getattr(app.state, "closeables", ()):
+        try:
+            await closeable.close()
+        except Exception:  # noqa: BLE001 - shutdown must not fail on an already-dead socket
+            _log.warn("composition.close_failed", reason_code="close_failed")
+    app.state.closeables = []
     pool = getattr(app.state, "db_pool", None)
     if pool is not None:
         await pool.close()
@@ -367,6 +2707,28 @@ def _as_job(record: JobRecord) -> Job:
     )
 
 
+def _export_key(filters: Mapping[str, Any]) -> tuple[str, str]:
+    return str(filters.get("tenant_id", "")), str(filters.get("export_id", ""))
+
+
+def _cursor_offset(cursor: str | None) -> int:
+    """An offset cursor, refused rather than coerced when it is not one.
+
+    A bad cursor silently read as 0 would re-serve page one and look like a client bug. This is
+    an offset only because the stand-in has no stable row id to key from; a keyset cursor is owed
+    with the real adapter, because an offset shifts under concurrent inserts.
+    """
+    if cursor is None:
+        return 0
+    if not cursor.isdigit():
+        raise ValidationFailed("cursor is not a valid page cursor", field="cursor")
+    return int(cursor)
+
+
+def _run_key(filters: Mapping[str, Any]) -> tuple[str, str]:
+    return str(filters.get("tenant_id", "")), str(filters.get("run_id", ""))
+
+
 def _matches(keys: Mapping[str, Any], filters: Mapping[str, Any]) -> bool:
     """Every filter the caller scoped must match. A filter naming an absent key never matches,
     so a missing `tenant_id` column cannot widen a query into another tenant's rows."""
@@ -381,15 +2743,37 @@ def _as_int(value: str) -> int:
 
 
 __all__ = [
+    "AmqpPublisher",
+    "AmqpQueueDepth",
+    "ClaimOutcome",
     "InMemoryAclVersions",
+    "InMemoryAnalysisRepository",
+    "InMemoryArtifactStore",
+    "InMemoryCorpusDocumentTypes",
     "InMemoryDocumentRepository",
     "InMemoryEventJournal",
+    "InMemoryFindingRepository",
     "InMemoryIdempotencyStore",
     "InMemoryJobRepository",
+    "InMemoryProviderRepository",
+    "InMemoryReportRepository",
+    "InMemoryReportVersionRepository",
     "InMemoryRightsRepository",
+    "InMemoryRunCommandRepository",
+    "InMemoryRunDocuments",
+    "InMemoryRunLedger",
+    "InMemoryRunRepository",
     "LoggingPublisher",
+    "PostgresAclVersions",
+    "PostgresRunAccess",
     "PostgresTenantMemberships",
+    "RedisFanout",
+    "RedisUsageCounter",
+    "default_run_access",
     "dispose",
+    "load_model_registry",
     "open_pool",
+    "resource_state_of",
+    "system_resolver",
     "wire",
 ]

@@ -76,12 +76,17 @@ export function withSessionAndParams<P>(
   };
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/**
+ * Every resource id is opaque and prefixed (ADR 0019): the API mints `job-<32hex>` and
+ * `run-<32hex>`, and `tenant_id` already used this shape. There is deliberately no uuid check
+ * any more — one existed, refused every id the API actually issues, and nothing calls it now.
+ * Parse nothing out of an id; this only bounds its length and alphabet.
+ *
+ * It admits `.`, so `..` is a value this predicate accepts. That is not a traversal hole: a
+ * validated segment is still only ever interpolated into a path that `upstreamUrl` re-checks
+ * for `..` and `//` before any request leaves. Two independent refusals, as with identity.
+ */
 const ID = /^[A-Za-z0-9_.:-]{1,64}$/;
-
-export function isUuid(value: string | undefined): value is string {
-  return typeof value === "string" && UUID.test(value);
-}
 
 export function isId(value: string | undefined): value is string {
   return typeof value === "string" && ID.test(value);

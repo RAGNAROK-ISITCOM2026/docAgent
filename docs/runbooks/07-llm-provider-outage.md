@@ -131,7 +131,7 @@ Smallest reversible step first.
 tenant content has left the platform to a new processor, region and retention policy. Revocation
 is forward-looking only; afterwards you depend on that provider's deletion and retention — which
 is why `provider` is one of the fifteen stores in
-[`../../db/schema/erasure.md`](../../db/schema/erasure.md) and why its erasure must be provable
+[`../../packages/db/schema/erasure.md`](../../packages/db/schema/erasure.md) and why its erasure must be provable
 before activation, not after.
 
 Secondary: a budget **ceiling** raise is a commercial decision that takes effect immediately and

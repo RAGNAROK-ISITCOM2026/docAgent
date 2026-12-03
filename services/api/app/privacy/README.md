@@ -17,7 +17,7 @@ given sensitivity level may reach a given provider.
 - Role map per situation (controller, processor, sub-processor) and the legal basis + purpose per
   document type, with the block that applies when either is missing.
 - The retention table, the daily purge job and its failure alerting.
-- The erasure procedure across all ten stores, with per-store proof.
+- The erasure procedure across all seventeen stores, with per-store proof.
 - Subject rights: access/portability, rectification, erasure, restriction/objection, art. 22 review.
 - Breach register, 72-hour notification workflow, and the compliance dossier (processing register,
   DPIA screening, DPO / EU-representative assessment, sub-processor list).
@@ -28,47 +28,84 @@ given sensitivity level may reach a given provider.
 - Physical deletion inside worker-owned stores — executed by `../../../worker-agent` and
   `../../../worker-ocr` on erasure jobs issued here.
 
-## 2. Planned structure
+### Operator procedure — provisioning the provider-key KEK
+
+Until a key-encryption key exists, `select_key_custody` returns `RefusingKeyCustody` and no
+provider key can be stored at all. That is the intended default, not an outage. The primary
+mechanism — `tenant_key_ref`, a key that lives in the secret manager and is never at rest here —
+needs no KEK and is still preferred; this procedure is only for the sealed-at-rest fallback.
+
+1. **Generate it where it will live.** `openssl rand -base64 48` gives 64 characters, over the
+   32-character floor (`MIN_MASTER_KEY_CHARS`). Write it straight into the secret manager. Never
+   `echo` it, never paste it into a ticket, a chat, a prompt or a commit, and never put it in
+   `infra/env/*.env` — a KEK in a file beside the database DSN defeats the envelope.
+2. **Name it `DOCAGENT_PROVIDER_KEY_MASTER`** (`key_custody.MASTER_KEY_REF_NAME`). The API process
+   receives it as an environment variable; `SecretRef` resolves it at the moment of use.
+3. **Verify by code, not by value.** The startup log and the readiness report show
+   `reason_code=sealing_available`. `master_key_too_short` means it was truncated in transit —
+   generate a new one rather than padding it. `master_key_unavailable` means it is not set.
+4. **Rotation is a new version, never an overwrite** (`next_key_version`): seal under
+   `key_version + 1`, leave the old blob openable until every row is re-sealed, then retire it.
+   Rotating the KEK itself re-derives every data key and invalidates every sealed blob at once, so
+   it is a migration with its own plan, not a config change.
+5. **Rollback**: unset the variable. Sealing returns to refusing and sealed blobs stop opening.
+   Nothing is ever stored in the clear as a fallback.
+
+A verified-at-rest claim for provider keys needs the operator to confirm steps 1–3 on the host.
+**[NEEDS-HOST]**
+
+## 2. Structure
+
+Files marked `[built]` exist today; the rest is still planned. The tree is flatter than the
+original plan: `checklists.py` replaced the `rights/` package's per-right modules, because the only
+thing that genuinely differs between the six rights is *which stores each one owes a result for*,
+and that is data rather than code. The `erasure/` package of twelve `steps_*.py` modules collapsed
+the same way: the orchestrator walks the checklist and calls one `StoreEraser` port per store, so
+each store needs an adapter, not a module in this tree.
 
 ```
 privacy/
-  __init__.py
-  router.py                  # /api/v1/privacy/* : notice, my-data, requests, retention
-  schemas.py                 # Pydantic models for every request and proof report
+  __init__.py                # [built]
+  router.py                  # [built] /api/v1/privacy/rights-requests
+  schemas.py                 # [built] request and proof models, mirroring openapi/api-v1.yaml
+  service.py                 # [built] the public interface and the gates other modules call
+  retention.py               # [built] the retention table as data + resolver per store
+  stores.py                  # [built] the canonical store registry: policy id / family / runtime id
+  rights.py                  # [built] the proof-gated request state machine and deadlines
+  checklists.py              # [built] the per-right store list (art. 15/16/17/18/20/21)
+  legal_basis.py             # [built] art. 6 basis + purpose register, consent lifecycle, gate
+  corpus_types.py            # [built] corpus -> document type repository (0008_acl_and_corpus)
+  erasure.py                 # [built] the executor: per-store action, per-store proof, limits
+  erasure_queue.py           # [built] the docagent.privacy.erasure.v1 consumer
+  erasure_stores.py          # [built] StoreEraser adapters: PostgreSQL specs, Redis, the queue
+  purge_job.py               # [built] the daily retention purge and its run record
+  purge_stores.py            # [built] StorePurger adapters: bounded PostgreSQL + Redis sweeps
+  key_custody.py             # [built] provider-key custody rules (the constraint; ../llm handles)
+  key_provisioning.py        # [built] KEK state -> backend selection + operator procedure
   models.py                  # privacy_requests, legal_bases, retention_policies, breaches
   roles.py                   # controller/processor/sub-processor map per situation
-  legal_basis.py             # art. 6 basis + purpose per document type; consent lifecycle
   sensitivity_policy.py      # Standard/Personal/Sensitive rules consumed by ../llm
-  retention.py               # retention table as data + resolver per store
-  purge_job.py               # daily purge, per-store result, alert on failure
-  erasure/
-    orchestrator.py          # idempotent, re-runnable step machine with per-store proof
-    steps_postgres.py        # delete rows; pseudonymise audit
-    steps_objects.py         # VersityGW: versions, pages, OCR artefacts, exports, links
-    steps_vectors.py         # Qdrant points by tenant_id + document_id + control search
-    steps_cache.py           # Redis keys; TTL as backstop
-    steps_queues.py          # RabbitMQ/DLQ expiry; workers refuse deleted documents
-    steps_checkpoints.py     # LangGraph run states and checkpoints
-    steps_workers.py         # worker temp files destroyed at end of job
-    steps_logs.py            # pseudonymous identifiers expire; no content stored
-    steps_identity.py        # Tinyauth account and sessions
-    steps_backups.py         # expiry; erasure register replayed before any restore
-    steps_providers.py       # provider-side deletion when the API allows it
-    report.py                # per-store status, proof, open/blocked reasons
   rights/
-    access.py                # art. 15/20 export, third parties protected
-    rectification.py         # art. 16: new version; old value out of RAG and exports
-    restriction.py           # art. 18/21: frozen - no LLM, no RAG, no export
+    access_export.py         # art. 15/20: assemble the export, third parties protected
     automated_decision.py    # art. 22: human review, explanation, contestation
-    deadlines.py             # one month, +2 months if justified and announced
   breach.py                  # detect, contain, preserve evidence, 72h notification workflow
   dossier/
     register.py              # art. 30 register: operator + tenant template
     dpia.py                  # art. 35 screening; full DPIA if high risk
     dpo_assessment.py        # art. 37 DPO need + art. 27 EU representative
     subprocessors.py         # published list, DPA, region, transfer analysis
-  tests/                     # end-to-end erasure, retention table, basis gate
 ```
+
+Erasure and purge adapters (`StoreEraser`, `StorePurger`, `ErasureRegister`) are **ports here and
+implementations elsewhere**, in the unit that holds each store's credentials. That is the boundary
+that keeps all seventeen stores' credentials out of one module.
+
+`erasure_stores.py` and `purge_stores.py` are the exception that proves the rule: PostgreSQL, Redis
+and the queue are the api unit's own stores, so their adapters live here and take a **narrow
+injected port** (`Connection`, `RedisKeyspace`, `QueueReferences`) rather than a driver or a
+credential. No DSN, no client and no pool is constructed in this package — the composition root
+supplies the connection source. The other eight stores stay ports, and `unwired_stores()` names
+them so their absence is a reported fact rather than a silent pass.
 
 ## 3. Interfaces & contracts
 
@@ -109,52 +146,183 @@ privacy/
 
 ## 4. Implementation plan
 
-> **Status — audited against code and tests on 2026-12-03. No item below is complete end to end, so
-> none is ticked.** Every P0 item is multi-clause, and every one has at least one clause with no
-> implementation.
+> **Status — re-audited against code and tests on 2026-12-03, after the privacy implementation
+> wave. Items stay unticked: every one is multi-clause, and each still has at least one clause
+> with no implementation — in every case the clause that touches a real store.**
 >
-> **Proven** (code plus a passing test): the retention table as data, with no unlimited and no
-> over-maximum duration — `retention.py:25`, `retention.py:56`, proved by
-> `test_no_retention_duration_is_unlimited`, `test_retention_rejects_a_duration_over_the_policy_maximum`,
-> `test_an_unknown_store_has_no_retention_rule`. The proof-gated erasure state machine: a request
-> cannot read `completed` unless every one of the 17 checklist stores reports `done` with a
-> verification timestamp and zero residual matches — `schemas.py:77`, `rights.py:71`, `rights.py:113`,
-> proved by `test_one_pending_store_keeps_the_request_open`,
-> `test_done_without_a_proof_count_is_not_proof`, `test_residual_matches_are_a_failure`,
-> `test_unverifiable_store_keeps_access_blocked`, `test_failed_store_never_promotes_to_completed`,
-> `test_assert_complete_raises_without_naming_personal_data`. Idempotent re-reporting —
-> `test_applying_the_same_result_twice_is_idempotent`. The checklist covers the whole retention
-> table — `test_the_checklist_covers_every_store_in_the_retention_table`. One-month deadline —
-> `test_deadline_is_one_month_and_overdue_is_detected`. Cross-tenant refusal —
-> `tests/security/test_inter_tenant.py::test_a_privacy_request_from_another_tenant_is_not_found`.
-> The database control plane exists and is documented: `db/migrations/versions/0004_rights.py`,
-> `0005_retention.py`, `db/schema/retention.md`, `db/schema/erasure.md`.
+> **This section describes requirements and their implementation state. It is not, and must not be
+> read as, a statement that DocAgent is GDPR-compliant.**
 >
-> **Absent**: `models.py`, `roles.py`, `legal_basis.py`, `sensitivity_policy.py`, `purge_job.py`, the
-> whole `erasure/` tree, the whole `rights/` tree, `breach.py`, `dossier/`.
+> ### Now implemented and tested (in-process; no live store involved)
 >
-> **Written but unreachable or unproven** — the gaps that matter most, because the module currently
-> reads as more finished than it is:
-> - No `rights_repository` adapter is implemented anywhere, so all three `/privacy/rights-requests`
->   routes fail with `missing_adapter` (`../core/deps.py:49`) and nothing is ever written to
->   `rights_requests`, `rights_request_steps` or `erasure_register`. The endpoints are contract-only.
-> - `service.assert_basis_present` (`service.py:37`) and `service.allowed_provider_scope`
->   (`service.py:50`) have no caller. The corpus gate actually in force is
->   `../documents/quarantine.py:83`, driven by `legal_basis_present=bool(legal_basis_ref)`
->   (`../documents/router.py:72`) — an uploader-supplied opaque string, not a registered basis and
->   purpose. The provider gate actually in force is `../llm/gateway.py:106`.
-> - `rights.access_blocked_for` (`rights.py:127`) has no caller, and nothing sets
->   `AclRecord.access_blocked` or `AclRecord.frozen` from an open request. The enforcement
->   primitives in `../policy/acl.py:79` and `:82` are tested but unwired, so an open erasure or
->   restriction request blocks nothing.
-> - An `access`, `portability` or `objection` request gets an empty checklist, so `rights.recompute`
->   returns `completed` on the spot (`rights.py:75`) and `is_overdue` can never flag it. The API
->   reports art. 15 / 20 / 21 requests as fulfilled with no export produced and no freeze applied.
-> - `retention.py` and `db/schema/retention.md` disagree on durations (documents: 30 days here,
->   36 months there), so `validate_duration("postgres.documents", …)` rejects the documented policy.
->   Nothing checks that the two agree; `scripts/migrate-check.sh` is in no CI workflow.
-> - `scripts/erasure-e2e-test.sh` exists but is referenced by no workflow, and no test in the suite
->   touches a real store. The 17 erasure tests exercise an in-memory state machine only.
+> | Capability | Module | Tests |
+> |---|---|---|
+> | Retention table as data, no unlimited and no over-maximum duration | `retention.py` | `test_privacy_erasure.py` |
+| **The three store vocabularies converge, totally and in both directions** | `stores.py` | `test_store_vocabulary.py` (23) |
+> | Proof-gated request state machine (17 stores) | `rights.py` | `test_privacy_erasure.py` |
+> | **All six rights have a real checklist and a deadline that can fire** | `checklists.py` | `test_privacy_rights_checklists.py` (58) |
+> | **Art. 6 basis + purpose register, consent lifecycle, withdrawal, purpose limitation** | `legal_basis.py` | `test_privacy_legal_basis.py` (25) |
+| **Corpus -> document-type configuration, tenant-scoped in the statement** | `corpus_types.py` | `test_corpus_document_types.py` (14) |
+> | **Erasure executor: per-store action, per-store proof, per-store persistence, timeout, budget, bounded retry** | `erasure.py` | `test_privacy_erasure_executor.py` (16) |
+> | **`docagent.privacy.erasure.v1` consumer; never acks an unproven erasure** | `erasure_queue.py` | `test_privacy_erasure_queue.py` (33) |
+> | **Retention purge: walks the table, verifies, writes `retention_purge_runs`, alerts, legal hold** | `purge_job.py` | `test_retention_purge_job.py` (20) |
+> | **Art. 18/21 restriction and art. 17 block reach the ACL** | `rights.restriction_effects` + `../policy/acl.with_privacy_flags` | `test_privacy_restriction_acl.py` (12) |
+> | **Per-tenant provider-key custody, with real AES-256-GCM sealing**: one key name per tenant per provider, per-tenant/per-version derived data key, fresh nonce, AAD-bound so the cipher refuses a cross-tenant blob, rotation | `key_custody.py` | `test_provider_key_custody.py` (43) |
+> | Cross-tenant refusal of a rights request | `service.py` | `tests/security/test_inter_tenant.py` |
+>
+> Three defects named in the previous audit are fixed: an access, portability or objection request
+> no longer completes on the spot (`recompute` leaves an empty checklist **open**, so the statutory
+> deadline is now trackable for all six kinds); the legal-basis gate is no longer
+> `bool(legal_basis_ref)`; and `AclRecord.access_blocked` / `.frozen` now have a setter, so
+> `../policy/acl.py` steps 3a and 3b are reachable.
+>
+> ### Store adapters — written this wave, not yet wired into a deployment
+>
+> `erasure_stores.py`, `purge_stores.py` and `key_provisioning.py` close the code gap. They do
+> **not** close the deployment gap, and the distinction is the whole point:
+>
+> | Capability | Module | Tests |
+> |---|---|---|
+> | `StoreEraser` for 7 PostgreSQL policy ids, Redis and the queue; per-store proof, SQLSTATE→code, named refusals | `erasure_stores.py` | `test_privacy_store_adapters.py` (47) |
+> | `StorePurger` for 6 PostgreSQL policy ids and Redis; bounded batches, post-sweep count, no cursor | `purge_stores.py` | same |
+> | KEK state → backend selection; `RefusingKeyCustody` kept as the default and kept refusing | `key_provisioning.py` | same |
+>
+> **Measured against the live database at `0011_run_documents` — committed, not rolled back.**
+> The SQL was generated from `POSTGRES_SPECS` itself, so a wrong spec would produce a wrong proof.
+> One isolated tenant was created, erased and removed; no fixture data was touched and no mass
+> sweep was issued.
+>
+> | Store | scope | statements | `proof_count` measured after |
+> |---|---|---|---|
+> | `postgres.documents` | document | `UPDATE 1` (erased marker), `DELETE 1` | **0** |
+> | `postgres.document_versions` | document | `DELETE 0` (already gone by cascade) | **0** versions, **0** blocks |
+> | `postgres.audit_journal` | subject | `UPDATE 1` (`users` anonymised), `DELETE 0` | **0** identifying, **0** memberships |
+>
+> Rows before: 1 document, 1 version, 1 block, 1 identifying `users` row. After cleanup every
+> global count was 0. `DELETE 0` on `document_versions` is the idempotence property, not a miss:
+> the cascade had already removed the rows and the verification still proves zero, so a re-run
+> after a crash changes nothing and still proves.
+>
+> All 29 generated statements also `PREPARE` cleanly, so every table, column, join and cast in
+> both spec tables exists and type-checks.
+>
+> **What this is not.** It is a measured per-store proof for three policy ids on one document and
+> one subject. It is not the end-to-end gate (`scripts/erasure-e2e-test.sh`, still never run and
+> which W4 established does not execute the register's SQL at all), it does not cover the nine
+> stores with no adapter, and it is **not a statement that DocAgent is GDPR-compliant.**
+>
+> **Still not demonstrable, and why:**
+>
+> - **Nothing is wired.** `composition.py` registers no eraser and no purger, so
+>   `build_erasers()` / `build_purgers()` return `{}` and all 17 stores still report `unverifiable`
+>   / `skipped`. An erasure run today still **proves nothing was erased** rather than falsely
+>   reporting success — fail-closed and correct, but not erasure. Registration is requested in
+>   `handoff.md`; `composition.py` belongs to another unit.
+> - **No adapter exists for 8 of the 17 stores** — object storage (documents and exports),
+>   Qdrant, worker temp, logs, Tinyauth, backups, the provider and already-exported copies. Each
+>   needs a credential or a client this unit does not hold. `unwired_stores()` names them and they
+>   keep reporting `unverifiable`: an absent adapter must never read as a clean sweep.
+> - **Art. 5(1)(e) is still not demonstrable.** `retention_purge_runs` has a writer now, but until
+>   a purger is wired and a scheduler runs it nightly, no row is ever written.
+> - **Two schema defects make two declared erasure actions impossible**, both proven by execution
+>   and both owned by `db/**` — see "Schema defects found by execution" below.
+> - **No repository writes `rights_requests`, `rights_request_steps` or `erasure_register`.** The
+>   tables exist (`0004_rights`); `rights_repository` is still the in-memory provisional adapter,
+>   so nothing survives a restart.
+> - **No KEK is provisioned.** `select_key_custody` makes one provisionable and the operator
+>   procedure is written (`key_provisioning.py` docstring), but until a KEK exists under
+>   `DOCAGENT_PROVIDER_KEY_MASTER` the selection returns `RefusingKeyCustody` with
+>   `master_key_unavailable`, so **no provider key is stored or sealed in a deployed system
+>   today**. A KEK under 32 characters returns `master_key_too_short`. Neither falls back. The
+>   reference path (`tenant_key_ref`) needs no sealing and remains the one to use.
+>
+> ### Schema defects found by execution — owned by `db/**`, not fixed here
+>
+> Both were measured against the live dev schema and both are reported rather than worked around.
+> The erasers set `docagent.retention_purge` before their statements regardless, so each begins
+> working the moment the DDL allows it, with no change in this unit.
+>
+> 1. **`run_events` and `agui_event_journal` are append-only with no purge exit.**
+>    `tenancy_rls.append_only()` raises on every `UPDATE`/`DELETE` for every role including the
+>    owner and — unlike `audit_log_immutable` — has no `docagent.retention_purge` escape hatch,
+>    although `0007_agui_event_journal`'s own docstring states erasure "runs with
+>    docagent.retention_purge set, the same lawful exit audit_log uses". Both stores declare
+>    `StoreAction.DELETE` in `retention.py`. **Measured consequence: `DELETE FROM documents` fails**
+>    with `run_events is append-only: DELETE is refused`, because `jobs → documents`,
+>    `runs → jobs` and `run_events → runs` are all `ON DELETE CASCADE`. **A document that has ever
+>    been processed cannot be erased in this schema**, so `db/schema/erasure.md`'s "row delete by
+>    cascade from the document" cannot hold for `jobs`, `runs` or `run_events`.
+> 2. **`postgres.upload_sessions` has no table.** It is a policy id in `RETENTION_TABLE` and a
+>    store on every mutating checklist, and no migration creates an `upload_sessions` relation. Its
+>    eraser reports `relation_absent` so the gap stays visible.
+>
+> Two further register rows cannot be implemented as written, and need an owner decision rather
+> than code: `db/schema/erasure.md` prescribes reassigning `documents.owner_user_id` and
+> `document_versions.created_by_user_id` to "the tenant's service user", and **no migration defines
+> a service user** — `users` has no column or status marking one. Those scopes refuse with
+> `service_user_undefined` rather than inventing an owner. **[NEEDS-SIGNOFF]**
+>
+> ### Still absent — and this is the part that touches real data
+>
+> - **Two call sites belong to another unit and are not yet changed**: the upload path does not yet
+>   call the legal-basis gate, and the `AclRecord` assembly does not yet call `with_privacy_flags`.
+>   Until the first lands the weak gate is still in force; until the second lands the restriction
+>   machinery is reachable from a test but not from a request.
+> - `models.py`, `roles.py`, `sensitivity_policy.py`, `rights/access_export.py`,
+>   `rights/automated_decision.py`, `breach.py`, `dossier/` — all still absent. There is no art. 15
+>   or art. 20 **export assembler**, no art. 19 recipient notification, no running-job
+>   cancellation, no legal hold on a subject erasure request (only on the purge), and no art. 22
+>   review linkage.
+> - `scripts/erasure-e2e-test.sh` is still referenced by no workflow and has still never executed
+>   against a live stack. It requires `--target <env>` and refuses to guess one, so it is
+>   **unverified by execution** — which is a different statement from "it fails", and must not
+>   be read as either a pass or a failure. **[NEEDS-HOST]** No test in any suite touches a real
+>   store.
+>
+> ### Known inconsistency, still unresolved
+>
+> `retention.py` and `db/schema/retention.md` disagree on the document duration (30 days here,
+> 36 months there), so `validate_duration("postgres.documents", …)` still rejects the documented
+> policy. Nothing checks that the two agree. One of the two is wrong and it is a tenant/operator
+> decision which — recorded in `docs/compliance/09-retention.md` §1. **[NEEDS-SIGNOFF]**
+>
+> The new store added in this change, `postgres.agui_event_journal` (`0007_agui_event_journal`), is
+> consistent across all four places in the same change: the migration (7 days, enforced in-row),
+> `retention.py`, `db/schema/retention.md` and `db/schema/erasure.md` — and `db/tests` asserts the
+> first two agree.
+>
+> ### The store counts, settled
+>
+> Three vocabularies, three counts, all correct for what they count — `stores.py` holds all three
+> and the mapping is total in both directions:
+>
+> | Count | What it counts | Where |
+> |---|---|---|
+> | **17** | retention policy ids — one duration and one erasure action each | `retention.py`, the rights checklists |
+> | **10** | store families — the `Store` column; decides credential and query shape | `db/schema/{retention,erasure}.md` |
+> | **14** | runtime store ids — what the release gate proves against a live stack | `scripts/erasure-e2e-test.sh` |
+>
+> It was 18 / 11 / 15 until `langgraph.checkpoints` was removed. **That removal is why two
+> `test_store_vocabulary.py` cross-checks are red:** `db/schema/{retention,erasure}.md` still
+> carry the `LangGraph` family row and `scripts/erasure-e2e-test.sh` still lists the `checkpoints`
+> runtime id, and both files belong to other units. The exact lines are in `handoff.md` W5-9.
+> Neither test is wrong — they are the cross-vocabulary gate correctly detecting that one of three
+> owners has moved.
+>
+> **Why the store was removed rather than marked unprovisioned.** No migration creates a
+> checkpoint relation, nothing writes one, and the erasure proof counted `run_checkpoint_refs`,
+> a table that does not exist. While the row sat on the checklists **no subject request of any
+> kind could reach `completed`**, because nothing could report a timed, counted result for it — so
+> the arts. 15 and 16 one-month deadlines were unmeetable by construction. A false completion and
+> a permanent incompletion are both failures.
+>
+> The mechanism that caught it survives for the next one: `stores.NOT_PROVISIONED` (now empty) and
+> `checklists._assert_unprovisioned_stays_unprovable()`, which raises at import if a declared-but-
+> absent store is ever marked `not-applicable` on a mutating right. That matters because
+> `rights.store_proven` returns True for `not-applicable` on `state=done` **alone** — no timestamp,
+> no residual count — so `not-applicable` is the one action that would let a phantom store report
+> itself handled. The registry is validated against `RETENTION_TABLE` at import, so a future
+> off-by-one raises rather than waiting to be found in an audit.
 
 ### P0
 - [ ] **[NEEDS-SIGNOFF]** Encode the role map: tenant = controller for its documents, operator = processor (art. 28

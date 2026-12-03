@@ -88,8 +88,8 @@ the retention table (originals and artefacts follow the document's tenant-define
 days, link 15 minutes) and in the erasure table (*"Suppression de toutes les versions : originaux,
 pages, artefacts OCR, snapshots et exports ; liens révoqués"*). See
 [`../../services/api/app/privacy/retention.py`](../../services/api/app/privacy/retention.py),
-[`../../db/schema/retention.md`](../../db/schema/retention.md) and
-[`../../db/schema/erasure.md`](../../db/schema/erasure.md).
+[`../../packages/db/schema/retention.md`](../../packages/db/schema/retention.md) and
+[`../../packages/db/schema/erasure.md`](../../packages/db/schema/erasure.md).
 
 Because the gateway runs on the same VPS, this decision adds **no sub-processor and no international
 transfer**, and triggers no DPIA screening change. The backup destination is a separate question: if
@@ -113,7 +113,7 @@ deleting the object.
   turns the backup from a hope into a measurement, with its date recorded.
 - [`../../scripts/erasure-e2e-test.sh`](../../scripts/erasure-e2e-test.sh) — the end-to-end erasure
   test required by the Definition of Done: no trace of the test document in any active store.
-- [`../../db/schema/erasure.md`](../../db/schema/erasure.md) — the per-store erasure checklist the
+- [`../../packages/db/schema/erasure.md`](../../packages/db/schema/erasure.md) — the per-store erasure checklist the
   object store must satisfy.
 
 ## Related

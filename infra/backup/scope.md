@@ -119,5 +119,5 @@ subject identifier, or any key material. Fields are constrained by
 - [`encryption.md`](encryption.md) · [`keys.md`](keys.md) · [`retention.md`](retention.md)
 - [`restore/runbook.md`](restore/runbook.md) · [`restore/erasure-replay.md`](restore/erasure-replay.md)
 - [`jobs/postgres-dump.md`](jobs/postgres-dump.md) · [`jobs/versity-volume.md`](jobs/versity-volume.md) · [`jobs/tinyauth-sqlite.md`](jobs/tinyauth-sqlite.md) · [`jobs/qdrant-snapshot.md`](jobs/qdrant-snapshot.md) · [`jobs/config-bundle.md`](jobs/config-bundle.md)
-- [`../../db/schema/retention.md`](../../db/schema/retention.md) — the backups row
+- [`../../packages/db/schema/retention.md`](../../packages/db/schema/retention.md) — the backups row
 - [`../../docs/runbooks/02-restore-from-backup.md`](../../docs/runbooks/02-restore-from-backup.md)

@@ -8,7 +8,7 @@
  */
 
 /**
- * Per-store checklist. A store absent from `stores` is an incomplete erasure, never an implied success.
+ * A reference to an erasure request, never the checklist itself. The authoritative per-store checklist lives in the erasure register in PostgreSQL (db/schema/erasure.md); a store absent from THAT register is an incomplete erasure, never an implied success. The bus carries references only (CLAUDE.md section 5), so the consumer reads the checklist from the register rather than trusting a message.
  */
 export type DocagentPrivacyErasureMessage = {
   [k: string]: unknown;
@@ -21,64 +21,6 @@ export type DocagentPrivacyErasureMessage = {
    * Pseudonymous reference, never an email or a name.
    */
   subject_ref?: string;
-  /**
-   * Must enumerate every store in db/schema/erasure.md. Each needs its own verdict and proof.
-   *
-   * @minItems 1
-   * @maxItems 32
-   */
-  stores: [
-    {
-      store:
-        | "postgres"
-        | "postgres-audit"
-        | "objects-documents"
-        | "objects-quarantine"
-        | "objects-exports"
-        | "qdrant"
-        | "redis"
-        | "rabbitmq"
-        | "checkpoints"
-        | "worker-temp"
-        | "logs-traces"
-        | "identity"
-        | "backups"
-        | "provider"
-        | "exported-copies";
-      action: "delete" | "anonymise" | "pseudonymise" | "replay-on-restore" | "not-applicable";
-      state: "pending" | "done" | "failed" | "unverifiable";
-      verified_at?: string | null;
-      /**
-       * Rows/objects/points still matching after erasure. Anything but 0 is a failure.
-       */
-      proof_count?: number | null;
-    },
-    ...{
-      store:
-        | "postgres"
-        | "postgres-audit"
-        | "objects-documents"
-        | "objects-quarantine"
-        | "objects-exports"
-        | "qdrant"
-        | "redis"
-        | "rabbitmq"
-        | "checkpoints"
-        | "worker-temp"
-        | "logs-traces"
-        | "identity"
-        | "backups"
-        | "provider"
-        | "exported-copies";
-      action: "delete" | "anonymise" | "pseudonymise" | "replay-on-restore" | "not-applicable";
-      state: "pending" | "done" | "failed" | "unverifiable";
-      verified_at?: string | null;
-      /**
-       * Rows/objects/points still matching after erasure. Anything but 0 is a failure.
-       */
-      proof_count?: number | null;
-    }[]
-  ];
   attempt: number;
 };
 /**

@@ -15,7 +15,7 @@ SCRIPT_NAME="$(basename "$0")"
 SCRIPT_VERSION="1"
 
 REPO_ROOT=""
-SEEDS_DIR="db/migrations/seeds/dev"
+SEEDS_DIR="packages/db/migrations/seeds/dev"
 JSON_OUTPUT=false
 TARGET=""
 CONFIRMED=false
@@ -60,9 +60,9 @@ Options:
   --generate         Write a fresh, obviously fictitious seed file and exit. Loads nothing.
   --check-only       Run the seed purity gate and exit. No target, no database, no
                      mutation - this is the form CI calls.
-  --out DIR          Destination for --generate (default: db/migrations/seeds/dev).
+  --out DIR          Destination for --generate (default: packages/db/migrations/seeds/dev).
   --json             Emit a machine-readable result on stdout (progress to stderr).
-  --seeds-dir D      Seed directory to load (default: db/migrations/seeds/dev).
+  --seeds-dir D      Seed directory to load (default: packages/db/migrations/seeds/dev).
   --repo-root DIR    Repository root (default: the parent of scripts/).
 
 Fail-closed rules

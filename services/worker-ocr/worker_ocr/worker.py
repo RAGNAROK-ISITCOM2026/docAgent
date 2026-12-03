@@ -289,8 +289,22 @@ class OcrWorker:
             thresholds=self.config.thresholds,
             on_page=on_page,
         )
-        if self.callback is not None:
+        if self.callback is not None and result.wire_status is None:
+            # A quarantined document has no representation in the route's status vocabulary, and
+            # inventing one is the one thing that must not happen here: `_document_state`'s
+            # fallback branch returns READY, so a mapped-through quarantine could mark an
+            # unscanned document ready. The outcome stands and the gap is named.
+            self.logger.error(
+                "ocr.callback_refused",
+                **job.log_fields(),
+                error_code="status_not_representable",
+            )
+        elif self.callback is not None:
             try:
+                # `job.log_fields()` is the PORT's input, not the wire body: the adapter needs
+                # `document_id` and `version_id` from it to build the request path. Projecting it
+                # onto the route's envelope is `callback._body`'s job, and that is where the
+                # shape was wrong -- see the note there.
                 self.callback.report(job.log_fields() | {"payload": result.callback_payload()})
             except Exception:  # noqa: BLE001 - an unreachable API must not lose the job
                 # outcome; the error code is logged and the outcome still returned.
@@ -366,13 +380,40 @@ class OcrWorker:
         return handled
 
 
+def _install_stop_handlers(worker: OcrWorker, logger: LoggerPort) -> None:
+    """SIGTERM and SIGINT ask the loop to stop *after* the page in flight.
+
+    The container's `stop_grace_period` is 60s precisely so a job can finish instead of being
+    orphaned half-extracted, so the signal sets a flag rather than killing the process.
+    """
+    import signal
+
+    def handle(signum: int, _frame: object) -> None:
+        logger.info("ocr.stop_requested", state="stopping")
+        worker.stop()
+
+    for name in ("SIGTERM", "SIGINT"):
+        number = getattr(signal, name, None)
+        if number is None:  # pragma: no cover - both exist on Linux
+            continue
+        try:
+            signal.signal(number, handle)
+        except (OSError, ValueError):  # pragma: no cover - only outside the main thread
+            continue
+
+
 def main(argv: list[str] | None = None) -> int:
     """Entry point for the container. Exits non-zero rather than running degraded.
 
-    The broker, storage and antivirus adapters are supplied by the runtime image. When they are
-    absent this returns a configuration error instead of starting a worker that would silently
-    process nothing — and, in the antivirus case, instead of starting one that could process a
-    document with no scanner at all.
+    The order is the contract: validate the configuration, prove the heartbeat is writable, bind
+    every adapter, and only then consume. `runtime.build_runtime` refuses when any required
+    adapter is absent, so this returns `EX_CONFIG` instead of starting a worker that would
+    silently process nothing — and, in the antivirus case, instead of starting one that could
+    process a document with no scanner at all.
+
+    Exit codes: 0 a clean stop, 78 (`EX_CONFIG`) a configuration or adapter refusal, 75
+    (`EX_TEMPFAIL`) a broker or infrastructure failure mid-run, which the orchestrator should
+    restart rather than treat as a bad image.
     """
     logger = StderrJsonLogger()
     try:
@@ -389,12 +430,49 @@ def main(argv: list[str] | None = None) -> int:
     except (WorkerConfigError, OSError):
         logger.error("ocr.heartbeat_unavailable", error_code="heartbeat_unavailable")
         return 78
-    logger.error(
-        "ocr.adapters_unavailable",
-        error_code="runtime_adapters_unavailable",
-        queue=config.queue,
+
+    from .runtime import build_runtime
+
+    try:
+        runtime = build_runtime(config, logger=logger)
+    except WorkerConfigError as exc:
+        # `AdaptersUnavailableError` reports `runtime_adapters_unavailable` and the NAMES of the
+        # absent variables. No value of any of them is ever logged.
+        logger.error("ocr.adapters_unavailable", error_code=exc.code, **exc.details)
+        return 78
+    except OcrWorkerError as exc:
+        logger.error("ocr.adapters_unavailable", error_code=exc.code, **exc.details)
+        return 78
+
+    worker = OcrWorker(
+        config,
+        runtime.deps,
+        heartbeat=heartbeat,
+        callback=runtime.callback,
+        logger=logger,
     )
-    return 78
+    _install_stop_handlers(worker, logger)
+    heartbeat.start()
+    logger.info("ocr.worker_ready", **config.log_fields(), **runtime.log_fields())
+    exit_code = 0
+    try:
+        worker.run(runtime.consumer)
+    except OcrWorkerError as exc:
+        # Infrastructure, not configuration: the image is fine and a restart is the right
+        # response, so this must not be reported as EX_CONFIG.
+        logger.error("ocr.worker_failed", error_code=exc.code, **exc.details)
+        exit_code = 75  # EX_TEMPFAIL
+    finally:
+        heartbeat.set_state("stopping")
+        heartbeat.stop()
+        runtime.close()
+    logger.info(
+        "ocr.worker_stopped",
+        queue=config.queue,
+        jobs_done=worker.jobs_done,
+        jobs_failed=worker.jobs_failed,
+    )
+    return exit_code
 
 
 __all__ = [

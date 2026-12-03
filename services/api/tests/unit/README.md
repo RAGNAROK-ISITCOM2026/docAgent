@@ -17,6 +17,51 @@ versions and provenance (`app.documents.versions`), and AG-UI events (`app.realt
 
 One module per rule area, named `test_<area>.py`. Builders come from `../factories.py`.
 
+Current inventory, 672 tests across 32 modules (measured 2026-12-03 with
+`pytest tests/unit --collect-only -q`). Teammate A added `test_antivirus_adapter.py`,
+`test_upload_persistence.py`, `test_internal_surface.py` (since split into
+`test_internal_identity.py`), `test_realtime_execution.py`, `test_composition_adapters.py` and
+`test_broker_contract.py` during this wave and asked for them to be listed here.
+
+| module | tests |
+| --- | --- |
+| `test_acl_predicate.py` | 15 |
+| `test_acl_versions.py` | 15 |
+| `test_antivirus_adapter.py` | 16 |
+| `test_broker_contract.py` | 28 |
+| `test_composition_adapters.py` | 15 |
+| `test_context_and_settings.py` | 17 |
+| `test_corpus_document_types.py` | 14 |
+| `test_error_envelope.py` | 18 |
+| `test_export_download.py` | 23 |
+| `test_internal_identity.py` | 35 |
+| `test_jobs_idempotency.py` | 16 |
+| `test_privacy_erasure.py` | 17 |
+| `test_privacy_erasure_executor.py` | 16 |
+| `test_privacy_erasure_queue.py` | 37 |
+| `test_privacy_legal_basis.py` | 25 |
+| `test_privacy_restriction_acl.py` | 12 |
+| `test_privacy_rights_checklists.py` | 58 |
+| `test_provider_key_custody.py` | 43 |
+| `test_quarantine.py` | 20 |
+| `test_quota_usage_counter.py` | 12 |
+| `test_quotas_backpressure.py` | 9 |
+| `test_realtime_commands.py` | 24 |
+| `test_realtime_events.py` | 21 |
+| `test_realtime_execution.py` | 11 |
+| `test_retention_purge_job.py` | 20 |
+| `test_roles.py` | 24 |
+| `test_run_ledger.py` | 13 |
+| `test_store_vocabulary.py` | 23 |
+| `test_upload_caps.py` | 11 |
+| `test_upload_persistence.py` | 10 |
+| `test_versions_provenance.py` | 17 |
+
+The router, middleware, identity-boundary and health tests are **not** here: they need an ASGI
+client and live in `../transport/`. Keeping them apart is what lets this directory keep its "no
+fastapi, no network" rule, which is why the rules are written as plain functions in the first
+place.
+
 ## 3. Interfaces & contracts
 
 Imports only `app/*` plain-Python modules, `docagent_shared` and `pydantic`. No fastapi (installed

@@ -42,7 +42,7 @@ no partial activation, no "pilot", no "temporary" export while the DPA is in rev
 1–4 are paperwork a vendor will happily supply. **Proven erasure is the only one that requires
 you to do something and look at the result**, and it is the one that matters for a subject's
 rights: if you cannot delete from the external store and show the delete worked, you cannot
-honour an erasure request, and every row in `db/schema/erasure.md` becomes unprovable for that
+honour an erasure request, and every row in `packages/db/schema/erasure.md` becomes unprovable for that
 store.
 
 The proof is the same shape as everywhere else in this project: **delete, re-query, expect
@@ -105,8 +105,8 @@ Adding a row is not the end of the change. In the **same** change:
 1. Record provider, region and legal basis for the transfer, and **update the DPIA screening**
    (Definition of Done, project rules §8).
 2. Add the external store to the retention and erasure tables
-   ([`../../db/schema/retention.md`](../../db/schema/retention.md),
-   [`../../db/schema/erasure.md`](../../db/schema/erasure.md)) with its verification query.
+   ([`../../packages/db/schema/retention.md`](../../packages/db/schema/retention.md),
+   [`../../packages/db/schema/erasure.md`](../../packages/db/schema/erasure.md)) with its verification query.
 3. Publish and version the sub-processor list, and **inform tenants before the change takes
    effect**. No silent change of region or retention policy.
 4. Re-run the erasure end-to-end test so the new store is covered

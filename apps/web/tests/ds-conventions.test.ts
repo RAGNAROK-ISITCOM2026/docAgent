@@ -176,3 +176,32 @@ describe("accessibility invariants", () => {
     expect(print).toMatch(/dga-badge--unsupported/);
   });
 });
+
+describe("the app can reach every component the design system ships", () => {
+  /** `components/ui.ts` is the single import point for `ds/`. When it listed only the
+   *  components a surface happened to render, `EvidenceCard` was built, styled and covered by
+   *  the contrast and redaction gates while being impossible to import — so nothing could
+   *  exercise it and the gap read as "not built". A barrel that drops a component is the kind
+   *  of omission no reviewer re-checks, so it is checked here instead. */
+  const BARREL = fileURLToPath(new URL("../components/ui.ts", import.meta.url));
+
+  it("re-exports every component ds/components declares", () => {
+    const declared = [
+      ...readFileSync(join(SRC, "components/index.ts"), "utf8").matchAll(
+        /^export \{ (\w+)(?:, [\w, ]+)? \} from/gm,
+      ),
+    ].map((match) => match[1] as string);
+    // Comments are stripped first: this file's own prose names the components, and matching
+    // against it would pass for a component the export list had dropped.
+    const barrel = readFileSync(BARREL, "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/\/\/.*$/gm, "");
+
+    expect(declared.length).toBeGreaterThan(5);
+    const missing = declared.filter(
+      // `RunProgress` is re-exported under an alias to avoid a name collision.
+      (name) => !new RegExp(`\\b${name}\\b`).test(barrel),
+    );
+    expect(missing).toEqual([]);
+  });
+});

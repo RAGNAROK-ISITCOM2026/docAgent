@@ -35,7 +35,7 @@ Activation changes where personal data goes. Deactivation stops future calls and
 Three consequences to state to the tenant before they decide:
 
 - The provider becomes a **store** that must be erasable: `provider` is one of the fifteen stores
-  in [`../../db/schema/erasure.md`](../../db/schema/erasure.md), and a provider whose deletion
+  in [`../../packages/db/schema/erasure.md`](../../packages/db/schema/erasure.md), and a provider whose deletion
   cannot be proven leaves every future erasure unprovable.
 - There is **no silent fallback**. If the activated provider is down, runs fail; they do not route
   to another provider, another region or another retention policy.
