@@ -42,10 +42,40 @@ export default async function ReviewPage({
       : read<Report>(session, `/reports/${baselineId}`),
   ]);
 
+  // A missing REPORT is not a missing PAGE. `notFound()` here turned every run that had not yet
+  // produced a report into "Page introuvable", which is wrong twice over: the run exists and
+  // answers 200, and the reason there is no report is that no agent has run — a fact the
+  // reviewer needs told, not hidden behind a 404.
+  //
+  // The RUN is what decides whether this address is real, so only its absence is a 404.
+  if (!run.ok) {
+    if (run.error.status === 404) notFound();
+    return <ErrorPanel error={run.error} t={t} />;
+  }
+  if (!report.ok && report.error.status !== 404) {
+    return <ErrorPanel error={report.error} t={t} />;
+  }
   if (!report.ok) {
-    if (report.error.status === 404) notFound();
+    // The run, with no report yet. The state comes from the run rather than being guessed, so a
+    // run still queued, one awaiting a human and one that failed each read differently.
     return (
-      <ErrorPanel error={report.error} t={t} />
+      <div className="review-page">
+        <div className="page-head review-head motion-rise">
+          <h1>{t("review.title")}</h1>
+        </div>
+        <section className="panel stack">
+          <h2>{t(`run.state.${run.data.state}`)}</h2>
+          <p className="muted">{t("review.report.pending")}</p>
+          <p>
+            <Link
+              className="dga-button dga-button--ghost press"
+              href={`/runs/${encodeURIComponent(runId)}`}
+            >
+              {t("review.open.run")}
+            </Link>
+          </p>
+        </section>
+      </div>
     );
   }
 
