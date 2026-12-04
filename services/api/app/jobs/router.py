@@ -145,10 +145,18 @@ async def list_jobs(
     repository: Annotated[object, Depends(get_job_repository)],
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
     cursor: Annotated[str | None, Query(max_length=512)] = None,
+    document_id: Annotated[str | None, Query(max_length=64)] = None,
 ) -> JobPage:
     require_permission(context, Action.JOB_READ)
+    # The tenant clause is unconditional and `document_id` only narrows inside it: a filter is
+    # never allowed to be the thing that scopes a read. Added because `jobs.document_id` has been
+    # written on every create since 0003_jobs_runs while no parameter could read it back, so a
+    # surface holding a document could not reach its runs.
+    filters: dict[str, str] = {"tenant_id": str(context.tenant_id)}
+    if document_id:
+        filters["document_id"] = document_id
     items, next_cursor = await repository.list(  # type: ignore[attr-defined]
-        filters={"tenant_id": str(context.tenant_id)}, limit=limit, cursor=cursor
+        filters=filters, limit=limit, cursor=cursor
     )
     return JobPage(items=tuple(items), next_cursor=next_cursor)
 

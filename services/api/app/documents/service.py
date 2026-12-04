@@ -289,6 +289,12 @@ async def store_upload(
     declaration: UploadDeclaration,
     repository: DocumentRepository,
     now: datetime,
+    # The basis the corpus gate resolved for this upload, threaded through so the row records
+    # which one it passed under. Optional with a None default so the pure-domain tests that
+    # construct an upload without a register keep working; a None simply leaves the columns
+    # NULL, which is the pre-existing (and honest) "no basis recorded" state.
+    legal_basis: str | None = None,
+    purpose: str | None = None,
 ) -> DocumentRow:
     """Persist the gated upload and its first version, then prove the row is tenant-scoped.
 
@@ -348,6 +354,14 @@ async def store_upload(
             # are the checked facts rather than the client's claims.
             mime_type=declaration.declared_media_type,
             byte_size=declaration.declared_byte_count,
+            # The basis the gate actually resolved, not a restatement of the request. Both
+            # columns were left NULL, so `documents.is_processable` - generated as clean-scan
+            # AND legal_basis AND purpose AND not erased - was false for every document ever
+            # uploaded, and would have stayed false after a clean scan. The gate had the entry
+            # in hand and the row did not record which basis it passed under, which is also the
+            # question an auditor asks first.
+            legal_basis=legal_basis,
+            purpose=purpose,
         )
     )
 

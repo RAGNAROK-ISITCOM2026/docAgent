@@ -1603,23 +1603,24 @@ _INSERT_DOCUMENT: Final = f"""
             false, 1, $15, $16, $12::timestamptz, $12::timestamptz)
 """
 
-# `roles_allowed` is left EMPTY, and that is the security content of this statement.
-# `policy/acl.py:evaluate` step 6 allows on `user_id in principals` OR `roles_allowed & roles`,
-# so naming the depositor's role here would grant every editor in the tenant read access to
-# every document anyone uploads. The depositor's own id is the narrowest grant that works, and
-# widening it is the sharing surface's decision, not the upload's.
+# Every value comes from the `AclRecord` the caller already built; nothing is decided here.
+# `documents/service.py:store_upload` says the grant "is a policy fact" and constructs it -
+# depositor as the only principal, `roles_allowed` empty, rag off, `acl_version` taken from the
+# request context. This statement persists that record and must not re-derive any of it: two
+# places deciding one grant is how they drift.
 #
-# `acl_version` is read from `acl_versions` in the same statement, never defaulted: step 4
-# denies when the record's version differs from the caller's context, so a sentinel or an
-# invented "1" would produce a row that is unreadable by the person who just uploaded it. A
-# tenant with no `acl_versions` row makes this fail on the NOT NULL - loudly, which is correct:
-# that tenant is not configured and its documents must not be silently unreadable instead.
+# Why the record's values are the right ones, since this table had no writer at all before:
+#   principals   = the depositor alone. `policy/acl.py:evaluate` step 6 allows on
+#                  `user_id in principals` OR `roles_allowed & roles`, so putting the
+#                  depositor's ROLE in `roles_allowed` would hand every editor in the tenant
+#                  read access to every document anyone uploads.
+#   acl_version  = the caller's context version. Step 4 denies a record whose version differs
+#                  from the context, so any other value yields a row unreadable by the person
+#                  who just uploaded it.
 _INSERT_DOCUMENT_ACL: Final = """
     INSERT INTO document_acl (tenant_id, document_id, corpus_id, acl_version,
                               principals, roles_allowed, rag_enabled, updated_by_user_id)
-         SELECT $1::uuid, $2, $3,
-                (SELECT version::text FROM acl_versions WHERE tenant_id = $1::uuid),
-                ARRAY[$4]::text[], ARRAY[]::text[], false, NULL
+         VALUES ($1::uuid, $2, $3, $4, $5::text[], $6::text[], $7, NULL)
     ON CONFLICT (tenant_id, document_id) DO NOTHING
 """
 
@@ -1818,14 +1819,16 @@ class PostgresDocumentRepository:
             # document nobody can read is worse than no document, because it is invisible to its
             # owner and still occupies their quota.
             #
-            # The grant names the depositor and nobody else; see the statement's own comment
-            # for why `roles_allowed` stays empty and where `acl_version` comes from.
+            # Persisted exactly as `store_upload` decided it; see the statement's comment.
             await connection.execute(
                 _INSERT_DOCUMENT_ACL,
                 record.tenant_id,
                 metadata.document_id,
                 record.corpus_id,
-                record.owner_principal,
+                record.row.acl.acl_version,
+                sorted(record.row.acl.principals),
+                sorted(record.row.acl.roles_allowed),
+                bool(record.row.acl.rag_enabled),
             )
             await connection.execute(
                 _INSERT_VERSION,
@@ -1967,9 +1970,13 @@ _GET_JOB: Final = f"""
      WHERE j.tenant_id = $1::uuid AND j.job_id = $2
 """
 
+# `$4 IS NULL OR ...` rather than two statements: one plan, and the tenant clause cannot be
+# detached from the optional one by a later edit. Ordered newest-first, so "the latest run for
+# this document" is the first row rather than something the caller has to compute.
 _LIST_JOBS: Final = f"""
     SELECT {_JOB_READ_COLUMNS} FROM jobs j
      WHERE j.tenant_id = $1::uuid
+       AND ($4::text IS NULL OR j.document_id = $4)
      ORDER BY j.queued_at DESC, j.job_id
      LIMIT $2 OFFSET $3
 """
@@ -2101,7 +2108,9 @@ class PostgresJobRepository:
         tenant_id = _scoped_tenant(filters)
         start = int(cursor) if cursor and cursor.isdigit() else 0
         async with _tenant_scope(self._pool, tenant_id) as connection:
-            rows = await connection.fetch(_LIST_JOBS, tenant_id, limit + 1, start)
+            rows = await connection.fetch(
+                _LIST_JOBS, tenant_id, limit + 1, start, filters.get("document_id")
+            )
         _recheck(tenant_id, rows)
         has_more = len(rows) > limit
         return [_job_from_row(row) for row in rows[:limit]], (
@@ -2711,9 +2720,13 @@ async def wire(app: Any, settings: Settings) -> None:
     custody = select_key_custody()
     wiring.register("provider_key_custody", custody.backend, provisional=True)
     app.state.provider_key_custody_reason = custody.reason_code
-    wiring.register(
-        "model_registry", load_model_registry(settings.model_catalogue_path), provisional=True
-    )
+    # Provisional only while the catalogue is absent. `load_model_registry` returns an empty
+    # registry for an unset path and says so (`llm.registry.empty`); an empty registry offers no
+    # model, so flagging it provisional is right. A catalogue that loaded is a real adapter and
+    # marking it provisional anyway would keep `/readyz` and the wiring report wrong about what
+    # this instance can do.
+    model_registry = load_model_registry(settings.model_catalogue_path)
+    wiring.register("model_registry", model_registry, provisional=not model_registry.entries)
 
     # --- erasure and retention (W5-1) ---------------------------------------------------------
     # `pool.acquire` is the `ConnectionSource`: the pool stays in the composition root and

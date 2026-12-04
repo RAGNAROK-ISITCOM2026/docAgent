@@ -44,7 +44,7 @@ export type StepOutcome = {
 };
 
 /**
- * Required on every claim, citation and block. One page and one block, deliberately: a reference spanning pages could not answer 'which page is this from'.
+ * Required on every claim, citation and block. One page and one block, deliberately: a reference spanning pages could not answer 'which page is this from'. Every id here is patterned: these values come from the OCR pipeline, so they are document-derived input, and `source_hash` beside them was the only one constrained.
  */
 export interface Provenance {
   document_id: string;
@@ -54,5 +54,8 @@ export interface Provenance {
    */
   source_hash: string;
   page_number: number;
+  /**
+   * Document-derived, so it is constrained like every other id: a block_id carrying a bracket, a newline or a bidi override could shape text around it in any string a consumer builds from a citation. ADR 0019's opaque-id alphabet.
+   */
   block_id: string;
 }

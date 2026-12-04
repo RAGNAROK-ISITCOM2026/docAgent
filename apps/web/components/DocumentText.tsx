@@ -42,8 +42,12 @@ export function DocumentText({
       ? `block-${pageNumber}-${blockId}`
       : undefined;
 
+  // `tabIndex` only where there is something to be focused *for*. A paragraph that is not a
+  // citation target is not programmatically focusable, so it cannot become a focusable
+  // descendant of a control wrapping it — which is what `reader/SelectableBlock` does to make a
+  // block selectable, and what ARIA forbids inside a `role="button"`.
   return (
-    <p {...(id ? { id } : {})} className="doc-block" tabIndex={-1}>
+    <p {...(id === undefined ? {} : { id, tabIndex: -1 })} className="doc-block">
       <bdi className="dga-untrusted-text" dir={dir} {...(language ? { lang: language } : {})}>
         {text}
       </bdi>

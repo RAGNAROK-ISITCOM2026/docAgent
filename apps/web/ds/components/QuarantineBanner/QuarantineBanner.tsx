@@ -21,7 +21,21 @@ export type QuarantineReason =
   | "scanner_unavailable"
   | "infected"
   | "unknown_sensitivity"
-  | "encryption_unverified";
+  | "encryption_unverified"
+  /**
+   * The document is held and the API did not say why.
+   *
+   * `Document` carries `state` and no reason field, so a surface that has only read
+   * `GET /documents/{id}` knows the document is quarantined and nothing more. Before this
+   * member existed the reader had to choose one of the five above, and it chose
+   * `scanner_unavailable` — "Antivirus indisponible" — for every held document. That was true
+   * while no scanner was configured and became false the moment one was: an infected document
+   * would have been reported as a missing antivirus.
+   *
+   * `scan_pending` stays the right answer for `state === "scanning"`, because that state IS the
+   * scan. Everything else withholds.
+   */
+  | "reason_undisclosed";
 
 const REASON_KEYS: Record<QuarantineReason, string> = {
   scan_pending: k.quarantine.bodyScanPending,
@@ -29,6 +43,7 @@ const REASON_KEYS: Record<QuarantineReason, string> = {
   infected: k.quarantine.bodyInfected,
   unknown_sensitivity: k.quarantine.bodyUnknownSensitivity,
   encryption_unverified: k.quarantine.bodyEncryptionUnverified,
+  reason_undisclosed: k.quarantine.bodyReasonUndisclosed,
 };
 
 export interface QuarantineBannerProps {

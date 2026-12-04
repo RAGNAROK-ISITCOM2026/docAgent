@@ -134,7 +134,19 @@ paths:
     get:
       tags: [jobs]
       summary: List jobs
-      parameters: [ { $ref: "#/components/parameters/Limit" }, { $ref: "#/components/parameters/Cursor" } ]
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        # Narrow a tenant's jobs to one document. `jobs.document_id` has existed since
+        # 0003_jobs_runs and is written on every create, but no parameter exposed it - so a
+        # surface holding a document id had no way to reach that document's runs, and the
+        # editor says so in as many words: "Aucun point d'entree ne relie un document a sa
+        # derniere execution". This narrows INSIDE the tenant clause; it can never widen a
+        # result, because the tenant filter is applied first and independently.
+        - name: document_id
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/ResourceId" }
       responses:
         "200": { description: A page of jobs, content: { application/json: { schema: { $ref: "#/components/schemas/JobPage" } } } }
 

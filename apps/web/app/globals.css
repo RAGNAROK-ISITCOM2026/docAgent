@@ -4582,3 +4582,364 @@ legend {
 [dir="rtl"] .rail-signout svg {
   transform: scaleX(-1);
 }
+
+
+/* ---------- the request scope (Marginalia) ----------
+   Selecting a block scopes the next agent run to it. The scope travels as a
+   locator - a page number and a block id - and never as the block's text, so
+   every rule below sets a reference and none of them sets a passage. */
+.scope {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dga-space-2);
+  margin-block-end: var(--dga-space-4);
+}
+
+.scope-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dga-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A locator, set as one: monospaced and tabular, so it never reads as prose
+   the document could have written. */
+.scope-chip {
+  background: none;
+  cursor: pointer;
+  font-family: var(--dga-font-mono);
+  font-size: var(--dga-font-size-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Pressed is carried by the ground, the border, the weight and a dot - never
+   by colour alone, and never by colour at all in forced-colours mode, where
+   `currentcolor` is the one thing that survives. */
+.scope-chip[aria-pressed="true"] {
+  border-color: var(--dga-color-accent);
+  background: var(--dga-color-accent-soft);
+  color: var(--dga-color-accent-ink-on-soft);
+  font-weight: var(--dga-font-weight-medium);
+}
+
+.scope-chip[aria-pressed="true"]::before {
+  content: "";
+  flex: none;
+  inline-size: 0.4375rem;
+  block-size: 0.4375rem;
+  border-radius: var(--dga-radius-pill);
+  background: currentcolor;
+}
+
+/* The scope the composer is about to send, with the one control that removes
+   it. Stated above the field rather than beside the button: it changes what is
+   being asked, so it is read before the question is typed. */
+.scope-current {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dga-space-2);
+  align-items: center;
+  justify-content: space-between;
+  margin: 0;
+  padding-block: var(--dga-space-2);
+  padding-inline: var(--dga-space-3);
+  border: var(--dga-border-width-thin) solid var(--dga-color-accent);
+  border-radius: var(--dga-radius-md);
+  background: var(--dga-color-accent-soft);
+  color: var(--dga-color-accent-ink-on-soft);
+  font-size: var(--dga-font-size-sm);
+}
+
+.scope-current__ref {
+  display: inline-flex;
+  gap: var(--dga-space-2);
+  align-items: baseline;
+}
+
+.scope-current__ref bdi {
+  font-family: var(--dga-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A block of the document, as a control. At rest the sheet still reads as a
+   document: the affordance appears on hover and on focus only. The focus ring
+   itself comes from the global :focus-visible rule. */
+.doc-block-select {
+  border-radius: var(--dga-radius-sm);
+  cursor: pointer;
+  /* It is the citation target now, so the jump must not land it under the
+     sticky header - the rule .doc-block carries when it is the target itself. */
+  scroll-margin-block: 6rem;
+}
+
+.doc-block-select:hover > .doc-block,
+.doc-block-select:focus-visible > .doc-block {
+  border-inline-start-color: var(--dga-color-border-strong);
+}
+
+.doc-block-select[aria-pressed="true"] > .doc-block {
+  border-inline-start-color: var(--dga-color-accent);
+  border-inline-start-width: var(--dga-border-width-finding);
+}
+
+/* The chosen block wears the same mark a citation jump leaves behind, because
+   "chosen" and "arrived at" are the same state of the same block. Static, not
+   swept: the sweep answers a movement, and this answers a choice. */
+.doc-block-select[aria-pressed="true"] > .doc-block > .dga-untrusted-text {
+  background-image: linear-gradient(var(--dga-color-mark), var(--dga-color-mark));
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+  border-radius: 2px;
+  color: var(--dga-color-mark-ink);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+/* The block's own direction decides which edge the mark starts from. */
+.doc-block-select[aria-pressed="true"] > .doc-block > .dga-untrusted-text[dir="rtl"] {
+  background-position: 100% 0;
+}
+
+@media print {
+  /* The picker and the scope row are controls; paper keeps the reference the
+     block prints for itself below. */
+  .scope,
+  .scope-current {
+    display: none !important;
+  }
+
+  .doc-block-select {
+    cursor: auto;
+  }
+
+  /* Ink, not highlighter: the mark is replaced by the rule in the margin. */
+  .doc-block-select[aria-pressed="true"] > .doc-block > .dga-untrusted-text {
+    background: none !important;
+    color: inherit !important;
+  }
+
+  /* A printed sheet still says which block the request was scoped to, down to
+     the page and the block, like every other citation on this surface. */
+  .doc-block-select[aria-pressed="true"]::after {
+    content: "[" attr(data-page) " / " attr(data-block) "]";
+    display: block;
+    font-family: var(--dga-font-mono);
+    font-size: var(--dga-font-size-xs);
+  }
+}
+
+
+/* --- the agent panel ------------------------------------------------------ */
+
+/* The editor's margin: the thirteen nodes of the orchestrator graph, the three workflows, and
+   where a named run actually got to. Layout and composition only - every colour below is a
+   `--dga-*` token or a `color-mix()` of one, and every offset is logical, so Arabic RTL falls
+   out of the same rules.
+
+   There is no new animation here on purpose. The only moving thing in the panel is the
+   `stream-live` dot the status-chip rules already own, and it stops under
+   `prefers-reduced-motion`. A node never pulses, grows or slides: motion on a node would read
+   as work happening, and on this stack the usual answer is that none is. */
+
+.agents-panel {
+  font-size: var(--dga-font-size-sm);
+}
+
+.agents-panel h3 {
+  font-size: var(--dga-font-size-md);
+}
+
+/* ---------- the run's own facts ---------- */
+
+.agents-live__status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dga-space-2) var(--dga-space-4);
+}
+
+/* ---------- the thirteen nodes ---------- */
+
+.agents-nodes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  border-block-start: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+}
+
+/* Ordinal in the margin, body in the measure - the same marginalia division the rest of the
+   product uses, at panel scale. The number is a position, not a status. */
+.agents-node {
+  display: grid;
+  grid-template-columns: 1.5rem minmax(0, 1fr);
+  gap: var(--dga-space-3);
+  padding-block: var(--dga-space-3);
+  border-block-end: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+  max-inline-size: none;
+}
+
+/* A structural node is one the Decision Maker cannot select or drop, so it is marked as
+   standing matter rather than as a step: a rule down the start edge, no colour. */
+.agents-node[data-kind="structural"] {
+  padding-inline-start: var(--dga-space-3);
+  border-inline-start: var(--dga-border-width-thick) solid var(--dga-color-border-strong);
+}
+
+.agents-node__ordinal {
+  color: var(--dga-color-ink-subtle);
+  font-family: var(--dga-font-serif);
+  font-size: var(--dga-font-size-lg);
+  font-variant-numeric: oldstyle-nums;
+  line-height: 1.3;
+  text-align: end;
+}
+
+.agents-node__main {
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--dga-space-1);
+}
+
+.agents-node__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--dga-space-2);
+}
+
+.agents-node__name {
+  font-weight: var(--dga-font-weight-semibold);
+}
+
+.agents-node__main > .muted {
+  font-size: var(--dga-font-size-xs);
+  line-height: 1.55;
+  max-inline-size: 52ch;
+}
+
+.agents-node__tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dga-space-1) var(--dga-space-2);
+  margin-block-start: var(--dga-space-1);
+}
+
+/* The registry key, so a row lines up with a step id in a log. Monospace because it is an
+   identifier and `plaintext` so it keeps its own direction inside an Arabic page. */
+.agents-node__key {
+  color: var(--dga-color-ink-subtle);
+  font-family: var(--dga-font-mono);
+  font-size: var(--dga-font-size-2xs);
+  unicode-bidi: plaintext;
+}
+
+/* ---------- role and kind ---------- */
+
+/* Not chips: a hairline label. A pill here would compete with the status chips, which are the
+   only thing in the panel that reports a state. */
+.agents-tag {
+  padding-block: 1px;
+  padding-inline: var(--dga-space-2);
+  border: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+  border-radius: var(--dga-radius-sm);
+  color: var(--dga-color-ink-muted);
+  font-size: var(--dga-font-size-2xs);
+  letter-spacing: var(--dga-letter-spacing-wide);
+  text-transform: uppercase;
+}
+
+.agents-tag--kind {
+  border-style: dashed;
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+/* ---------- one node's state during a run ---------- */
+
+/* Each of these renders a word from the catalogue; the hue only repeats what the word says.
+   `not_reported` takes the quiet hue because it is an absence of information, not a fault -
+   the panel is saying it was told nothing, not that something went wrong. */
+.agents-state {
+  flex: none;
+  padding-block: 1px;
+  padding-inline: var(--dga-space-2);
+  border: var(--dga-border-width-thin) solid color-mix(in srgb, currentcolor 35%, transparent);
+  border-radius: var(--dga-radius-pill);
+  background: color-mix(in srgb, currentcolor 8%, var(--dga-color-surface));
+  color: var(--dga-color-status-queued);
+  font-size: var(--dga-font-size-2xs);
+  font-weight: var(--dga-font-weight-semibold);
+  white-space: nowrap;
+}
+
+.agents-state[data-state="running"] { color: var(--dga-color-status-running); }
+.agents-state[data-state="finished"] { color: var(--dga-color-status-completed); }
+.agents-state[data-state="failed"] { color: var(--dga-color-status-failed); }
+
+/* ---------- the three workflows ---------- */
+
+.agents-workflows {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  border-block-start: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+}
+
+.agents-workflows > div {
+  display: grid;
+  gap: var(--dga-space-2);
+  padding-block: var(--dga-space-3);
+  border-block-end: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+}
+
+.agents-workflows dt {
+  font-weight: var(--dga-font-weight-semibold);
+}
+
+.agents-workflows dd {
+  margin: 0;
+  min-inline-size: 0;
+}
+
+.agents-workflows dd > .muted {
+  font-size: var(--dga-font-size-xs);
+  line-height: 1.55;
+}
+
+/* The workflow's steps, in order. An `<ol>` so it is a named, ordered list to a screen reader;
+   the visual separation is the hairline on each item, not generated punctuation a screen
+   reader might read out. */
+.agents-chain {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dga-space-1);
+  margin: 0;
+  padding: 0;
+}
+
+.agents-chain li {
+  padding-block: 1px;
+  padding-inline: var(--dga-space-2);
+  border: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+  border-radius: var(--dga-radius-sm);
+  color: var(--dga-color-ink-muted);
+  font-size: var(--dga-font-size-2xs);
+  max-inline-size: none;
+}
+
+/* On paper the margin is not a scrolling column: it is the end of the document. Without this
+   the sticky aside keeps its viewport-derived height and the graph prints clipped. */
+@media print {
+  .aside-panel {
+    position: static;
+    max-block-size: none;
+    overflow: visible;
+  }
+}

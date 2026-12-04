@@ -108,7 +108,11 @@ class Runtime:
 
 
 def _engine_kind(environ: Mapping[str, str]) -> EngineKind:
-    raw = environ.get(ENGINE_KIND_ENV, "").strip().lower() or EngineKind.OCRIA_NANO_1.value
+    # ADR 0020 supersedes 0003: tesseract is the engine this repository ships, so it is the
+    # default an unset variable resolves to. Leaving it at OCRIA_NANO_1 pointed the default at an
+    # engine whose artefact has never existed — a worker that refuses to start is better than one
+    # that silently reads nothing, but a default naming a superseded decision is just a trap.
+    raw = environ.get(ENGINE_KIND_ENV, "").strip().lower() or EngineKind.TESSERACT.value
     try:
         return EngineKind(raw)
     except ValueError:

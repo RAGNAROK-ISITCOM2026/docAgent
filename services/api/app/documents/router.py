@@ -31,13 +31,15 @@ from ..core.deps import (
     get_usage_counter,
 )
 from ..core.logging import StructuredLogger
+from docagent_shared import CorpusBlockedError
+
 from ..errors import PayloadTooLarge, ValidationFailed
 from ..jobs import service as jobs
 from ..jobs.idempotency import remember, replay_or_reserve
 from ..jobs.routing import JobKind
 from ..policy import Action, QuotaKind, consume_usage_quota, require_permission
-from ..privacy.legal_basis import resolve_document_type
-from ..privacy.service import legal_basis_present
+from ..privacy.legal_basis import Purpose, resolve_document_type
+from ..privacy.service import assert_upload_allowed
 from . import service
 from .antivirus import scan_upload
 from .schemas import (
@@ -56,6 +58,12 @@ _log = StructuredLogger()
 # The request body is read in bounded chunks: a streamed upload must not become API memory.
 _CHUNK_BYTES = 256 * 1024
 _UPLOAD_ROUTE = "POST /documents"
+# The purpose an upload is admitted under. A constant, not a request field: the
+# purpose decides what may later be done with the document, so letting the uploader
+# name it would let the constrained party choose its own constraint. `resolve_basis`
+# checks this same value against the entry's `purposes`, so an entry that does not
+# cover it blocks the corpus.
+_UPLOAD_PURPOSE = Purpose.ANALYSIS
 
 
 @router.post(
@@ -156,13 +164,28 @@ async def create_document(
         tenant_id=str(context.tenant_id),
         corpus_id=declaration.corpus_id,
     )
-    basis_present = await legal_basis_present(
-        legal_basis,  # type: ignore[arg-type]
-        tenant_id=str(context.tenant_id),
-        document_type=document_type,
-        basis_ref=legal_basis_ref,
-        now=now,
-    )
+    # The ENTRY, not just the boolean. `legal_basis_present` answers yes/no and discards what
+    # it resolved, so `documents.legal_basis` and `documents.purpose` were written NULL on every
+    # upload - and `documents.is_processable` is generated as clean-scan AND legal_basis AND
+    # purpose AND not erased, so a document would have stayed unprocessable even after a clean
+    # antivirus verdict. Recording which basis an upload passed under is also the first question
+    # an auditor asks.
+    #
+    # The block path is unchanged: `assert_upload_allowed` raises `CorpusBlockedError`, which is
+    # caught here into `entry = None` so the QUARANTINE GATE still turns it into a typed
+    # NO_LEGAL_BASIS state rather than a 4xx. That is the whole reason the boolean form existed,
+    # and it is preserved - only the resolved value is no longer thrown away.
+    try:
+        entry = await assert_upload_allowed(
+            legal_basis,  # type: ignore[arg-type]
+            tenant_id=str(context.tenant_id),
+            document_type=document_type,
+            basis_ref=legal_basis_ref,
+            now=now,
+        )
+    except CorpusBlockedError:
+        entry = None
+    basis_present = entry is not None
     accepted = service.accept_upload(
         context,
         declaration,
@@ -192,6 +215,10 @@ async def create_document(
         declaration=declaration,
         repository=repository,  # type: ignore[arg-type]
         now=now,
+        # None when the gate blocked, which leaves both columns NULL - the honest record of a
+        # document held with no basis.
+        legal_basis=entry.basis.value if entry is not None else None,
+        purpose=_UPLOAD_PURPOSE.value if entry is not None else None,
     )
     record = await jobs.create_job(
         context,

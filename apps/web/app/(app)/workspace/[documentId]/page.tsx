@@ -105,7 +105,11 @@ export default async function DocumentPage({
       {/* A quarantined document offers no action at all: fail closed, visibly. */}
       {quarantined ? (
         <QuarantineBanner
-          reason={data.state === "scanning" ? "scan_pending" : "scanner_unavailable"}
+          /* `scanning` IS the scan, so `scan_pending` is provably right. Anything else is
+             withheld: `Document` has no reason field, and this line used to assert
+             "Antivirus indisponible" for every held document — true only while no scanner
+             existed, and wrong the moment one did. */
+          reason={data.state === "scanning" ? "scan_pending" : "reason_undisclosed"}
           document={{ document_id: data.document_id, version_id: data.content_hash }}
         />
       ) : null}
@@ -183,12 +187,12 @@ export default async function DocumentPage({
                 <h2 id="run-actions">{t("workspace.run.title")}</h2>
               </div>
               <div className="row">
-                <StartRun
-                  documentId={documentId}
-                  locale={locale}
-                  kind="ocr"
-                  labelKey="workspace.run.ocr"
-                />
+                {/* Only `agent`. `POST /jobs` creates an agent run and nothing else, and the
+                    API's own schema says why: an OCR message needs `version_id` and
+                    `object_ref`, "which only the upload path knows", so a `kind: "ocr"` body is
+                    refused in validation. The button posting it existed and could therefore
+                    only ever fail — it rendered "Données invalides." every time, which is the
+                    control-that-cannot-act this codebase refuses elsewhere by name. */}
                 <StartRun
                   documentId={documentId}
                   locale={locale}
@@ -196,6 +200,7 @@ export default async function DocumentPage({
                   labelKey="workspace.run.agent"
                 />
               </div>
+              <p className="muted">{t("workspace.run.ocrAutomatic")}</p>
             </section>
           ) : null}
 

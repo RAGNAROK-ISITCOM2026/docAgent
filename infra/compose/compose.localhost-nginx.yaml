@@ -144,15 +144,129 @@ services:
       docagent-internal:
         ipv4_address: ${WORKER_OCR_INTERNAL_IP:-10.89.0.232}
     environment:
+      # worker-ocr.env points at 127.0.0.1:55672 - the dev stack's PUBLISHED rabbitmq port on
+      # the host. Inside a container 127.0.0.1 is the worker itself, so the consumer could not
+      # connect: `broker_unavailable`. Same defect as DATABASE_URL and API_INTERNAL_URL; this
+      # unit was simply never added to the anchor.
+      <<: *service-urls
+      # `runtime.py` refuses to start without these two and names them; it listed
+      # ANTIVIRUS_ENDPOINT and INTERNAL_API_BASE_URL on every boot.
+      #
+      # ANTIVIRUS_ENDPOINT is host:port for clamd (default port 3310) and is the WORKER's name
+      # for the scanner. The api reads AV_SCANNER_HOST/PORT for the same daemon - two units,
+      # two spellings, one clamd. Both point at the service added above.
+      ANTIVIRUS_ENDPOINT: clamav:3310
+      # The /internal/v1 surface the worker writes Document IR back through. The api admits it
+      # by peer address, which is why this unit's IP is pinned above and appears in
+      # API_INTERNAL_PEER_CIDRS.
+      INTERNAL_API_BASE_URL: http://api:8000
+      S3_ENDPOINT: http://versitygw:7070
       # Same value as worker_ocr/worker.py:DEFAULT_QUEUE, stated here because the queue a unit
       # consumes is part of its deployment contract and should be readable without opening the
       # source. The default used to be "docagent.ocr", which is bound to no exchange.
       OCR_QUEUE: ocr.extract
 
+  # ---------------------------------------------------------------------------------------------
+  # clamav — the antivirus the quarantine gate has been waiting for.
+  #
+  # CLAUDE.md section 4 is "Antivirus unavailable -> document stays in quarantine", and with no
+  # scanner configured the api logged `composition.no_scanner reason_code=antivirus_unavailable`
+  # and quarantined every upload. That was the rule working, not a fault - but it meant the
+  # pipeline could never advance past its first stage on this stack.
+  #
+  # A NINTH UNIT, which infra/compose/README.md says needs justifying: the gate is fail-closed by
+  # design, so the only way to observe any later stage is to satisfy it, and the only honest way
+  # to satisfy it is a real scanner. It is defined HERE rather than in compose.yaml because that
+  # file is the VPS shape and this is a decision about a developer box: clamd holds its whole
+  # signature set in memory, and the 1g reservation below is most of the headroom the 8 GB budget
+  # leaves. On the VPS this belongs behind a profile or on its own host.
+  #
+  # `AV_SCANNER_HOST`/`AV_SCANNER_PORT` on the api are what `core/settings.py` actually reads.
+  # `ANTIVIRUS_ENDPOINT` in infra/env/api.env is a name nothing has ever read - left alone here
+  # rather than quietly repurposed, because two spellings for one setting is how the next person
+  # configures the wrong one.
+  #
+  # Not under *hardening: clamd writes its signature database and its socket, so `read_only: true`
+  # would stop it starting. It gets a volume for the database and a tmpfs for /tmp and /run
+  # instead, and it joins only docagent-internal - it needs outbound DNS/HTTPS for freshclam,
+  # which that network does not have, so it runs on the signature set baked into the image until
+  # an operator decides to let it update.
+  # ---------------------------------------------------------------------------------------------
+  clamav:
+    image: ${CLAMAV_IMAGE:-clamav/clamav:1.4}
+    restart: unless-stopped
+    init: true
+    # The image's /init runs `install -d -o clamav -g clamav -m 0755 /run/clamav` and then drops
+    # to uid 100. With ALL dropped it restart-looped on that one line. FOWNER is the non-obvious
+    # one and the reason this took three attempts: `install` CHOWNS before it CHMODS, so by the
+    # time it sets the mode root is no longer the owner and needs FOWNER to chmod someone else's
+    # directory. Determined by running the command under each candidate set rather than guessing
+    # - and it is not a tmpfs artefact: it fails identically with /run on the writable layer.
+    #
+    # This is the minimum. The scanning process itself runs unprivileged as clamav:clamav, and
+    # no-new-privileges below stops anything regaining what /init drops.
+    cap_drop: ["ALL"]
+    cap_add: ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"]
+    security_opt: ["no-new-privileges:true"]
+    networks: [docagent-internal]
+    environment:
+      # The image runs freshclam on start by default; docagent-internal has no egress, so it
+      # would retry and log failures forever. Off, explicitly, with the consequence stated:
+      # signatures are as old as the image tag, which is why the tag is pinned and visible.
+      CLAMAV_NO_FRESHCLAMD: "true"
+    volumes:
+      - type: volume
+        source: clamav-db
+        target: /var/lib/clamav
+    tmpfs:
+      - /tmp:size=64m,mode=1777,noexec,nosuid,nodev
+      # Root-owned on purpose. /init runs `install -d -o clamav -g clamav /run/clamav` as root:
+      # owning the mount lets it chmod without CAP_FOWNER, and CHOWN above covers the rest.
+      # Pre-owning it by uid 100 looked tidier and cost a capability - "can't change permissions
+      # of /run/clamav" - because root was then not the owner.
+      - /run:size=16m,mode=0755,nosuid,nodev
+    healthcheck:
+      # clamdcheck.sh ships in the image and asks clamd itself, rather than probing the port -
+      # the socket opens well before the signature set is loaded.
+      test: ["CMD-SHELL", "clamdcheck.sh"]
+      interval: 20s
+      timeout: 10s
+      retries: 15
+      # Loading the signature database takes well over a minute on a cold start.
+      start_period: 300s
+    mem_limit: 2g
+    mem_reservation: 1g
+    pids_limit: 128
+
   api:
+    volumes:
+      # The model catalogue. `composition.py:load_model_registry` returns an EMPTY registry when
+      # no path is set, and logs `llm.registry.empty reason_code=no_catalogue_configured` - which
+      # is what it has been doing, so no model was offered and no agent could reach a provider.
+      # Empty is the honest default (an entry without its governance facts "would make the
+      # activation screen overstate what we know"), but it is not a usable one.
+      #
+      # Read-only, and a file rather than a directory: the api must never be able to rewrite the
+      # catalogue that describes what it is allowed to call.
+      - type: bind
+        source: ../llm/model-catalogue.json
+        target: /srv/llm/model-catalogue.json
+        read_only: true
+        bind: { create_host_path: false }
     environment:
       <<: *service-urls
       API_SQL_REPOSITORIES: "true"
+      LLM_MODEL_CATALOGUE_PATH: /srv/llm/model-catalogue.json
+      # What `core/settings.py` reads (not ANTIVIRUS_ENDPOINT, which nothing reads). With these
+      # set, `scan_upload` gets a real verdict and a clean document leaves quarantine; without
+      # them the gate quarantines everything, which is the correct default and was the state.
+      AV_SCANNER_HOST: clamav
+      AV_SCANNER_PORT: "3310"
+      # api.env and worker-ocr.env both carry http://127.0.0.1:7070 - the dev stack's published
+      # versitygw port on the HOST. In a container that is the unit itself, so the api never
+      # wrote the uploaded bytes and the worker reported `storage_unavailable` for every job.
+      # /data in versitygw was empty after four successful deposits, which is how this surfaced.
+      S3_ENDPOINT: http://versitygw:7070
       # api.env ships 127.0.0.1/32 because that is correct for a developer running uvicorn on
       # the host. In a container 127.0.0.1 is the api itself, so EVERY forwarded identity was
       # refused with reason_code=untrusted_peer and the whole API surface answered 403 behind a
@@ -224,6 +338,10 @@ services:
       # stays in quarantine with `no_legal_basis` - the right default for a deployment that has
       # recorded nothing, which is why there is no fallback value in the code.
       DOCAGENT_DEFAULT_LEGAL_BASIS_REF: lb-dev-contract
+
+volumes:
+  clamav-db:
+    name: docagent-clamav-db
 
 networks:
   docagent-internal:

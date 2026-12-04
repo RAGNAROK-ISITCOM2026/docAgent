@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { CitationLink, SectionStatusBadge } from "@/components/ui";
 import { Composer } from "./Composer";
+import { ScopePicker } from "./ScopePicker";
 import { asMessageKey } from "@/lib/sanitize";
 import type { Report, Run } from "@/lib/contracts";
 import type { Locale } from "@/lib/i18n/config";
@@ -134,6 +135,15 @@ export function Assistant({
 
       {canRun ? (
         <section className="aside-section">
+          {/* The blocks this report can address, as locators. Selecting one scopes the next
+              request to it; the picker renders nothing when the document cites no block, so a
+              quarantined or unextracted document shows no selection to make. It reads the
+              citations the surface already has — there is no blocks endpoint in api-v1.yaml. */}
+          <ScopePicker
+            documentId={documentId}
+            citations={sections.flatMap((section) => section.citations)}
+            locale={locale}
+          />
           <Composer documentId={documentId} locale={locale} />
         </section>
       ) : null}

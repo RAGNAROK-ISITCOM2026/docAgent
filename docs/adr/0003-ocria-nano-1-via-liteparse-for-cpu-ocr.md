@@ -1,5 +1,5 @@
 # 0003 - OCRia-nano-1 via LiteParse for CPU OCR
-Status: accepted
+Status: superseded by [0020 - Tesseract + pdftoppm](0020-tesseract-supersedes-ocria-nano-1.md)
 Date: 2026-12-03
 Deciders: architecture owner, OCR engineer, infra-ops, privacy officer
 Spec sections: 00, 03, 11, 13, 14

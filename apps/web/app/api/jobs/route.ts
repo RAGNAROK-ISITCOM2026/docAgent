@@ -3,7 +3,7 @@ import { pickQuery } from "@/lib/bff/headers";
 import { badRequest, respond, withSession } from "@/lib/bff/route";
 import { defaultCorpusId } from "@/lib/env";
 import {
-  JOB_KIND_VALUES,
+  JOB_REQUEST_KIND_VALUES,
   isOneOf,
   type Job,
   type JobPage,
@@ -35,7 +35,10 @@ export const POST = withSession(async (session, request) => {
   const input = body as Record<string, unknown>;
 
   const kind = input["kind"];
-  if (!isOneOf(JOB_KIND_VALUES, kind)) return badRequest(session.correlationId);
+  // The REQUEST vocabulary, not `Job.kind`. Validating against the wide one relayed
+  // `kind: "ocr"` to an API that refuses it in validation, so the user saw a generic
+  // 422 for a route that was never going to accept it.
+  if (!isOneOf(JOB_REQUEST_KIND_VALUES, kind)) return badRequest(session.correlationId);
 
   const documentId = input["document_id"];
   // Decided server-side, like the upload's. A client-chosen corpus is a client-chosen ACL scope;

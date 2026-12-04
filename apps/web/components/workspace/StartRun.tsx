@@ -19,7 +19,14 @@ export function StartRun({
   documentId: string;
   locale: Locale;
   labelKey: string;
-  kind: "ocr" | "agent";
+  /**
+   * `agent` only. `POST /jobs` is the agent-run route: `app/jobs/schemas.py` narrows its `kind`
+   * to `Literal[JobKind.AGENT]` and the contract's enum is `[agent]`, because the other three
+   * kinds are created by the routes that own their inputs — `POST /documents`, `POST /exports`,
+   * `POST /privacy/rights-requests`. This used to accept `"ocr"` too, which made a 422 the only
+   * possible outcome of that button.
+   */
+  kind: "agent";
 }) {
   const t = translator(locale);
   const router = useRouter();

@@ -1,40 +1,22 @@
 # syntax=docker/dockerfile:1.10
 #
-# worker-ocr -- LiteParse + OCRia-nano-1. The only unit that touches raw uploaded bytes.
+# worker-ocr -- Tesseract + pdftoppm. The only unit that touches raw uploaded bytes.
+#
+# ADR 0020 supersedes ADR 0003: the recogniser is a Debian package, not an operator-staged model.
+# The `weights` stage that copied vendor/models/ocria-nano-1/ is gone, because that path has never
+# existed and the stage therefore made this image unbuildable rather than merely unconfigured.
 #
 #   build context : repo root
-#   requires      : docagent/python-base:$GIT_SHA, plus the model artefact staged at
-#                   vendor/models/ocria-nano-1/ in the build context (see `weights` stage)
+#   requires      : docagent/python-base:$GIT_SHA. No staged artefact.
 #   scratch mounts: tmpfs /tmp (small), tmpfs /scratch (page renders, OCR intermediates)
 #   listens on    : nothing. No HTTP port, no inbound socket.
-#   egress        : NONE at run time. Weights are baked; see egress-allowlist.md.
+#   egress        : NONE at run time. Language data is installed at build time; see
+#                   egress-allowlist.md.
 
 ARG GIT_SHA
 ARG BASE_DIGEST
 # No default: CI passes the digest of the base it just built. An absent value must fail
 # the build, not silently label the image with a placeholder.
-
-# ---------------------------------------------------------------- weights ----
-# Model weights are baked so the running container needs no network at all. The artefact is
-# staged into the build context by the operator and verified here against a digest that is
-# reviewed in git -- a build-time download would make the image non-reproducible and would put
-# an uncontrolled third party in the supply chain of the only unit that reads raw documents.
-# pins.lock: python-toolchain
-FROM python:3.12.8-bookworm@sha256:68ca65265c466f4b64f8ddab669e13bcba8d4ba77ec4c26658d36f2b9d1b1cad AS weights
-
-ARG SOURCE_DATE_EPOCH
-WORKDIR /opt/models
-
-COPY vendor/models/ocria-nano-1/ ./ocria-nano-1/
-COPY infra/docker/models/ocria-nano-1.sha256 ./ocria-nano-1.sha256
-
-# Fail closed: a mismatched or unrecorded digest fails the build. Until the real digests are
-# recorded, this stage cannot succeed -- that is intended, not a defect.
-RUN sha256sum --check --strict ocria-nano-1.sha256 \
- && rm -f ocria-nano-1.sha256 \
- && : "${SOURCE_DATE_EPOCH:?SOURCE_DATE_EPOCH is required for a reproducible build}" \
- && find /opt/models -newermt "@${SOURCE_DATE_EPOCH}" -print0 \
-    | xargs -0r touch --no-dereference --date="@${SOURCE_DATE_EPOCH}"
 
 # ---------------------------------------------------------------- builder ----
 # pins.lock: python-toolchain
@@ -100,12 +82,45 @@ RUN groupadd --system --gid 10003 worker-ocr \
             --shell /usr/sbin/nologin worker-ocr \
  && install -d -o 10003 -g 10003 -m 0770 /scratch
 
+# The two binaries `worker_ocr/engine.py` drives, and the language data they read. Installed
+# here rather than staged: `DEFAULT_OCR_BINARY = "tesseract"` and `DEFAULT_RENDER_BINARY =
+# "pdftoppm"` have been the implemented defaults all along, and `detect()` returns None when they
+# are absent - which is why this image could never attach an OCR path.
+#
+# fra/ara/eng match engine.py's `DEFAULT_LANGUAGES = ("fr", "ar")` plus English. Arabic is here
+# because the corpus is bilingual by specification; ADR 0020 records that its accuracy on this
+# corpus is unmeasured.
+#
+# --no-install-recommends keeps the graphical and scanner dependencies tesseract otherwise pulls
+# out of an image whose entire job is to read bytes off a tmpfs. The apt lists are dropped in the
+# same layer so they never reach a published layer.
+#
+# The two --version calls are the build-time assertion that both binaries resolve: a package set
+# that installed but left `tesseract` unreachable would otherwise only surface at run time, as a
+# worker that starts and attaches no OCR path.
+RUN apt-get update \
+ && apt-get install --yes --no-install-recommends \
+      tesseract-ocr \
+      tesseract-ocr-fra \
+      tesseract-ocr-ara \
+      tesseract-ocr-eng \
+      poppler-utils \
+ && apt-get clean \
+ && find /var/lib/apt/lists -mindepth 1 -delete \
+ && tesseract --version \
+ && pdftoppm -v
+
 COPY --from=builder --chown=0:0 /opt/venv /opt/venv
-COPY --from=weights --chown=0:0 /opt/models /opt/models
 
 # Offline switches are set in the image, not in compose: a missing env var must not be able to
 # turn this unit into a network client. Egress is additionally denied at the network layer.
-ENV OCR_MODEL_DIR=/opt/models/ocria-nano-1 \
+# OCR_MODEL_DIR is gone with the weights stage (ADR 0020). The HF_* switches stay: they cost
+# nothing and keep the guarantee if a transitive dependency ever reaches for a hub.
+# The recogniser this image actually contains (ADR 0020). Declared here for the same reason the
+# offline switches are: a missing env var must not be able to change what this unit does. The
+# code default is `tesseract` too, so the two cannot disagree - but an image that ships tesseract
+# and says nothing about it would leave the choice to whoever wrote the compose file.
+ENV OCR_ENGINE_KIND=tesseract \
     HF_HUB_OFFLINE=1 \
     TRANSFORMERS_OFFLINE=1 \
     HF_HUB_DISABLE_TELEMETRY=1 \

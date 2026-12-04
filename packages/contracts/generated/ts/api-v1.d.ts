@@ -271,6 +271,7 @@ export interface paths {
                 query?: {
                     limit?: components["parameters"]["Limit"];
                     cursor?: components["parameters"]["Cursor"];
+                    document_id?: components["schemas"]["ResourceId"];
                 };
                 header?: never;
                 path?: never;
@@ -1360,7 +1361,7 @@ export interface components {
         };
         /**
          * Provenance
-         * @description Required on every claim, citation and block. One page and one block, deliberately: a reference spanning pages could not answer 'which page is this from'.
+         * @description Required on every claim, citation and block. One page and one block, deliberately: a reference spanning pages could not answer 'which page is this from'. Every id here is patterned: these values come from the OCR pipeline, so they are document-derived input, and `source_hash` beside them was the only one constrained.
          */
         provenance: {
             document_id: string;
@@ -1368,6 +1369,7 @@ export interface components {
             /** @description Hash of the exact version cited, so a later version cannot silently reinterpret a claim. */
             source_hash: string;
             page_number: number;
+            /** @description Document-derived, so it is constrained like every other id: a block_id carrying a bracket, a newline or a bidi override could shape text around it in any string a consumer builds from a citation. ADR 0019's opaque-id alphabet. */
             block_id: string;
         };
         /** @description Field NAMES and pointers only. Echoing the offending value here would copy document content into a manifest that travels further than the document. */
