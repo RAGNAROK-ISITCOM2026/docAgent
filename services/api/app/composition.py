@@ -139,7 +139,7 @@ from .policy.usage import UsageUnavailable
 from .privacy.corpus_types import CorpusDocumentTypeRepository, CorpusMapping
 from .privacy.erasure_stores import build_erasers, not_provisioned_stores, unwired_stores
 from .privacy.key_provisioning import select_key_custody
-from .privacy.legal_basis import InMemoryLegalBasisRegistry
+from .privacy.legal_basis import PostgresLegalBasisRegistry
 from .privacy.purge_stores import build_purgers, unpurged_stores
 from .privacy.schemas import RightsRequestState
 from .realtime.authorization import RunAccess
@@ -2543,11 +2543,16 @@ async def wire(app: Any, settings: Settings) -> None:
         provisional=not sql,
     )
     wiring.register("rights_repository", InMemoryRightsRepository(), provisional=True)
-    # Teammate B's art. 6 register (handoff.md B-2). Provisional: PostgreSQL
-    # `legal_basis_per_document_type` is the source of truth and does not exist yet, and an empty
-    # register answers False for every document — which quarantines every upload. That is the
-    # fail-closed direction and it is deliberate, not an oversight.
-    wiring.register("legal_basis_registry", InMemoryLegalBasisRegistry(), provisional=True)
+    # REAL as of `0016_legal_basis_register`. The comment here used to say the table "does not
+    # exist yet", and that stayed true long enough to become the platform's state: an empty
+    # in-memory register answered False for every document, so every upload was quarantined with
+    # `no_legal_basis` and no operator action could change it. Fail-closed, and permanently shut.
+    #
+    # The direction is unchanged — an empty TABLE still blocks every upload, and every branch of
+    # `resolve_basis` still applies. What is new is only that a tenant can now record a basis and
+    # have it honoured, and that a withdrawal takes effect immediately, because the adapter reads
+    # per upload instead of holding a snapshot.
+    wiring.register("legal_basis_registry", PostgresLegalBasisRegistry(pool.acquire))
     # REAL as of B's `0008_acl_and_corpus`: `corpus_document_types` exists and
     # `CorpusDocumentTypeRepository` binds `tenant_id` in every statement with RLS beneath it.
     # `pool.acquire` is the `ConnectionSource` — the pool stays here, in the composition root.

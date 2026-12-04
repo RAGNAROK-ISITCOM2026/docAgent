@@ -45,7 +45,7 @@ class RightsRepository(Protocol):
     async def save(self, *, tenant_id: str, state: RightsRequestState) -> None: ...
 
 
-def assert_basis_present(
+async def assert_basis_present(
     registry: LegalBasisRegistry, *, tenant_id: str, document_type: str
 ) -> None:
     """No legal basis and purpose -> the corpus stays blocked in quarantine.
@@ -54,7 +54,7 @@ def assert_basis_present(
     `assert_upload_allowed` calls it first so a tenant that has registered nothing is refused with
     `no_legal_basis` rather than with the narrower "that reference does not resolve".
     """
-    if not registry.has_basis(tenant_id, document_type):
+    if not await registry.has_basis(tenant_id, document_type):
         _log.security("privacy.access.blocked", reason_code="no_legal_basis", kind=document_type)
         raise CorpusBlockedError(
             "no legal basis and purpose registered for this document type",
@@ -63,7 +63,7 @@ def assert_basis_present(
         )
 
 
-def assert_upload_allowed(
+async def assert_upload_allowed(
     registry: LegalBasisRegistry,
     *,
     tenant_id: str,
@@ -82,8 +82,8 @@ def assert_upload_allowed(
     `documents.quarantine.evaluate_gate` wants a boolean instead of an exception; use
     `legal_basis_present` below for that call site.
     """
-    assert_basis_present(registry, tenant_id=tenant_id, document_type=document_type)
-    return resolve_basis(
+    await assert_basis_present(registry, tenant_id=tenant_id, document_type=document_type)
+    return await resolve_basis(
         registry,
         tenant_id=tenant_id,
         document_type=document_type,
@@ -93,7 +93,7 @@ def assert_upload_allowed(
     )
 
 
-def legal_basis_present(
+async def legal_basis_present(
     registry: LegalBasisRegistry,
     *,
     tenant_id: str,
@@ -107,7 +107,7 @@ def legal_basis_present(
     Same shape as the boolean it replaces, so the call site stays one argument wide - but the
     answer now comes from the register instead of from the client.
     """
-    return legal_basis_satisfied(
+    return await legal_basis_satisfied(
         registry,
         tenant_id=tenant_id,
         document_type=document_type,
@@ -135,7 +135,7 @@ async def corpus_upload_allowed(
     document_type = await resolve_document_type(
         corpus_types, tenant_id=tenant_id, corpus_id=corpus_id
     )
-    return assert_upload_allowed(
+    return await assert_upload_allowed(
         registry,
         tenant_id=tenant_id,
         document_type=document_type,

@@ -76,7 +76,11 @@ def test_the_default_configuration_is_one_slot_on_the_documented_paths() -> None
     config = WorkerConfig()
     assert config.concurrency == 1
     assert config.prefetch == 1
-    assert config.queue == DEFAULT_QUEUE == "docagent.ocr"
+    # The literal matters: it is the routing key services/api/app/jobs/routing.py:ROUTES
+    # publishes JobKind.OCR with, and the queue scripts/broker-topology.sh binds to
+    # docagent.ocr.v1. This line asserted "docagent.ocr", which is bound to no exchange -
+    # so the test passed while a worker on the default consumed an empty queue.
+    assert config.queue == DEFAULT_QUEUE == "ocr.extract"
     assert str(config.heartbeat_path) == DEFAULT_HEARTBEAT_PATH == "/scratch/healthz"
     assert config.heartbeat_interval_seconds <= MAX_HEARTBEAT_INTERVAL_SECONDS
 

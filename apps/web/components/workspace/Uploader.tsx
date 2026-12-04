@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { SensitivityTag } from "@/components/ui";
 import { translator } from "@/lib/i18n/client";
@@ -25,6 +25,22 @@ export function Uploader({ locale, maxBytes }: { locale: Locale; maxBytes: numbe
   // unchanged default can never widen what may be done with the document.
   const [sensitivity, setSensitivity] = useState<Sensitivity>("sensitive");
   const [state, setState] = useState<State>({ phase: "idle" });
+  /**
+   * One idempotency key per PENDING submission, not per attempt.
+   *
+   * `lib/bff/headers.ts:writeIdempotencyKey` cannot derive a key for this route on its own: a
+   * multipart body has no canonical form the BFF could hash without buffering the file, and the
+   * BFF must not buffer it. Deriving from the route alone would give every upload by one user
+   * the same key, so the second would replay the first. So the surface fixes the identity, which
+   * is what that helper's contract asks for, and the API stops logging
+   * `document.upload.not_idempotent reason_code=no_idempotency_key` on every deposit.
+   *
+   * A ref, not state: changing it must not re-render, and a double submit has to observe the
+   * value the first click wrote. Held across a failed attempt so a retry of the SAME submission
+   * deduplicates; cleared on success and whenever the chosen file changes, because the API
+   * hashes the body beside the key and reusing one for different bytes is a `conflict`.
+   */
+  const pendingKey = useRef<string | null>(null);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -43,6 +59,8 @@ export function Uploader({ locale, maxBytes }: { locale: Locale; maxBytes: numbe
     }
 
     data.set("sensitivity", sensitivity);
+    pendingKey.current ??= crypto.randomUUID();
+    data.set("idempotency_key", pendingKey.current);
     setState({ phase: "sending" });
 
     const response = await fetch("/api/documents", { method: "POST", body: data });
@@ -61,6 +79,8 @@ export function Uploader({ locale, maxBytes }: { locale: Locale; maxBytes: numbe
     }
 
     setState({ phase: "accepted" });
+    // The write landed, so the next deposit is a different one and must not replay this.
+    pendingKey.current = null;
     form.reset();
     setSensitivity("sensitive");
     router.refresh();
@@ -92,7 +112,19 @@ export function Uploader({ locale, maxBytes }: { locale: Locale; maxBytes: numbe
             </svg>
             {t("workspace.upload.file")}
           </label>
-          <input id="upload-file" className="dga-control" name="file" type="file" required />
+          <input
+            id="upload-file"
+            className="dga-control"
+            name="file"
+            type="file"
+            required
+            // A different file is a different write. Dropping the key here means the next
+            // submit mints a fresh one, instead of reusing a key the API has already bound to
+            // the previous body - which it answers with `conflict`, not the new upload.
+            onChange={() => {
+              pendingKey.current = null;
+            }}
+          />
           <p className="dga-help dropzone-help">
             {t("workspace.upload.maxSize", { size: formatBytes(locale, maxBytes) })}
           </p>

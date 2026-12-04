@@ -62,6 +62,27 @@ export function defaultCorpusId(): string {
   return /^[A-Za-z0-9_.:-]{1,64}$/.test(configured) ? configured : "default";
 }
 
+/**
+ * The art. 6 basis the deposit quotes, from configuration — never from the upload form.
+ *
+ * Same reasoning as `defaultCorpusId` above, and the stronger half of it: the corpus decides
+ * which ACL scope a document lands in, and the basis decides whether it may be processed at
+ * all. `privacy/legal_basis.py:CorpusDocumentTypePort` puts it plainly - "a GDPR control must
+ * not take its input from the party it constrains" - so a client-submitted basis reference is
+ * ignored here exactly as a client-submitted `corpus_id` is.
+ *
+ * Returns "" when unset or malformed, and the upload route then sends no reference at all. That
+ * is deliberate: `resolve_basis` treats an absent reference as `no_legal_basis` and keeps the
+ * document in quarantine. An unconfigured deployment refuses; it does not guess a basis.
+ *
+ * Choosing among several registered bases belongs to an admin surface, like choosing a corpus.
+ */
+export function defaultLegalBasisRef(): string {
+  const configured = (read("DOCAGENT_DEFAULT_LEGAL_BASIS_REF") ?? "").trim();
+  // Same shape as `legal_basis_ref_shape` in migration 0016.
+  return /^[A-Za-z0-9_-]{1,64}$/.test(configured) ? configured : "";
+}
+
 export function isProduction(): boolean {
   return (read("APP_ENV") ?? read("NODE_ENV")) === "production";
 }

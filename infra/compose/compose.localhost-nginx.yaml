@@ -144,9 +144,9 @@ services:
       docagent-internal:
         ipv4_address: ${WORKER_OCR_INTERNAL_IP:-10.89.0.232}
     environment:
-      # See the AGENT_RUNS_QUEUE note under worker-agent: the default "docagent.ocr" is bound to
-      # nothing. The api publishes OCR with routing key "ocr.extract" and its own back-pressure
-      # probe passively declares that queue, so that is the name the consumer must use.
+      # Same value as worker_ocr/worker.py:DEFAULT_QUEUE, stated here because the queue a unit
+      # consumes is part of its deployment contract and should be readable without opening the
+      # source. The default used to be "docagent.ocr", which is bound to no exchange.
       OCR_QUEUE: ocr.extract
 
   api:
@@ -187,13 +187,12 @@ services:
       # Asserted as Remote-Service on the internal surface. Default in code is already
       # "worker-agent"; stated here so the identity the api logs is not an implicit default.
       INTERNAL_API_SERVICE_ID: worker-agent
-      # The consumers disagreed with the publisher. jobs/routing.py:ROUTES is the source of
-      # truth - the api publishes AGENT to exchange docagent.agent.v1 with routing key
-      # "agent.run" - but orchestrator/config.py defaults the queue to "docagent.agent.runs"
-      # and worker_ocr/worker.py defaults OCR_QUEUE to "docagent.ocr". Neither name is bound to
-      # any exchange, so a worker started on the defaults would consume an empty queue forever
-      # while jobs piled up in the bound one, with nothing logging an error on either side.
-      # Pointed at the routing keys until the defaults themselves are reconciled.
+      # jobs/routing.py:ROUTES is the source of truth: the api publishes JobKind.AGENT to
+      # exchange docagent.agent.v1 with routing key "agent.run", and scripts/broker-topology.sh
+      # binds a queue of that name to it. consumer.py:DEFAULT_QUEUE now carries the same value -
+      # it used to be "docagent.agent.runs", bound to no exchange, so a worker on the default
+      # consumed an empty queue forever while jobs piled up in the bound one, silently on both
+      # sides. Repeated here for the same reason as OCR_QUEUE above.
       AGENT_RUNS_QUEUE: agent.run
 
   # Fixed addresses for the two identity asserters, so API_TRUSTED_PROXY_CIDRS above can name
@@ -204,6 +203,27 @@ services:
     networks: !override
       docagent-internal:
         ipv4_address: ${WEB_INTERNAL_IP:-10.89.0.242}
+    environment:
+      # Same defect as API_TRUSTED_PROXY_CIDRS on the api, and it was the more damaging half.
+      # web.env ships "127.0.0.1/32,192.168.0.0/20": loopback, plus the 192.168.0.0/20 of the
+      # docagent-dev network the Caddy dev stack runs on. The nginx edge is at 10.89.0.241, in
+      # neither, so lib/session.ts refused its identity headers, every (app) page found no
+      # session, and the layout answered notFound() - "Page introuvable" on /workspace behind a
+      # login that had just succeeded. The route was built and present in the image all along.
+      #
+      # Only edge-auth ever talks to web, so this is one address, not a subnet.
+      TRUSTED_PROXY_CIDRS: "${EDGE_INTERNAL_IP:-10.89.0.241}/32"
+      # web.env has http://127.0.0.1:8000, correct for a developer running both on the host.
+      # In a container 127.0.0.1 is web itself, so every BFF call to the api failed and the
+      # workspace rendered "Something went wrong - Internal error" with a correlation id that
+      # appeared in no api log, because the api was never contacted. Third instance of this
+      # same host-address defect, after DATABASE_URL and API_TRUSTED_PROXY_CIDRS.
+      API_INTERNAL_URL: http://api:8000
+      # The basis registered by seeds/dev/0003_corpus_legal_basis.sql for this tenant's
+      # `synthetic_test_document` type. Unset means the BFF sends no reference and every deposit
+      # stays in quarantine with `no_legal_basis` - the right default for a deployment that has
+      # recorded nothing, which is why there is no fallback value in the code.
+      DOCAGENT_DEFAULT_LEGAL_BASIS_REF: lb-dev-contract
 
 networks:
   docagent-internal:

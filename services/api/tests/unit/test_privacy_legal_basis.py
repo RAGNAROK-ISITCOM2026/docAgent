@@ -7,6 +7,7 @@ registered by *this* tenant for *this* document type, covering the purpose.
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -57,7 +58,8 @@ def satisfied(reg: InMemoryLegalBasisRegistry, ref: object, **kwargs: object) ->
         "now": NOW,
     }
     options.update(kwargs)
-    return legal_basis_satisfied(reg, **options)  # type: ignore[arg-type]
+    # Async since 0016: the register is read per upload so a withdrawal bites at once.
+    return asyncio.run(legal_basis_satisfied(reg, **options))  # type: ignore[arg-type]
 
 
 def test_a_registered_reference_passes_the_gate() -> None:
@@ -137,13 +139,15 @@ def test_the_forbidden_purposes_are_disjoint_from_the_permitted_ones() -> None:
 
 def test_resolve_basis_raises_corpus_blocked_with_a_reason_code() -> None:
     with pytest.raises(CorpusBlockedError) as excinfo:
-        resolve_basis(
-            registry(),
-            tenant_id=TENANT,
-            document_type="invoice",
-            basis_ref="lb-1",
-            purpose=Purpose.ANALYSIS,
-            now=NOW,
+        asyncio.run(
+            resolve_basis(
+                registry(),
+                tenant_id=TENANT,
+                document_type="invoice",
+                basis_ref="lb-1",
+                purpose=Purpose.ANALYSIS,
+                now=NOW,
+            )
         )
     assert excinfo.value.details["reason_code"] == "basis_not_registered"
 
@@ -152,13 +156,15 @@ def test_the_block_never_quotes_the_reference_or_the_document_type_as_free_text(
     """The error reaches a client and a log line: codes and identifiers only."""
     secret_ref = "lb-contains-a-filename-invoice-2026-jane-doe.pdf"
     with pytest.raises(CorpusBlockedError) as excinfo:
-        resolve_basis(
-            registry(),
-            tenant_id=TENANT,
-            document_type="invoice",
-            basis_ref=secret_ref,
-            purpose=Purpose.ANALYSIS,
-            now=NOW,
+        asyncio.run(
+            resolve_basis(
+                registry(),
+                tenant_id=TENANT,
+                document_type="invoice",
+                basis_ref=secret_ref,
+                purpose=Purpose.ANALYSIS,
+                now=NOW,
+            )
         )
     rendered = str(excinfo.value) + str(excinfo.value.details)
     assert "jane-doe" not in rendered and secret_ref not in rendered
@@ -167,23 +173,27 @@ def test_the_block_never_quotes_the_reference_or_the_document_type_as_free_text(
 def test_the_upload_gate_has_a_caller_and_refuses_an_unregistered_tenant() -> None:
     """`assert_upload_allowed` is the call site `assert_basis_present` never had."""
     with pytest.raises(CorpusBlockedError) as excinfo:
-        assert_upload_allowed(
-            registry(),
-            tenant_id=TENANT,
-            document_type="invoice",
-            basis_ref="lb-1",
-            now=NOW,
+        asyncio.run(
+            assert_upload_allowed(
+                registry(),
+                tenant_id=TENANT,
+                document_type="invoice",
+                basis_ref="lb-1",
+                now=NOW,
+            )
         )
     assert excinfo.value.details["reason_code"] == "no_legal_basis"
 
 
 def test_the_upload_gate_returns_the_registered_entry_on_success() -> None:
-    resolved = assert_upload_allowed(
-        registry(entry()),
-        tenant_id=TENANT,
-        document_type="invoice",
-        basis_ref="lb-1",
-        now=NOW,
+    resolved = asyncio.run(
+        assert_upload_allowed(
+            registry(entry()),
+            tenant_id=TENANT,
+            document_type="invoice",
+            basis_ref="lb-1",
+            now=NOW,
+        )
     )
     assert resolved.basis is Art6Basis.CONTRACT
     assert resolved.covers(Purpose.ANALYSIS)
@@ -191,11 +201,15 @@ def test_the_upload_gate_returns_the_registered_entry_on_success() -> None:
 
 def test_legal_basis_present_is_the_boolean_the_quarantine_gate_needs() -> None:
     """Drop-in for `legal_basis_present=bool(legal_basis_ref)` in documents/router.py."""
-    assert legal_basis_present(
-        registry(entry()), tenant_id=TENANT, document_type="invoice", basis_ref="lb-1", now=NOW
+    assert asyncio.run(
+        legal_basis_present(
+            registry(entry()), tenant_id=TENANT, document_type="invoice", basis_ref="lb-1", now=NOW
+        )
     )
-    assert not legal_basis_present(
-        registry(entry()), tenant_id=TENANT, document_type="invoice", basis_ref="lb-9", now=NOW
+    assert not asyncio.run(
+        legal_basis_present(
+            registry(entry()), tenant_id=TENANT, document_type="invoice", basis_ref="lb-9", now=NOW
+        )
     )
 
 
@@ -204,8 +218,10 @@ def test_an_unregistered_basis_keeps_the_document_in_quarantine() -> None:
     from app.documents.quarantine import AntivirusVerdict, QuarantineReason, evaluate_gate
     from app.documents.schemas import DocumentState
 
-    present = legal_basis_present(
-        registry(), tenant_id=TENANT, document_type="invoice", basis_ref="lb-1", now=NOW
+    present = asyncio.run(
+        legal_basis_present(
+            registry(), tenant_id=TENANT, document_type="invoice", basis_ref="lb-1", now=NOW
+        )
     )
     result = evaluate_gate(
         verdict=AntivirusVerdict.CLEAN,
@@ -233,8 +249,6 @@ CORPUS_TYPES = FakeCorpusTypes({(TENANT, "corpus-main"): "invoice"})
 
 
 def corpus_allowed(reg: InMemoryLegalBasisRegistry, **kwargs: object) -> bool:
-    import asyncio
-
     from app.privacy.service import corpus_legal_basis_present
 
     options: dict[str, object] = {

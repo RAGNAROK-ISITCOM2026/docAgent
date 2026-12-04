@@ -65,7 +65,15 @@ from .ports import (
 from .runs import AgentRunJob
 from .state import RunLimits, RunStatus, SupervisorState
 
-DEFAULT_QUEUE = "docagent.agent.runs"
+# Must equal the routing key the API publishes with. `services/api/app/jobs/routing.py:ROUTES`
+# is the single source of truth and names JobKind.AGENT as
+#   Route(exchange="docagent.agent.v1", routing_key="agent.run")
+# and the broker topology (scripts/broker-topology.sh) declares a queue of that name bound to
+# that exchange. The previous default, "docagent.agent.runs", is bound to no exchange at all: a worker
+# started on it consumed an empty queue forever while jobs accumulated in the bound one, and
+# nothing on either side logged an error. Changing one of these three names means changing all
+# three.
+DEFAULT_QUEUE = "agent.run"
 DEFAULT_HEARTBEAT_PATH = "/scratch/healthz"
 
 # The orchestrator's liveness probe reads the heartbeat file. Anything slower than this and a

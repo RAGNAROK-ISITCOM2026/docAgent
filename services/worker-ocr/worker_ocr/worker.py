@@ -30,7 +30,15 @@ from .ports import ConsumerPort, OcrCallbackPort, QueueMessage
 from .review import ReviewThresholds
 from .validation import MIB, ValidationLimits
 
-DEFAULT_QUEUE = "docagent.ocr"
+# Must equal the routing key the API publishes with. `services/api/app/jobs/routing.py:ROUTES`
+# is the single source of truth and names JobKind.OCR as
+#   Route(exchange="docagent.ocr.v1", routing_key="ocr.extract")
+# and the broker topology (scripts/broker-topology.sh) declares a queue of that name bound to
+# that exchange. The previous default, "docagent.ocr", is bound to no exchange at all: a worker
+# started on it consumed an empty queue forever while jobs accumulated in the bound one, and
+# nothing on either side logged an error. Changing one of these three names means changing all
+# three.
+DEFAULT_QUEUE = "ocr.extract"
 DEFAULT_HEARTBEAT_PATH = "/scratch/healthz"
 DEFAULT_SCRATCH_DIR = "/scratch"
 

@@ -21,7 +21,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
-from typing import Final, Protocol
+from typing import Any, Final, Protocol
 
 from docagent_shared import CorpusBlockedError
 
@@ -127,11 +127,18 @@ class LegalBasisRegistry(Protocol):
     `has_basis` is the coarse question `assert_basis_present` asks; `entry_for` is the one the
     upload gate asks, because a reference that resolves to another tenant's entry, or to a
     withdrawn one, must not pass.
+
+
+    Both are async. The register lives in PostgreSQL and must be read PER UPLOAD, not cached:
+    `withdrawn_at` has to take effect at the moment it is recorded (art. 7(3)), and a cached
+    register would keep honouring a basis the tenant has withdrawn. That is processing without
+    a basis, which is the failure this whole module exists to prevent - so the I/O is on the hot
+    path on purpose, and it is one indexed lookup by primary key.
     """
 
-    def has_basis(self, tenant_id: str, document_type: str) -> bool: ...
+    async def has_basis(self, tenant_id: str, document_type: str) -> bool: ...
 
-    def entry_for(
+    async def entry_for(
         self, *, tenant_id: str, document_type: str, basis_ref: str
     ) -> LegalBasisEntry | None: ...
 
@@ -165,18 +172,93 @@ class InMemoryLegalBasisRegistry:
             art14_notice_ref=existing.art14_notice_ref,
         )
 
-    def has_basis(self, tenant_id: str, document_type: str) -> bool:
+    async def has_basis(self, tenant_id: str, document_type: str) -> bool:
         return any(
             key[0] == tenant_id and key[1] == document_type
             for key, entry in self._entries.items()
             if entry.withdrawn_at is None
         )
 
-    def entry_for(
+    async def entry_for(
         self, *, tenant_id: str, document_type: str, basis_ref: str
     ) -> LegalBasisEntry | None:
         # Keyed by tenant first: a reference from another tenant does not resolve here at all.
         return self._entries.get((tenant_id, document_type, basis_ref))
+
+
+_ENTRY_BY_REF: Final = """
+    SELECT document_type, basis_ref, basis, purposes, registered_at,
+           consent_proof_ref, art14_notice_ref, withdrawn_at
+      FROM legal_basis_per_document_type
+     WHERE tenant_id = $1
+       AND document_type = $2
+       AND basis_ref = $3
+"""
+
+# `withdrawn_at IS NULL` is in the statement, not applied afterwards: the coarse question is
+# "has this tenant registered anything that is still in force", and a withdrawn-only register
+# must answer no.
+_ANY_ACTIVE: Final = """
+    SELECT EXISTS (
+        SELECT 1
+          FROM legal_basis_per_document_type
+         WHERE tenant_id = $1
+           AND document_type = $2
+           AND withdrawn_at IS NULL
+    )
+"""
+
+
+class PostgresLegalBasisRegistry:
+    """`LegalBasisRegistry` over `legal_basis_per_document_type` (migration 0016).
+
+    Replaces `InMemoryLegalBasisRegistry` as the wired adapter. The in-memory one stays: it is
+    what the tests construct, and it is the honest thing to fall back to in a unit with no pool.
+
+    Read per call, never cached. `withdrawn_at` has to bite the moment it is written (art. 7(3)),
+    and the alternative - a register loaded once and refreshed on a timer - fails in exactly the
+    direction that matters, by honouring a basis the tenant has withdrawn. One indexed lookup on
+    the primary key is the price, and it is paid once per upload.
+
+    Every statement binds `tenant_id` as its first parameter, with RLS underneath. The row is
+    turned back into a `LegalBasisEntry`, so `__post_init__` re-validates it: a row that somehow
+    violated the table's CHECKs raises here instead of becoming a basis.
+    """
+
+    __slots__ = ("_source",)
+
+    def __init__(self, source: Any) -> None:
+        self._source = source
+
+    async def has_basis(self, tenant_id: str, document_type: str) -> bool:
+        if not tenant_id or not document_type:
+            return False
+        async with self._source() as connection:
+            return bool(await connection.fetchval(_ANY_ACTIVE, tenant_id, document_type))
+
+    async def entry_for(
+        self, *, tenant_id: str, document_type: str, basis_ref: str
+    ) -> LegalBasisEntry | None:
+        if not tenant_id or not document_type or not basis_ref:
+            return None
+        async with self._source() as connection:
+            row = await connection.fetchrow(_ENTRY_BY_REF, tenant_id, document_type, basis_ref)
+        if row is None:
+            return None
+        # Not filtered on withdrawn_at here on purpose: `resolve_basis` distinguishes
+        # `basis_withdrawn` from `basis_not_registered`, and collapsing them would tell an
+        # uploader the same thing for two situations an operator has to tell apart.
+        return LegalBasisEntry(
+            tenant_id=tenant_id,
+            document_type=str(row["document_type"]),
+            basis_ref=str(row["basis_ref"]),
+            basis=Art6Basis(str(row["basis"])),
+            purposes=frozenset(Purpose(p) for p in (row["purposes"] or ())),
+            registered_at=row["registered_at"],
+            consent_proof_ref=row["consent_proof_ref"],
+            withdrawn_at=row["withdrawn_at"],
+            art14_notice_ref=row["art14_notice_ref"],
+        )
 
 
 class CorpusDocumentTypePort(Protocol):
@@ -218,7 +300,7 @@ async def resolve_document_type(
     return document_type.strip()
 
 
-def resolve_basis(
+async def resolve_basis(
     registry: LegalBasisRegistry,
     *,
     tenant_id: str,
@@ -236,7 +318,7 @@ def resolve_basis(
     if not basis_ref or not basis_ref.strip():
         return _blocked(REASON_NO_BASIS, tenant_id=tenant_id, document_type=document_type)
 
-    entry = registry.entry_for(
+    entry = await registry.entry_for(
         tenant_id=tenant_id, document_type=document_type, basis_ref=basis_ref.strip()
     )
     if entry is None:
@@ -254,7 +336,7 @@ def resolve_basis(
     return entry
 
 
-def legal_basis_satisfied(
+async def legal_basis_satisfied(
     registry: LegalBasisRegistry,
     *,
     tenant_id: str,
@@ -270,7 +352,7 @@ def legal_basis_satisfied(
     quarantine, which is a clearer answer to an uploader than a raised error on a happy path.
     """
     try:
-        resolve_basis(
+        await resolve_basis(
             registry,
             tenant_id=tenant_id,
             document_type=document_type,
@@ -308,6 +390,7 @@ __all__ = [
     "Art6Basis",
     "CorpusDocumentTypePort",
     "InMemoryLegalBasisRegistry",
+    "PostgresLegalBasisRegistry",
     "LegalBasisEntry",
     "LegalBasisRegistry",
     "Purpose",

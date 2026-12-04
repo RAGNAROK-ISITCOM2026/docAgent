@@ -156,7 +156,7 @@ async def create_document(
         tenant_id=str(context.tenant_id),
         corpus_id=declaration.corpus_id,
     )
-    basis_present = legal_basis_present(
+    basis_present = await legal_basis_present(
         legal_basis,  # type: ignore[arg-type]
         tenant_id=str(context.tenant_id),
         document_type=document_type,

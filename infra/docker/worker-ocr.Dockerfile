@@ -80,6 +80,12 @@ ARG GIT_SHA
 ARG SOURCE_DATE_EPOCH
 ARG BASE_DIGEST
 
+
+# The guard the ARG comment above promises. Without it an absent BASE_DIGEST does not fail: the
+# LABEL below simply renders org.opencontainers.image.base.digest="" and the image ships claiming
+# to be built on nothing, which is exactly the silent placeholder the comment forbids.
+RUN : "${BASE_DIGEST:?BASE_DIGEST is required so the image records the base it was built on}"
+
 LABEL org.opencontainers.image.title="docagent-worker-ocr" \
       org.opencontainers.image.description="DocAgent OCR worker: validation, antivirus gate, text extraction, Document IR" \
       org.opencontainers.image.source="https://github.com/RAGNAROK-ISITCOM2026/docAgent" \
