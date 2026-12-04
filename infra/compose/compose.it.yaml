@@ -44,10 +44,12 @@
 name: docagent-it
 
 # Restated rather than inherited, so this overlay is correct even on top of compose.dev.yaml.
+# Exception: security_opt. Compose APPENDS that list across files instead of replacing it, and
+# every base service already carries no-new-privileges (compose.yaml &hardening / &oneshot), so
+# restating it here produced a duplicate entry that `docker compose config` rejects outright.
 x-it-hardening: &it-hardening
   read_only: true
   cap_drop: ["ALL"]
-  security_opt: ["no-new-privileges:true"]
   init: true
   # A crash must fail the gate, not be papered over by a restart loop.
   restart: "no"
