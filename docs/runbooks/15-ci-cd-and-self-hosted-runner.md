@@ -99,6 +99,34 @@ your own certificates) — see [`../../apps/edge-auth/README.md`](../../apps/edg
 `git status --short` shows **no** `.env` file. A real env file inside the repo is a stop-the-line
 event: remove it, then rotate everything it contained.
 
+### Step 2a - Stage the OCR model
+
+The build job copies the OCRia-nano-1 artefact from `/opt/docagent/models/ocria-nano-1` (or the
+repository variable `OCR_MODEL_STAGE_DIR`) into `vendor/models/ocria-nano-1` before building
+`worker-ocr`, whose `weights` stage checks every file against
+[`../../infra/docker/models/ocria-nano-1.sha256`](../../infra/docker/models/ocria-nano-1.sha256).
+It lives outside the checkout for the same `git clean -ffdx` reason as the env files. Source,
+revision and licence are recorded in
+[`../adr/0020-ocria-nano-1-artefact-provenance.md`](../adr/0020-ocria-nano-1-artefact-provenance.md);
+read the licence before staging.
+
+Once, on the runner host, from `$REPO_ROOT` (about 47 MB):
+
+```
+REV=fcc83535ef41d3d67684cec5878c29a3d880e976
+SUMS="$PWD/infra/docker/models/ocria-nano-1.sha256"
+sudo install -d -o "$(id -un)" -m 0755 /opt/docagent/models
+cd /opt/docagent/models
+grep -v '^#' "$SUMS" | while read -r _ path; do
+  curl -fsSL --retry 3 --create-dirs -o "$path" \
+    "https://huggingface.co/llamaindex/OCRia-nano-1/resolve/${REV}/${path#ocria-nano-1/}"
+done
+```
+
+**Verify:** `cd /opt/docagent/models && sha256sum --check --strict --quiet "$SUMS"` exits 0. A
+mismatch means the files are not the reviewed artefact: delete the folder and download again; never
+edit the digest file to match.
+
 ### Step 3 - Prepare the runner host
 
 Run the preflight first; it refuses a host that cannot satisfy the baseline:

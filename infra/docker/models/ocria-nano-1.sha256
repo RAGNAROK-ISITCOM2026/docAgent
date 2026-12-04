@@ -15,8 +15,22 @@
 #   cd vendor/models && find ocria-nano-1 -type f -print0 | sort -z \
 #     | xargs -0 sha256sum | sed 's# ocria-nano-1/# ocria-nano-1/#'
 #
-# TODO(pin): replace every placeholder below with the real digest of the reviewed artefact.
-0000000000000000000000000000000000000000000000000000000000000000  ocria-nano-1/model.onnx
-0000000000000000000000000000000000000000000000000000000000000000  ocria-nano-1/config.json
-0000000000000000000000000000000000000000000000000000000000000000  ocria-nano-1/tokenizer.json
-0000000000000000000000000000000000000000000000000000000000000000  ocria-nano-1/LICENSE
+# Provenance: docs/adr/0020-ocria-nano-1-artefact-provenance.md (llamaindex/OCRia-nano-1,
+# revision fcc83535ef41d3d67684cec5878c29a3d880e976, resolved 2026-12-04).
+f1cee1fc810a9ba0553df347ca1238eb43efb4c9c87f590a8b17a06af6dcfd46  ocria-nano-1/LICENSE
+22623b408e85ee4740c60a78277bd39433ae2fa0917aee8da5616ae16a129230  ocria-nano-1/config.json
+ada6b3c5de0800eb43fa81dbec714d47cd2a712a22952ef23cf38c805b27350e  ocria-nano-1/det.meta.json
+70ea641d74c4d7d3acb734002cc1507350d8350ad44aeedc6f8ac6017dbcff7a  ocria-nano-1/det.onnx
+0e48eca81c1c0afa5a3e081fdf5fcbdc669e746e7e0a7f264e85ac76c496035b  ocria-nano-1/rec_cjk.charset.json
+ad7154b54a549dbfead48dd49142bcc76ee168cb0cd874f6efacab543f0b9262  ocria-nano-1/rec_cjk.onnx
+d386eea5691a4f3d9e40f48a3979cf859caf626c3ec43214c7911a713e1f4ed0  ocria-nano-1/rec_latin.charset.json
+7ac8f6815b4b127f244c14f86c51f65224c82e022c1ee71f867f2be955be4da4  ocria-nano-1/rec_latin.onnx
+3aae063e2b9cb4190f74073144d6854b3b8e1f59eeaf51694947756adf283844  ocria-nano-1/rec_latin.u8.onnx
+8ad9b8f6c1bdc17b42a2351948e84a73c487f5bed7f783bc5e8474efad126a80  ocria-nano-1/rec_rtl.charset.json
+31fd2893cc4d48ec50b4b21a1f113f527ae9a4ac1b3ea395b0cc5969f56d46b5  ocria-nano-1/rec_rtl.meta.json
+9ccee36bb07b81ef310c6b50e707adabe8c6b92caea61105213686ea8977f4cf  ocria-nano-1/rec_rtl.onnx
+ebfd39142cec3f267eda2b81b42966ac9b0f73841a52285770f4db40a016d689  ocria-nano-1/rec_world.charset.json
+c57d01a945d741886d356bdedc636f0572d0810c6a7c2f26dbb9ce0466b92220  ocria-nano-1/rec_world.onnx
+daccb2e3ce3891b7cb95037ada3861e05fd288d7678d2a1e662d9483e04dd361  ocria-nano-1/router.onnx
+27b5f3ff2d6842d397a21954026b1e6411e8b35085b0b32c616e67e33852d1b4  ocria-nano-1/tablenet.bin
+3b913866067d6e43f73a4e4c9c1eace955b7959447043cc39ea1d30e4c552a95  ocria-nano-1/tablenet.onnx

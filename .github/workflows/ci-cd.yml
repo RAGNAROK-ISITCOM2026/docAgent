@@ -401,6 +401,9 @@ jobs:
           # Selects the edge-auth Dockerfile target AND the image repository name. Not a runtime
           # switch: caddy and nginx are two complete images (infra/env/edge-auth.env.example).
           EDGE_PROXY: ${{ vars.EDGE_PROXY || 'caddy' }}
+          # Where the operator staged the OCRia-nano-1 artefact on this runner (runbook 15, step 2a).
+          # Outside the checkout because actions/checkout runs `git clean -ffdx`.
+          OCR_MODEL_STAGE_DIR: ${{ vars.OCR_MODEL_STAGE_DIR || '/opt/docagent/models/ocria-nano-1' }}
         run: |
           set -Eeuo pipefail
 
@@ -437,6 +440,15 @@ jobs:
           build_base python-base runtime "${SHA}"
           build_base node-base toolchain "toolchain-${SHA}"
           build_base node-base runtime "${SHA}"
+
+          # worker-ocr copies vendor/models/ocria-nano-1/ and verifies every file against
+          # infra/docker/models/ocria-nano-1.sha256. Fail closed: no staged model, no OCR image.
+          if [[ ! -d "$OCR_MODEL_STAGE_DIR" ]]; then
+            echo "::error::OCR model not staged at ${OCR_MODEL_STAGE_DIR} (runbook 15, step 2a)"; exit 1
+          fi
+          rm -rf vendor/models/ocria-nano-1
+          mkdir -p vendor/models
+          cp -R "$OCR_MODEL_STAGE_DIR" vendor/models/ocria-nano-1
 
           for unit in api worker-ocr worker-agent web edge-auth; do
             repo="$(repo_for "$unit")"

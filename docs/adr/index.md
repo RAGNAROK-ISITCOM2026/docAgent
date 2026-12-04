@@ -51,6 +51,7 @@ measurement, contract or control that would settle it. "Not decided yet" is a re
 | [0017](0017-github-docs-subgraph-disabled-by-default.md) | GitHub documentation subgraph disabled by default, read-only, isolated | accepted | 2026-12-03 | 02A, 06 | — |
 | [0018](0018-externalise-observability-stack-deferred.md) | Externalising the Grafana/Loki stack deferred behind a measurement and a transfer gate | **proposed — deferred** | 2026-12-03 | 10, 11 | — |
 | [0019](0019-opaque-prefixed-resource-ids.md) | Job, run and rights-request ids are opaque prefixed strings, not UUIDs | accepted | 2026-12-03 | 03, 09, 12 | — |
+| [0020](0020-ocria-nano-1-artefact-provenance.md) | OCRia-nano-1 artefact pinned to one verified revision, Research Purposes use only | accepted | 2026-12-04 | 03, 11, 14 | — |
 
 ## Deferred decisions and their gates
 
@@ -78,6 +79,7 @@ section as something not yet verifiable.
 | [0001](0001-tinyauth-over-keycloak.md) | MFA support for `platform_admin` and `tenant_admin` in the retained Tinyauth version is **unverified**, while section 08 makes MFA mandatory |
 | [0003](0003-ocria-nano-1-via-liteparse-for-cpu-ocr.md) | The licences of OCRia-nano-1 and LiteParse must be validated separately for the intended use; throughput on this VPS must be measured on French, Arabic and bilingual corpora |
 | [0002](0002-versitygw-over-minio-aistor.md) | The object volume is a single point of failure until a restore has actually been performed and dated |
+| [0020](0020-ocria-nano-1-artefact-provenance.md) | The model is licensed for Research Purposes only; serving real tenants needs a commercial licence or a replacement engine |
 
 ## Contradictions in the source, recorded not resolved
 
