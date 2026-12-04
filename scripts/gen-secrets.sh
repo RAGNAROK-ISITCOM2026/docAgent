@@ -54,7 +54,9 @@ ADMIN_PASSWORD=$(rand 12)
 PG="postgres:5432/$POSTGRES_DB"
 AMQP="amqp://$RABBITMQ_DEFAULT_USER:$RABBITMQ_DEFAULT_PASS@rabbitmq:5672/$RABBITMQ_VHOST"
 REDIS_URL="redis://:$REDIS_PASSWORD@redis:6379/0"
-MIGRATIONS_DATABASE_URL="postgresql+psycopg2://$POSTGRES_USER:$POSTGRES_PASSWORD@$PG"
+# psycopg (v3), not psycopg2: the api image's `migrations` extra installs psycopg[binary] only
+# (services/api/pyproject.toml), and env.py passes a non-asyncpg driver through unchanged.
+MIGRATIONS_DATABASE_URL="postgresql+psycopg://$POSTGRES_USER:$POSTGRES_PASSWORD@$PG"
 API_DATABASE_URL="postgresql+asyncpg://docagent_api_login:$API_DB_PW@$PG"
 WORKER_DATABASE_URL="postgresql://docagent_worker_login:$WORKER_DB_PW@$PG"
 

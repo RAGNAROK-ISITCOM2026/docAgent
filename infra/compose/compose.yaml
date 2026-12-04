@@ -309,6 +309,13 @@ services:
     # purpose: one way to apply the chain, not two.
     working_dir: /srv
     command: ["alembic", "-c", "packages/db/migrations/alembic.ini", "upgrade", "head"]
+    # api.env's DATABASE_URL is the api login role, which a migration CREATES and which gets its
+    # password only afterwards (role-passwords.sql), so the first deploy failed with "password
+    # authentication failed for user docagent_api_login". The migration runs as the DDL role the
+    # deploy already materialises as MIGRATIONS_DATABASE_URL. `:-` keeps the hosted render check
+    # passing; empty fails closed in packages/db/migrations/env.py ("DATABASE_URL is not set").
+    environment:
+      DATABASE_URL: ${MIGRATIONS_DATABASE_URL:-}
     tmpfs:
       - /tmp:size=32m,mode=1777,noexec,nosuid,nodev
     mem_limit: 1280m
