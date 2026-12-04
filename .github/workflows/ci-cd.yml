@@ -76,6 +76,10 @@ jobs:
             echo "::error::no digest-pinned tinyauth/versitygw reference in infra/docker/pins.lock"; exit 1
           fi
           export TINYAUTH_IMAGE VERSITYGW_IMAGE
+          # Build arguments compose also requires (`${VAR:?}`) on a render. The epoch is the real
+          # commit time; BASE_DIGEST only labels a built image, and this step builds nothing.
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"; BASE_DIGEST="ci-render-only"
+          export SOURCE_DATE_EPOCH BASE_DIGEST
           for example in infra/env/*.env.example; do
             sed -n 's/^\([A-Z][A-Z0-9_]*\)=.*$/\1=ci-placeholder/p' "$example" >"${example%.example}"
           done
