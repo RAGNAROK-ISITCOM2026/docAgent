@@ -396,6 +396,23 @@ stack has never run. They are the first things to check on the first deploy:
    posix-gateway mode and are **not** confirmed against a running container.
 8. Third-party image tags carry `TODO(pin)`: `pins.lock` is authoritative.
 
+**Settled by the first VPS deploy (2026-12-04).** Four services crash-looped on `compose.yaml`
+alone; the fixes were already proven in the local run (`compose.localhost-nginx.yaml`) and now live
+in the base file, so the VPS no longer depends on an overlay it never loads:
+
+- `postgres`: `/var/run/postgresql` tmpfs owned by uid 70 (it was root-owned: lock file EACCES).
+- `rabbitmq`: a `/var/log/rabbitmq` tmpfs owned by 999 (boot fails on `cannot_log_to_file`).
+- `versitygw`: `ROOT_ACCESS_KEY` / `ROOT_SECRET_KEY` bridged from `VGW_ROOT_*` (the names the
+  binary reads), and `VGW_PORT` as a listen address. This answers item 7.
+- `tinyauth`: `SECRET` from `TINYAUTH_SESSION_SECRET`, `APP_URL` from `EDGE_PUBLIC_HOSTNAME`,
+  integer `LOG_LEVEL`, health path `/api/healthcheck`. `USERS` stays in the operator's
+  `edge-auth.env` (a credential).
+
+The same change pins the identity asserters to fixed `docagent-internal` addresses (`edge-auth`
+`172.28.0.241`, `web` `172.28.0.242`; workers `.231`/`.232`) and sets `API_TRUSTED_PROXY_CIDRS`,
+`API_INTERNAL_PEER_CIDRS`, `TRUSTED_PROXY_CIDRS`, `API_INTERNAL_URL`, `INTERNAL_API_URL`,
+`OCR_QUEUE` and `AGENT_RUNS_QUEUE` in `compose.yaml`, because the env templates leave them blank.
+
 ## 6. Definition of Done
 
 - [x] Unit contract documented and versioned; limits cite [`../README.md`](../README.md).

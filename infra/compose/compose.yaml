@@ -109,7 +109,14 @@ services:
       timeout: 5s
       retries: 3
       start_period: 20s
-    networks: [docagent-edge, docagent-internal]
+    # Fixed internal address: the api and web trust forwarded identity from this ONE address
+    # (API_TRUSTED_PROXY_CIDRS / TRUSTED_PROXY_CIDRS below), never from the whole subnet, which
+    # would also let postgres, redis, versitygw or tinyauth assert any user. Docker allocates
+    # dynamic addresses from the bottom of 172.28.0.0/24, so the .23x/.24x range stays clear.
+    networks:
+      docagent-edge:
+      docagent-internal:
+        ipv4_address: 172.28.0.241
     depends_on:
       tinyauth: { condition: service_healthy }
       web: { condition: service_healthy }
@@ -126,6 +133,17 @@ services:
     image: ${TINYAUTH_IMAGE:?set TINYAUTH_IMAGE from infra/docker/pins.lock}
     user: "${TINYAUTH_UID:-10005}:${TINYAUTH_GID:-10005}" # TODO(verify) against the pinned image
     env_file: ["../env/edge-auth.env"]
+    # edge-auth.env names the secret TINYAUTH_SESSION_SECRET, but the binary reads SECRET and
+    # APP_URL; it exited with "Config.Secret ... required" and "Config.AppURL ... required" on the
+    # first VPS deploy (2026-12-04), the same defect compose.localhost-nginx.yaml already bridged.
+    # `:-` rather than `:?` so the hosted-runner render check passes; an empty value still fails
+    # closed, because Tinyauth refuses to start without both. LOG_LEVEL is decoded as an int
+    # (zerolog: 1 = info) and edge-auth.env's value would make it exit. USERS stays in the
+    # operator's edge-auth.env: a bcrypt hash is a credential, not compose configuration.
+    environment:
+      SECRET: ${TINYAUTH_SESSION_SECRET:-}
+      APP_URL: https://${EDGE_PUBLIC_HOSTNAME:-}
+      LOG_LEVEL: "1"
     volumes:
       # Reviewed policy: session TTL, MFA scope, group map. Values come from the environment;
       # this tree carries no secret.
@@ -147,12 +165,13 @@ services:
     pids_limit: 32
     stop_grace_period: 10s
     healthcheck:
-      # TODO(probe) confirm the health path on the pinned Tinyauth release.
-      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://127.0.0.1:3000/api/health"]
+      # /api/healthcheck is the route v3 serves (verified on the local run, see
+      # compose.localhost-nginx.yaml); /api/health does not exist and kept it unhealthy.
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://127.0.0.1:3000/api/healthcheck"]
       interval: 15s
       timeout: 5s
       retries: 3
-      start_period: 15s
+      start_period: 20s
     # Internal only. No egress: Tinyauth is a local identity store, not a federation client.
     networks: [docagent-internal]
 
@@ -183,6 +202,12 @@ services:
         BASE_DIGEST: ${BASE_DIGEST:-}
     user: "10001:10001"
     env_file: ["../env/web.env"]
+    environment:
+      # Only edge-auth talks to web, so one address, not a subnet (see edge-auth networks).
+      TRUSTED_PROXY_CIDRS: "172.28.0.241/32"
+      # Service name on docagent-internal; web.env.example leaves it blank and 127.0.0.1 would
+      # be web itself inside the container.
+      API_INTERNAL_URL: http://api:8000
     tmpfs:
       - /tmp:size=64m,mode=1777,noexec,nosuid,nodev
     mem_limit: 768m
@@ -201,7 +226,9 @@ services:
       timeout: 5s
       retries: 3
       start_period: 40s
-    networks: [docagent-internal]
+    networks:
+      docagent-internal:
+        ipv4_address: 172.28.0.242 # second identity asserter (the BFF), trusted by the api
     depends_on:
       api: { condition: service_healthy }
 
@@ -232,6 +259,14 @@ services:
         BASE_DIGEST: ${BASE_DIGEST:-}
     user: "10002:10002"
     env_file: ["../env/api.env"]
+    environment:
+      # Two identity asserters, by address: edge-auth (/api/v1/ is proxied straight here) and the
+      # web BFF. Empty (api.env.example's blank) refuses every forwarded identity, so a working
+      # login would meet a 403 on every call.
+      API_TRUSTED_PROXY_CIDRS: "172.28.0.241/32,172.28.0.242/32"
+      # /internal/v1 peers: the two workers. Must not overlap the asserters - settings.py refuses
+      # to start if it does - and it does not: .23x vs .24x.
+      API_INTERNAL_PEER_CIDRS: "172.28.0.231/32,172.28.0.232/32"
     tmpfs:
       - /tmp:size=128m,mode=1777,noexec,nosuid,nodev
     mem_limit: 1280m
@@ -299,9 +334,9 @@ services:
     #                 P2 EmbeddingPort/VectorStorePort adapters, which this unit does not declare
     #                 (and must not stub: the docstring is right that a stub embedder returning
     #                 plausible vectors would cite the wrong passages).
-    #   worker-ocr    infra/docker/worker-ocr.Dockerfile copies vendor/models/ocria-nano-1/,
-    #                 which does not exist, so the image cannot even be built. ADR 0003 (stage
-    #                 the OCRia artefact, or supersede it for Tesseract) is still open.
+    #   worker-ocr    the image now builds with the pinned OCRia artefact (ADR 0020), but no
+    #                 OCR runtime that loads it is installed yet (worker_ocr/ocr.py
+    #                 _require_runner), so it cannot extract anything.
     #
     # The *&hardening* anchor sets `restart: unless-stopped`, and these exit EX_CONFIG (78) -
     # a code that can never succeed on retry - so leaving them in the default set turned every
@@ -336,6 +371,8 @@ services:
       OCR_CONCURRENCY: "1"
       RABBITMQ_PREFETCH: "1"
       WORKER_HEARTBEAT_PATH: /scratch/healthz
+      # The queue scripts/broker-topology.sh binds; worker-ocr.env.example leaves it blank.
+      OCR_QUEUE: ocr.extract
     tmpfs:
       # tmpfs counts against mem_limit: 448m scratch + 64m tmp leaves ~1024m of process heap.
       - /tmp:size=64m,mode=1777,noexec,nosuid,nodev
@@ -356,7 +393,9 @@ services:
       timeout: 10s
       retries: 3
       start_period: 60s
-    networks: [docagent-internal]
+    networks:
+      docagent-internal:
+        ipv4_address: 172.28.0.232 # an /internal/v1 peer (API_INTERNAL_PEER_CIDRS)
     depends_on:
       api: { condition: service_healthy }
 
@@ -374,9 +413,9 @@ services:
     #                 P2 EmbeddingPort/VectorStorePort adapters, which this unit does not declare
     #                 (and must not stub: the docstring is right that a stub embedder returning
     #                 plausible vectors would cite the wrong passages).
-    #   worker-ocr    infra/docker/worker-ocr.Dockerfile copies vendor/models/ocria-nano-1/,
-    #                 which does not exist, so the image cannot even be built. ADR 0003 (stage
-    #                 the OCRia artefact, or supersede it for Tesseract) is still open.
+    #   worker-ocr    the image now builds with the pinned OCRia artefact (ADR 0020), but no
+    #                 OCR runtime that loads it is installed yet (worker_ocr/ocr.py
+    #                 _require_runner), so it cannot extract anything.
     #
     # The *&hardening* anchor sets `restart: unless-stopped`, and these exit EX_CONFIG (78) -
     # a code that can never succeed on retry - so leaving them in the default set turned every
@@ -408,6 +447,12 @@ services:
     env_file: ["../env/worker-agent.env"]
     environment:
       WORKER_HEARTBEAT_PATH: /scratch/healthz
+      # An origin, not a path: the adapter appends /internal/v1/... itself.
+      INTERNAL_API_URL: http://api:8000
+      INTERNAL_API_SERVICE_ID: worker-agent
+      # jobs/routing.py:ROUTES publishes agent runs with routing key "agent.run", and
+      # scripts/broker-topology.sh binds a queue of that name; worker-agent.env.example is blank.
+      AGENT_RUNS_QUEUE: agent.run
     tmpfs:
       - /tmp:size=32m,mode=1777,noexec,nosuid,nodev
       - /scratch:size=32m,mode=0770,noexec,nosuid,nodev
@@ -426,7 +471,10 @@ services:
       retries: 3
       start_period: 60s
     # Egress is required for the tenant-activated LLM/embedding endpoint only.
-    networks: [docagent-internal, docagent-egress]
+    networks:
+      docagent-internal:
+        ipv4_address: 172.28.0.231 # an /internal/v1 peer (API_INTERNAL_PEER_CIDRS)
+      docagent-egress:
     depends_on:
       api: { condition: service_healthy }
 
@@ -480,7 +528,9 @@ services:
         target: /var/lib/postgresql/data
     tmpfs:
       - /tmp:size=64m,mode=1777,noexec,nosuid,nodev
-      - /var/run/postgresql:size=16m,mode=0770,noexec,nosuid,nodev
+      # Owned by uid 70: root-owned, postgres died with "could not open lock file
+      # /var/run/postgresql/.s.PGSQL.5432.lock: Permission denied" (first VPS deploy, 2026-12-04).
+      - /var/run/postgresql:size=16m,mode=0700,uid=70,gid=70,noexec,nosuid,nodev
     mem_limit: 1024m
     mem_reservation: 512m
     memswap_limit: 1024m
@@ -560,6 +610,9 @@ services:
     tmpfs:
       - /tmp:size=32m,mode=1777,noexec,nosuid,nodev
       - /etc/rabbitmq:size=8m,mode=0750,uid=999,gid=999,noexec,nosuid,nodev
+      # The broker refuses to boot if it cannot open its log file ("cannot_log_to_file ... erofs"
+      # on the read-only rootfs, first VPS deploy 2026-12-04).
+      - /var/log/rabbitmq:size=16m,mode=0700,uid=999,gid=999,noexec,nosuid,nodev
     mem_limit: 384m
     mem_reservation: 192m
     memswap_limit: 384m
@@ -585,6 +638,15 @@ services:
     image: ${VERSITYGW_IMAGE:?set VERSITYGW_IMAGE from infra/docker/pins.lock}
     user: "${VERSITYGW_UID:-10006}:${VERSITYGW_GID:-10006}" # TODO(verify) against the pinned image
     env_file: ["../env/data.env"]
+    # data.env names the root key VGW_ROOT_ACCESS_KEY / VGW_ROOT_SECRET_KEY, but the binary reads
+    # ROOT_ACCESS_KEY and ROOT_SECRET_KEY, so it exited with "root user access and secret key must
+    # be provided" (first VPS deploy, 2026-12-04). VGW_PORT must be a listen address, not a bare
+    # port ("missing port in address"); all interfaces INSIDE the container only, nothing is
+    # published. `:-` keeps the hosted render check passing; empty still fails closed at start.
+    environment:
+      ROOT_ACCESS_KEY: ${VGW_ROOT_ACCESS_KEY:-}
+      ROOT_SECRET_KEY: ${VGW_ROOT_SECRET_KEY:-}
+      VGW_PORT: "0.0.0.0:7070"
     command: ["posix", "/data"]
     volumes:
       - type: volume
