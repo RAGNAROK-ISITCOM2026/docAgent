@@ -423,15 +423,40 @@ jobs:
             echo "::error::trivy is required before an image may be tagged deployable"; exit 1
           }
 
+          # The unit Dockerfiles refuse to build without it (reproducible layer timestamps).
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          export SOURCE_DATE_EPOCH
+
+          # Shared bases first (infra/docker/README.md, build order). The units start FROM
+          # docagent/<base>:${SHA}, which exists only in this daemon - there is no registry - so
+          # an unbuilt base is resolved against Docker Hub and fails as "pull access denied".
+          build_base() { # $1 base, $2 target, $3 tag
+            docker build -f "infra/docker/base/$1.Dockerfile" --target "$2" \
+              --build-arg GIT_SHA="$SHA" --build-arg SOURCE_DATE_EPOCH -t "docagent/$1:$3" .
+          }
+          build_base python-base runtime "${SHA}"
+          build_base node-base toolchain "toolchain-${SHA}"
+          build_base node-base runtime "${SHA}"
+
           for unit in api worker-ocr worker-agent web edge-auth; do
             repo="$(repo_for "$unit")"
             # Build under a candidate tag. The scan gates the promotion, so a HIGH/CRITICAL
             # finding leaves no image carrying a tag that compose would deploy.
             candidate="${repo}:candidate-${SHA}"
 
-            build_args=(-f "infra/docker/${unit}.Dockerfile" --build-arg GIT_SHA="$SHA")
+            build_args=(-f "infra/docker/${unit}.Dockerfile" --build-arg GIT_SHA="$SHA"
+                        --build-arg SOURCE_DATE_EPOCH)
             if [[ "$unit" == "edge-auth" ]]; then
               build_args+=(--target "$EDGE_PROXY")
+            fi
+            # BASE_DIGEST is recorded in the image labels: the local id of the base just built.
+            case "$unit" in
+              api|worker-ocr|worker-agent) base=python-base ;;
+              web) base=node-base ;;
+              *) base="" ;;
+            esac
+            if [[ -n "$base" ]]; then
+              build_args+=(--build-arg "BASE_DIGEST=$(docker image inspect -f '{{.Id}}' "docagent/${base}:${SHA}")")
             fi
             docker build "${build_args[@]}" -t "$candidate" .
 
