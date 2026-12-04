@@ -119,6 +119,7 @@ from typing import Any, Final
 
 from docagent_shared import Role, Sensitivity, TenantIsolationError
 from docagent_shared.objectstore import S3Config, missing_storage_env
+from pydantic import BaseModel
 
 from .core.identity import TrustedProxies
 from .core.logging import StructuredLogger
@@ -127,7 +128,8 @@ from .documents.antivirus import ClamdScanner
 from .documents.objectstore import S3QuarantineWriter
 from .documents.schemas import Document, DocumentState
 from .documents.service import DocumentRow, NewDocument
-from .documents.versions import HASH_PREFIX as _HASH_PREFIX, VersionRecord
+from .documents.versions import HASH_PREFIX as _HASH_PREFIX
+from .documents.versions import VersionRecord
 from .errors import Conflict, InternalError, NotFound, ValidationFailed
 from .jobs.idempotency import IdempotencyRecord
 from .jobs.routing import JobKind, JobState
@@ -1432,6 +1434,289 @@ class PostgresRunRepository:
         return _as_run(rows[0]) if rows else None
 
 
+_INSERT_REPORT_VERSION: Final = """
+    INSERT INTO report_versions
+           (tenant_id, run_id, version, origin, parent_version, report, decisions)
+         VALUES ($1::uuid, $2, $3, $4, $5, $6::jsonb, $7::jsonb)
+    ON CONFLICT (tenant_id, run_id, version) DO NOTHING
+      RETURNING tenant_id::text AS tenant_id
+"""
+
+# Newest version wins. A report is read as "the current one", and `report_versions` keeps the
+# history, so the surface that asks for a run's report is asking for its latest version.
+_GET_REPORT: Final = """
+    SELECT tenant_id::text AS tenant_id, report
+      FROM report_versions
+     WHERE tenant_id = $1::uuid AND run_id = $2
+     ORDER BY version DESC
+     LIMIT 1
+"""
+
+_INSERT_FINDING: Final = """
+    INSERT INTO findings
+           (tenant_id, finding_id, run_id, type, severity, status, summary_key, resolution_key,
+            summary, resolution_note, evidence, claim_ids, confidence, detected_by, detected_at,
+            requires_human_review, review_record_id, resolved_at)
+         VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12::jsonb, $13,
+                 $14, $15, $16, $17, $18)
+    ON CONFLICT (tenant_id, finding_id) DO NOTHING
+      RETURNING tenant_id::text AS tenant_id
+"""
+
+# Severity first so the Audit Center's first page is the part that matters, then detection time,
+# then the id -- a TOTAL order, which is what stops a cursor skipping or repeating a row.
+_LIST_FINDINGS: Final = """
+    SELECT tenant_id::text AS tenant_id, finding_id, run_id, type, severity, status,
+           summary_key, resolution_key, summary, resolution_note, evidence, claim_ids,
+           confidence, detected_by, detected_at, requires_human_review, review_record_id,
+           resolved_at
+      FROM findings
+     WHERE tenant_id = $1::uuid
+       AND run_id = $2
+       AND ($3::text IS NULL OR severity = $3)
+       AND ($4::text IS NULL OR status = $4)
+     ORDER BY CASE severity
+                WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2
+                WHEN 'low' THEN 3 ELSE 4 END,
+              detected_at, finding_id
+     LIMIT $5 OFFSET $6
+"""
+
+_INSERT_ANALYSIS: Final = """
+    INSERT INTO run_analyses (tenant_id, run_id, claims, coverage, language)
+         VALUES ($1::uuid, $2, $3::jsonb, $4::jsonb, $5)
+    ON CONFLICT (tenant_id, run_id) DO NOTHING
+      RETURNING tenant_id::text AS tenant_id
+"""
+
+_GET_ANALYSIS: Final = """
+    SELECT tenant_id::text AS tenant_id, run_id, claims, coverage, language
+      FROM run_analyses
+     WHERE tenant_id = $1::uuid AND run_id = $2
+"""
+
+# The document's most recently STARTED analysed run, through `runs -> jobs -> document_id` --
+# the same join the erasure specs and `PostgresRunAccess` take. Ordered by `started_at` rather
+# than by the analysis row, because the question is "what did the latest run conclude", and a
+# re-analysis of an older run must not outrank a newer run's answer.
+_GET_ANALYSIS_FOR_DOCUMENT: Final = """
+    SELECT a.tenant_id::text AS tenant_id, a.run_id, a.claims, a.coverage, a.language
+      FROM run_analyses a
+      JOIN runs r ON r.tenant_id = a.tenant_id AND r.run_id = a.run_id
+      JOIN jobs j ON j.tenant_id = r.tenant_id AND j.job_id = r.job_id
+     WHERE a.tenant_id = $1::uuid AND j.document_id = $2
+     ORDER BY r.started_at DESC
+     LIMIT 1
+"""
+
+
+def _json_arg(value: Any) -> str:
+    """A model (or list of models) as the JSON string asyncpg binds to `jsonb`.
+
+    `mode="json"` matters: `datetime` and `Enum` have no JSON representation of their own, and
+    the default dump would hand asyncpg objects it cannot encode.
+    """
+    if isinstance(value, BaseModel):
+        return value.model_dump_json()
+    if isinstance(value, (list, tuple)):
+        return json.dumps(
+            [
+                item.model_dump(mode="json") if isinstance(item, BaseModel) else item
+                for item in value
+            ]
+        )
+    return json.dumps(value)
+
+
+def _loads(value: Any) -> Any:
+    """asyncpg returns `jsonb` as text unless a codec is installed. Accept either."""
+    return json.loads(value) if isinstance(value, (str, bytes)) else value
+
+
+class PostgresReportRepository:
+    """`report_versions` — the report a run produced, newest version wins.
+
+    Replaces `InMemoryReportRepository`, provisional because the table did not exist. Writes go
+    through `add_version`, which is append-only by grant: there is no UPDATE privilege, so a
+    correction is a new version rather than an edit of the record of what was said before.
+    """
+
+    __slots__ = ("_pool",)
+
+    def __init__(self, pool: Any) -> None:
+        self._pool = pool
+
+    async def add_version(
+        self,
+        *,
+        tenant_id: str,
+        run_id: str,
+        report: Report,
+        version: int = 1,
+        origin: str = "generated",
+        parent_version: int | None = None,
+        decisions: Sequence[Any] = (),
+    ) -> None:
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            rows = await connection.fetch(
+                _INSERT_REPORT_VERSION,
+                tenant_id,
+                run_id,
+                version,
+                origin,
+                parent_version,
+                _json_arg(report),
+                _json_arg(list(decisions)),
+            )
+        _recheck(tenant_id, rows)
+
+    async def get(self, *, filters: Mapping[str, Any]) -> Report | None:
+        tenant_id = _scoped_tenant(filters)
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            rows = await connection.fetch(_GET_REPORT, tenant_id, str(filters.get("run_id", "")))
+        _recheck(tenant_id, rows)
+        return Report.model_validate(_loads(rows[0]["report"])) if rows else None
+
+
+class PostgresFindingRepository:
+    """`findings` — the typed problems a run raised, severity-ordered for the Audit Center."""
+
+    __slots__ = ("_pool",)
+
+    def __init__(self, pool: Any) -> None:
+        self._pool = pool
+
+    async def add(self, tenant_id: str, run_id: str, *findings: Finding) -> None:
+        if not findings:
+            return
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            for finding in findings:
+                rows = await connection.fetch(
+                    _INSERT_FINDING,
+                    tenant_id,
+                    finding.finding_id,
+                    run_id,
+                    finding.type.value,
+                    finding.severity.value,
+                    finding.status.value,
+                    finding.summary_key,
+                    finding.resolution_key,
+                    finding.summary,
+                    finding.resolution_note,
+                    _json_arg(list(finding.evidence)),
+                    _json_arg(list(finding.claim_ids)),
+                    finding.confidence,
+                    finding.detected_by.value,
+                    finding.detected_at,
+                    finding.requires_human_review,
+                    finding.review_record_id,
+                    finding.resolved_at,
+                )
+                _recheck(tenant_id, rows)
+
+    async def list(
+        self,
+        *,
+        filters: Mapping[str, Any],
+        severity: str | None = None,
+        status: str | None = None,
+        limit: int = 50,
+        cursor: str | None = None,
+    ) -> dict[str, Any]:
+        tenant_id = _scoped_tenant(filters)
+        offset = _cursor_offset(cursor)
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            rows = await connection.fetch(
+                _LIST_FINDINGS,
+                tenant_id,
+                str(filters.get("run_id") or ""),
+                severity,
+                status,
+                # One row beyond the page, so "is there a next page" is answered by the query
+                # rather than by a second count that could disagree with it.
+                limit + 1,
+                offset,
+            )
+        _recheck(tenant_id, rows)
+        more = len(rows) > limit
+        page = [_as_finding(row) for row in rows[:limit]]
+        return {"items": page, "next_cursor": str(offset + limit) if more else None}
+
+
+class PostgresAnalysisRepository:
+    """`run_analyses` — the Analyzer's claims and coverage for one run, written once."""
+
+    __slots__ = ("_pool",)
+
+    def __init__(self, pool: Any) -> None:
+        self._pool = pool
+
+    async def add(self, tenant_id: str, analysis: Analysis) -> None:
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            rows = await connection.fetch(
+                _INSERT_ANALYSIS,
+                tenant_id,
+                analysis.run_id,
+                _json_arg(list(analysis.claims)),
+                _json_arg(analysis.coverage),
+                analysis.language,
+            )
+        _recheck(tenant_id, rows)
+
+    async def get(self, *, filters: Mapping[str, Any]) -> Analysis | None:
+        """By run, or -- when the caller names a document instead -- by its latest analysed run.
+
+        `/documents/{id}/analysis` has no run to name: no endpoint links a document to its most
+        recent run, and a client that guessed one would present the guess as the document's
+        state. The join is therefore made here, inside the tenant scope, where the ACL and the
+        RLS policy already apply.
+        """
+        tenant_id = _scoped_tenant(filters)
+        document_id = str(filters.get("document_id") or "")
+        run_id = str(filters.get("run_id") or "")
+        query = _GET_ANALYSIS if run_id else _GET_ANALYSIS_FOR_DOCUMENT
+        key = run_id or document_id
+        if not key:
+            return None
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            rows = await connection.fetch(query, tenant_id, key)
+        _recheck(tenant_id, rows)
+        if not rows:
+            return None
+        row = rows[0]
+        return Analysis.model_validate(
+            {
+                "run_id": row["run_id"],
+                "claims": _loads(row["claims"]),
+                "coverage": _loads(row["coverage"]),
+                "language": row["language"],
+            }
+        )
+
+
+def _as_finding(row: Mapping[str, Any]) -> Finding:
+    return Finding.model_validate(
+        {
+            "finding_id": row["finding_id"],
+            "type": row["type"],
+            "severity": row["severity"],
+            "status": row["status"],
+            "summary_key": row["summary_key"],
+            "resolution_key": row["resolution_key"],
+            "summary": row["summary"],
+            "resolution_note": row["resolution_note"],
+            "evidence": _loads(row["evidence"]),
+            "claim_ids": _loads(row["claim_ids"]),
+            "confidence": row["confidence"],
+            "detected_by": row["detected_by"],
+            "detected_at": row["detected_at"],
+            "requires_human_review": row["requires_human_review"],
+            "review_record_id": row["review_record_id"],
+            "resolved_at": row["resolved_at"],
+        }
+    )
+
+
 class PostgresRunAccess:
     """`run_access_provider` over `runs -> jobs -> documents`, with `document_acl` alongside.
 
@@ -1723,6 +2008,7 @@ _DOCUMENT_READ_COLUMNS: Final = """
            a.rag_enabled                             AS acl_rag_enabled
 """
 
+
 # `documents.content_sha256` and `document_versions.content_sha256` are bytea, and both INSERTs
 # wrap their parameter in `decode($n, 'hex')`. The application's representation is NOT bare hex:
 # `documents/versions.py:content_hash` returns `sha256:<64 hex>`, a self-describing value that
@@ -1745,7 +2031,6 @@ def _sha256_hex(value: str, *, document_id: str) -> str:
             document_id=document_id,
         )
     return bare
-
 
 
 _INSERT_DOCUMENT: Final = f"""
@@ -2372,7 +2657,8 @@ _EVENTS_SINCE: Final = """
            step_code              AS step_code,
            progress_ratio         AS progress_ratio,
            error_code             AS error_code,
-           correlation_id         AS correlation_id
+           correlation_id         AS correlation_id,
+           occurred_at            AS occurred_at
       FROM agui_event_journal
      WHERE tenant_id = $1::uuid
        AND run_id = $2
@@ -2403,15 +2689,32 @@ class PostgresEventJournal:
         self._pool = pool
 
     async def append(self, row: dict[str, object]) -> int:
+        """`journal_row`'s FIELD names onto this table's COLUMN names.
+
+        `realtime.events.journal_row` says plainly that it emits `AguiEvent` field names and that
+        "an adapter maps the names onto its columns (`step_id -> step_code`, `emitted_at ->
+        occurred_at`, `progress -> progress_ratio`)". This adapter never did the mapping: it read
+        `event_type`, `step_code` and `progress_ratio` straight out of a dict that has `event`,
+        `step_id` and `progress`.
+
+        Every key therefore missed, and `event_type` defaulted to the empty string, which
+        `agui_event_journal_type_known` refuses. So **no AG-UI event had ever been stored** --
+        the journal was empty not because nothing emitted, but because every insert failed.
+        Invisible until now for a second reason: the OCR path was the first emitter to run, and
+        until this session it had no run to emit against.
+
+        The three live-only field names are read with the column name as a fallback, so a caller
+        that already speaks columns keeps working.
+        """
         tenant_id = _scoped_tenant(row)
-        progress = row.get("progress_ratio")
+        progress = row.get("progress", row.get("progress_ratio"))
         async with _tenant_scope(self._pool, tenant_id) as connection:
             sequence = await connection.fetchval(
                 _APPEND_EVENT,
                 tenant_id,
                 str(row.get("run_id", "")),
-                str(row.get("event_type", "")),
-                row.get("step_code"),
+                str(row.get("event", row.get("event_type", ""))),
+                row.get("step_id", row.get("step_code")),
                 None if progress is None else str(progress),
                 row.get("error_code"),
                 row.get("correlation_id"),
@@ -2431,18 +2734,24 @@ class PostgresEventJournal:
         async with _tenant_scope(self._pool, tenant_id) as connection:
             rows = await connection.fetch(_EVENTS_SINCE, tenant_id, run_id, after, capped)
         _recheck(tenant_id, rows)
+        # Back to `AguiEvent` FIELD names, the mirror of `append` above. `ws_router` re-validates
+        # every replayed row as an `AguiEvent` before it reaches a client, so a row keyed by
+        # column names fails validation and takes the whole stream down with it -- which is what
+        # turned `GET /runs/{id}/events` into a 502 the moment the journal held its first row.
+        # `emitted_at` is required by the model and was not even selected.
         return [
             {
                 "tenant_id": row["tenant_id"],
                 "run_id": row["run_id"],
                 "sequence": int(row["sequence"]),
-                "event_type": row["event_type"],
-                "step_code": row["step_code"],
-                "progress_ratio": (
+                "event": row["event_type"],
+                "step_id": row["step_code"],
+                "progress": (
                     None if row["progress_ratio"] is None else float(row["progress_ratio"])
                 ),
                 "error_code": row["error_code"],
                 "correlation_id": row["correlation_id"],
+                "emitted_at": row["occurred_at"],
             }
             for row in rows
         ]
@@ -2903,13 +3212,28 @@ async def wire(app: Any, settings: Settings) -> None:
     # refused every subscribe, so the whole realtime surface authorised through a tuple that was
     # always empty. `default_run_access` stays in the module for a stack with no database.
     wiring.register("run_access_provider", PostgresRunAccess(pool))
-    wiring.register("report_repository", InMemoryReportRepository(), provisional=True)
-    # The three stores the new run-scoped surfaces read. All provisional for the same reason as
-    # `report_repository`: no `findings`, `run_analyses` or `report_versions` table exists. They
-    # are registered rather than absent so the routes answer "nothing yet" (404 / an empty page)
-    # instead of 500 `missing_adapter`, and so `refuse_if_provisional` names them in production.
-    wiring.register("finding_repository", InMemoryFindingRepository(), provisional=True)
-    wiring.register("analysis_repository", InMemoryAnalysisRepository(), provisional=True)
+    # REAL as of `0018_run_outputs`. All three were provisional for one reason -- "no
+    # `findings`, `run_analyses` or `report_versions` table exists" -- and that absence reached
+    # further than the adapters: `/analysis/{document_id}` and `/audit/{run_id}` had nothing to
+    # render, an export had no report to render, and an agent's output would not have survived
+    # a restart. The tables exist now, with tenant RLS, retention rules and erasure specs.
+    #
+    # The in-memory versions stay in the module for the suites that run without a server.
+    wiring.register(
+        "report_repository",
+        PostgresReportRepository(pool) if sql else InMemoryReportRepository(),
+        provisional=not sql,
+    )
+    wiring.register(
+        "finding_repository",
+        PostgresFindingRepository(pool) if sql else InMemoryFindingRepository(),
+        provisional=not sql,
+    )
+    wiring.register(
+        "analysis_repository",
+        PostgresAnalysisRepository(pool) if sql else InMemoryAnalysisRepository(),
+        provisional=not sql,
+    )
     wiring.register(
         "report_version_repository", InMemoryReportVersionRepository(), provisional=True
     )

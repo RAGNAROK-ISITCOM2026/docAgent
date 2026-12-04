@@ -8,18 +8,30 @@ from __future__ import annotations
 
 import time
 import uuid
-from datetime import UTC, datetime
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from typing import Annotated, Any
 
-from docagent_shared import Sensitivity
-from fastapi import APIRouter, Depends, File, Form, Header, Path, Query, UploadFile, status
+from docagent_shared import CorpusBlockedError, Sensitivity
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    Header,
+    Path,
+    Query,
+    Request,
+    UploadFile,
+    status,
+)
 
 from ..core.context import with_corpus
 from ..core.deps import (
     ContextDep,
     QuotaDep,
     SettingsDep,
+    get_adapter,
     get_corpus_document_types,
     get_document_repository,
     get_idempotency_store,
@@ -29,17 +41,18 @@ from ..core.deps import (
     get_quarantine_writer,
     get_queue_depth,
     get_rights_repository,
+    get_run_repository,
     get_scanner,
     get_usage_counter,
 )
 from ..core.logging import StructuredLogger
-from docagent_shared import CorpusBlockedError
-
-from ..errors import PayloadTooLarge, StorageUnavailable, ValidationFailed
+from ..errors import NotFound, PayloadTooLarge, StorageUnavailable, ValidationFailed
 from ..jobs import service as jobs
 from ..jobs.idempotency import remember, replay_or_reserve
 from ..jobs.routing import JobKind
+from ..jobs.schemas import Analysis, RunState
 from ..policy import Action, QuotaKind, consume_usage_quota, require_permission
+from ..policy.tenant import require_scoped
 from ..privacy.legal_basis import Purpose, resolve_document_type
 from ..privacy.service import assert_upload_allowed
 from . import service
@@ -50,9 +63,9 @@ from .schemas import (
     DocumentAccepted,
     DocumentPage,
     DocumentState,
+    DocumentText,
     DocumentTextBlock,
     DocumentTextPage,
-    DocumentText,
     DocumentVersion,
     UploadDeclaration,
 )
@@ -91,6 +104,7 @@ async def create_document(
     queue_depth: Annotated[int, Depends(get_queue_depth)],
     scanner: Annotated[object, Depends(get_scanner)],
     writer: Annotated[object, Depends(get_quarantine_writer)],
+    runs: Annotated[object, Depends(get_run_repository)],
     counter: Annotated[object, Depends(get_usage_counter)],
     legal_basis: Annotated[object, Depends(get_legal_basis_registry)],
     corpus_types: Annotated[object, Depends(get_corpus_document_types)],
@@ -132,6 +146,14 @@ async def create_document(
 
     document_id = f"doc-{uuid.uuid4().hex}"
     version_id = f"v-{uuid.uuid4().hex}"
+    # A deposit's extraction IS a run, and giving it one is what makes the pipeline observable.
+    # Until now this route passed `run_id=None`: the OCR worker echoed null back, `report_ocr`
+    # had no stream to publish to, and `agui_event_journal` stayed empty for every document ever
+    # deposited. The progress panel said "Aucun événement reçu" and was telling the truth.
+    #
+    # The run is the OCR worker's, not an agent's -- `worker_kind` says so -- so this does not
+    # pretend an agent ran. It makes the work that DOES happen visible while it happens.
+    run_id = f"run-{uuid.uuid4().hex}"
     object_ref = service.upload_object_key(context, document_id=document_id, version_id=version_id)
 
     # A retried upload must not produce a second document and a second OCR job. The key is
@@ -255,7 +277,7 @@ async def create_document(
         context,
         kind=JobKind.OCR,
         job_id=f"job-{uuid.uuid4().hex}",
-        run_id=None,
+        run_id=run_id,
         # References only. The bytes stay in object storage and the name the browser sent is
         # never carried: `core.broker.guard_payload` refuses anything that is not in this shape.
         references={
@@ -278,6 +300,18 @@ async def create_document(
         hold_reason_code=accepted.gate.reason.value,
     )
 
+    # The run row, after the job (runs_job_fk). `worker_kind='worker_ocr'` is the honest label:
+    # this run is the extraction, not an agent execution.
+    insert_run = getattr(runs, "insert", None)
+    if callable(insert_run):
+        await insert_run(
+            tenant_id=str(context.tenant_id),
+            run_id=run_id,
+            job_id=record.job_id,
+            attempt=record.attempt,
+            state=RunState.ACCEPTED,
+            worker_kind="worker_ocr",
+        )
     response = DocumentAccepted(
         document_id=accepted.document_id,
         version_id=accepted.version_id,
@@ -424,6 +458,65 @@ async def read_version_text(
         page_count=len(pages),
         pages=pages,
     )
+
+
+@router.get(
+    "/documents/{document_id}/analysis",
+    response_model=Analysis,
+    summary="The Analyzer's claims for this document's most recent analysed run",
+)
+async def read_document_analysis(
+    request: Request,
+    context: ContextDep,
+    document_id: str,
+    repository: Annotated[object, Depends(get_document_repository)],
+    rights_repository: Annotated[object, Depends(get_rights_repository)],
+) -> Analysis:
+    """The Analysis Center's data, resolved from the document rather than from a named run.
+
+    This route did not exist, and `/analysis/{documentId}` said so rather than inventing
+    claims -- which was the right call and is why the surface was already built against the
+    published schema. The run is resolved server-side because no endpoint links a document to
+    its latest run; a client guessing one would present the guess as the document's state.
+
+    The ACL ordering is the rule, not a preference: permission -> ACL'd document read -> stored
+    analysis -> **re-check every citation**. The last step is what this surface owes on top of
+    the run-scoped sibling: an analysis reached through a document must not return a claim
+    citing a different one, whatever the join produced.
+    """
+    require_permission(context, Action.ANALYSIS_READ)
+    # The gate. A quarantined document, another tenant's, or one that does not exist are all
+    # `not_found` here, before any claim is read.
+    await service.read_document(
+        context,
+        document_id,
+        repository=repository,  # type: ignore[arg-type]
+        rights_repository=rights_repository,
+    )
+    store = get_adapter(request, "analysis_repository")
+    stored = await store.get(
+        filters=require_scoped(
+            {"tenant_id": str(context.tenant_id), "document_id": document_id}, context=context
+        )
+    )
+    if stored is None:
+        # Honest, and distinct from "the route does not exist": nothing has analysed this yet.
+        raise NotFound("no analysis for this document", document_id=document_id)
+    analysis = stored if isinstance(stored, Analysis) else Analysis.model_validate(stored)
+
+    for claim in analysis.claims:
+        if any(citation.document_id != document_id for citation in claim.citations):
+            _log.error(
+                "documents.analysis.citation_outside_document",
+                document_id=document_id,
+                claim_id=claim.claim_id,
+                reason_code="citation_not_authorised",
+            )
+            raise NotFound("no analysis for this document", document_id=document_id)
+    _log.info(
+        "documents.analysis.read", document_id=document_id, result_count=len(analysis.claims)
+    )
+    return analysis
 
 
 def _as_sequence(value: object) -> list[Any]:

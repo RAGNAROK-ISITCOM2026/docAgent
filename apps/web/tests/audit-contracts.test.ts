@@ -8,7 +8,7 @@ import {
   FINDING_SEVERITY_VALUES,
   FINDING_STATUS_VALUES,
   FINDING_TYPE_VALUES,
-  type Claim,
+  type AnalysisClaim as Claim,
 } from "../lib/contracts.ts";
 import {
   CLAIM_GROUPS,

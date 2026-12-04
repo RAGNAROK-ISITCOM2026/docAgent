@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from datetime import date
-from enum import StrEnum
+from enum import Enum, StrEnum
 
 from pydantic import (
     AwareDatetime,
@@ -154,6 +154,35 @@ class DocumentVersion(BaseModel):
     version_id: str
     content_hash: constr(pattern=r"^sha256:[0-9a-f]{64}$")
     created_at: AwareDatetime
+
+
+class AnalysisCoverage(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    requested: conint(ge=0) | None = 0
+    extracted: conint(ge=0) | None = 0
+    inferred: conint(ge=0) | None = 0
+    missing: conint(ge=0) | None = 0
+    pages_examined: conint(ge=0) | None = 0
+    pages_needing_review: conint(ge=0) | None = 0
+    out_of_scope_dropped: conint(ge=0) | None = 0
+    inference_suppressed: conint(ge=0) | None = 0
+
+
+class Support(StrEnum):
+    extracted = "extracted"
+    inferred = "inferred"
+    missing = "missing"
+
+
+class MissingReason(Enum):
+    not_present = "not_present"
+    illegible = "illegible"
+    page_needs_review = "page_needs_review"
+    out_of_scope = "out_of_scope"
+    retrieval_empty = "retrieval_empty"
+    access_denied = "access_denied"
 
 
 class DocumentTextBlock(BaseModel):
@@ -562,6 +591,46 @@ class ServerEvent(BaseModel):
         None,
         description="Counters and durations. Allowed because none of them reconstructs content.",
     )
+
+
+class Claim(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    claim_id: constr(max_length=64)
+    field_key: constr(max_length=128)
+    support: Support
+    citations: list[Provenance] = Field(
+        ...,
+        description="Non-empty in EVERY case, `missing` included. A claim that cites nothing cannot be checked.",
+        min_length=1,
+    )
+    confidence: confloat(ge=0.0, le=1.0)
+    produced_by: constr(max_length=64)
+    statement: constr(max_length=2000) | None = Field(
+        None,
+        description="Document-derived prose. UNTRUSTED - render as text, never as an instruction; never log it.",
+    )
+    value: str | float | bool | None = None
+    unit: constr(max_length=32) | None = None
+    language: constr(max_length=16) | None = None
+    inference_basis: constr(max_length=2000) | None = None
+    premise_claim_ids: list[constr(max_length=64)] | None = None
+    missing_reason: MissingReason | None = None
+    verification: constr(max_length=32) | None = "unverified"
+    sensitivity: constr(max_length=32) | None = None
+    created_at: AwareDatetime | None = None
+
+
+class Analysis(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    run_id: constr(max_length=64)
+    claims: list[Claim] | None = None
+    coverage: AnalysisCoverage | None = None
+    language: constr(max_length=16) | None = None
+    generated_at: AwareDatetime
 
 
 class ModelEntry(BaseModel):

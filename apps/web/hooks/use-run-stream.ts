@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { EMPTY_RUN_VIEW, applyAguiFrame, decodeAguiFrame, type RunView } from "@/lib/agui";
+import { AGUI_EVENT_VALUES } from "@/lib/contracts";
 
 export type StreamStatus = "connecting" | "live" | "reconnecting" | "closed";
 
@@ -70,7 +71,7 @@ export function useRunStream(runId: string | null): { view: RunView; status: Str
         resetIdle();
       };
 
-      source.onmessage = (message: MessageEvent<string>) => {
+      const onFrame = (message: MessageEvent<string>) => {
         resetIdle();
         const frame = decodeAguiFrame(message.data);
         // A frame that is not contract-shaped is dropped, not rendered and not reported.
@@ -78,6 +79,19 @@ export function useRunStream(runId: string | null): { view: RunView; status: Str
         sequenceRef.current = Math.max(sequenceRef.current, frame.sequence);
         setView((current) => applyAguiFrame(current, frame));
       };
+
+      // `onmessage` fires ONLY for frames with no `event:` line. The API writes
+      // `event: step_finished\nid: 3\ndata: {...}` (realtime/events.py `as_sse`), so every frame
+      // this surface exists to show reached the browser and was dropped on the floor: the panel
+      // read "Aucun événement reçu" while the bytes were arriving.
+      //
+      // Each named type is subscribed explicitly rather than stripping the `event:` line
+      // server-side: the name is part of the published AG-UI vocabulary and of the journal's
+      // own `agui_event_journal_type_known`. `onmessage` stays so an unnamed frame still lands.
+      source.onmessage = onFrame;
+      for (const type of AGUI_EVENT_VALUES) {
+        source.addEventListener(type, onFrame as EventListener);
+      }
 
       source.onerror = () => {
         source?.close();

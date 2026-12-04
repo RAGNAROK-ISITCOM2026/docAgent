@@ -5,6 +5,7 @@ import { CitationLink, QuarantineBanner } from "@/components/ui";
 import { ErrorPanel } from "@/components/Panels";
 import { Assistant } from "@/components/reader/Assistant";
 import { DocumentText } from "@/components/DocumentText";
+import { SelectableBlock } from "@/components/reader/SelectableBlock";
 import { StartRun } from "@/components/workspace/StartRun";
 import { read, serverSession, serverViewer } from "@/lib/bff/server";
 import { i18n } from "@/lib/i18n";
@@ -153,14 +154,26 @@ export default async function DocumentPage({
                   {page.needs_review ? (
                     <p className="notice">{t("workspace.list.needsReview")}</p>
                   ) : null}
+                  {/* Selectable, not merely rendered: clicking a block makes it the scope of
+                      the next question, which is what `ScopePicker` in the aside then reports.
+                      `SelectableBlock` existed and was wired to nothing, because until the text
+                      route landed no surface had blocks to attach it to.
+
+                      The scope is a LOCATOR — page and block id — never the passage. That is
+                      the whole point of `blockScope`: a subject composed from document text
+                      would let a document write its own instruction. */}
                   {page.blocks.map((block) => (
-                    <DocumentText
+                    <SelectableBlock
                       key={block.block_id}
+                      documentId={documentId}
+                      provenance={{
+                        page_number: page.page_number,
+                        block_id: block.block_id,
+                      }}
                       value={block.text}
                       language={block.language ?? null}
                       fallbackDir={dir}
-                      blockId={block.block_id}
-                      pageNumber={page.page_number}
+                      locale={locale}
                     />
                   ))}
                 </div>

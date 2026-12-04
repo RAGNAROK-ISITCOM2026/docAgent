@@ -228,6 +228,15 @@ export default async function EditorPage({
               // Not an error: the surface has to be told which run's report to work on, and it says
               // how rather than guessing one and presenting the guess as the document's state.
               <EmptyPanel title={t("editor.diff.noRun.title")} body={t("editor.diff.noRun.body")} />
+            ) : report !== null && !report.ok && report.error.status === 404 ? (
+              // A run that has produced no report is not an error, and rendering "Ressource
+              // introuvable" with a correlation id sent the reader hunting for a fault that does
+              // not exist. The run is real — it is named in the address and reads 200 — it simply
+              // has nothing to diff yet, which is what the empty panel says.
+              <EmptyPanel
+                title={t("editor.diff.noReport.title")}
+                body={t("editor.diff.noReport.body")}
+              />
             ) : report !== null && !report.ok ? (
               <ErrorPanel error={report.error} t={t} />
             ) : report !== null ? (

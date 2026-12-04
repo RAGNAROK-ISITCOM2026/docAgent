@@ -337,6 +337,62 @@ _RUN_EVENTS = PostgresErasureSpec(
     needs_subject_erasure=True,
 )
 
+
+def _run_output_spec(policy_id: str, relation: str, alias: str) -> PostgresErasureSpec:
+    """A store a RUN wrote, erased by the document that run was about.
+
+    The three of them — reports, findings, analyses — share one join path and one argument
+    shape, so they share one builder: a difference between them here would be a bug, not a
+    design. The path is `<relation> -> runs -> jobs -> document_id`, the same one
+    `postgres.run_events` and `postgres.agui_event_journal` already take.
+
+    The DELETE is written out even though all three declare `ON DELETE CASCADE` from `runs`.
+    Two reasons, both load-bearing: this store owes its own PROOF, and nothing guarantees the
+    run row goes first — a resumed sweep can reach this store alone and must still be correct.
+
+    SUBJECT scope is refused rather than planned. A claim or a finding is reached through the
+    document it is about; erasing "everything about a person" across these tables needs a
+    subject-to-document mapping this plane does not have, and guessing one would either miss
+    rows or delete another person's. `needs_subject_erasure` records that the gap is known.
+    """
+    return PostgresErasureSpec(
+        policy_id=policy_id,
+        relation=relation,
+        plans={
+            RightsScope.DOCUMENT: ErasurePlan(
+                statements=(
+                    f"""
+                    DELETE FROM {relation} {alias}
+                     USING runs r, jobs j
+                     WHERE {alias}.tenant_id = $1::uuid
+                       AND r.tenant_id = {alias}.tenant_id AND r.run_id = {alias}.run_id
+                       AND j.tenant_id = r.tenant_id AND j.job_id = r.job_id
+                       AND j.document_id = $2
+                    """,
+                ),
+                verifications=(
+                    f"""
+                    SELECT count(*) FROM {relation} {alias}
+                      JOIN runs r ON r.tenant_id = {alias}.tenant_id AND r.run_id = {alias}.run_id
+                      JOIN jobs j ON j.tenant_id = r.tenant_id AND j.job_id = r.job_id
+                     WHERE {alias}.tenant_id = $1::uuid AND j.document_id = $2
+                    """,
+                ),
+            )
+        },
+        refusals={RightsScope.SUBJECT: "scope_not_supported"},
+        needs_subject_erasure=True,
+    )
+
+
+# A report quotes the document, a finding asserts something about it, and a claim repeats what
+# it said. All three go when the document does -- a quote outliving its source is the one
+# erasure outcome that cannot be defended.
+_REPORT_VERSIONS = _run_output_spec("postgres.report_versions", "report_versions", "v")
+_FINDINGS = _run_output_spec("postgres.findings", "findings", "f")
+_RUN_ANALYSES = _run_output_spec("postgres.run_analyses", "run_analyses", "a")
+
+
 _AGUI_JOURNAL = PostgresErasureSpec(
     policy_id="postgres.agui_event_journal",
     relation="agui_event_journal",
@@ -451,6 +507,9 @@ _AUDIT_JOURNAL = PostgresErasureSpec(
 POSTGRES_SPECS: Final[tuple[PostgresErasureSpec, ...]] = (
     _DOCUMENTS,
     _DOCUMENT_VERSIONS,
+    _REPORT_VERSIONS,
+    _FINDINGS,
+    _RUN_ANALYSES,
     _UPLOAD_SESSIONS,
     _RUN_EVENTS,
     _AGUI_JOURNAL,

@@ -2,7 +2,9 @@ import { DocumentText } from "@/components/DocumentText";
 import type { Translate } from "@/lib/i18n/client";
 import type { Direction, Locale } from "@/lib/i18n/config";
 import { formatDateOnly, formatDateTime } from "@/lib/format";
-import type { Claim } from "@/lib/contracts";
+// The shape `GET /documents/{id}/analysis` actually serves. Its nullable `statement`/`value`
+// are document-derived and go through the sanitising renderer, never into markup.
+import type { AnalysisClaim as Claim } from "@/lib/contracts";
 import type { ClaimGroup, CoverageAudit } from "@/lib/analysis/claims";
 
 /**

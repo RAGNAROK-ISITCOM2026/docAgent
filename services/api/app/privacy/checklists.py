@@ -71,6 +71,13 @@ _ACCESS: Final[tuple[tuple[str, StoreAction], ...]] = (
     # in: art. 15(1) covers who accessed the subject's data. Exported as pseudonyms, which is
     # all the journal ever held.
     ("postgres.audit_journal", _NA),
+    # in: a report quotes the subject's document, a finding is an assertion ABOUT them, and a
+    # claim repeats what the document said. Art. 15 reaches inferred and derived data, not only
+    # what was provided — a conclusion drawn about someone is the part they are most likely to
+    # want to see.
+    ("postgres.report_versions", _NA),
+    ("postgres.findings", _NA),
+    ("postgres.run_analyses", _NA),
     # in: the document bytes themselves - the copy the right is actually about.
     ("objects.versity_gw", _NA),
     # in: copies already rendered. The subject is owed the list and the content.
@@ -125,6 +132,10 @@ _PORTABILITY: Final[tuple[tuple[str, StoreAction], ...]] = (
     # out: postgres.run_events - platform-generated counters and codes.
     # out: postgres.agui_event_journal - platform-generated transport events; nothing in it
     #      was provided by the subject.
+    # out: postgres.report_versions, postgres.findings, postgres.run_analyses - DocAgent
+    #      concluded these, the subject did not provide them. Art. 20 excludes derived data for
+    #      the same reason it excludes objects.exports and qdrant.chunks below. They are still
+    #      fully covered by art. 15 access, which is the right that reaches an inference.
     # out: objects.exports - a rendered export is DocAgent's derived output, not provided data.
     # out: qdrant.chunks - embeddings are inferred by the platform, and a vector is not an
     #      interoperable format. Art. 20 excludes derived data.
@@ -170,6 +181,14 @@ _OBJECTION: Final[tuple[tuple[str, StoreAction], ...]] = (
     ("worker.tempfs", _DELETE),
     # in, delete: "no export" has to cover the files already rendered and their links.
     ("objects.exports", _DELETE),
+    # in, delete: DocAgent's conclusions about the subject, and the same reasoning as
+    # objects.exports rather than as postgres.documents. The document is the subject's and is
+    # frozen in place; a report, a finding and a claim are what the processing PRODUCED, so
+    # leaving them is leaving the output of the processing being objected to. A standing
+    # finding also keeps asserting something about the person every time a surface renders it.
+    ("postgres.report_versions", _DELETE),
+    ("postgres.findings", _DELETE),
+    ("postgres.run_analyses", _DELETE),
     # out: postgres.upload_sessions - an incomplete upload is not being processed; it either
     #      completes into postgres.documents, which is covered above, or is purged at 7 days.
     # out: postgres.idempotency_keys - a key starts no processing by itself and expires in 24 h.

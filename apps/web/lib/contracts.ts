@@ -26,6 +26,12 @@ export type DocumentVersion = Schemas["DocumentVersion"];
 // `asDisplayText` and isolates direction. Never interpolate it into markup or a prompt.
 export type DocumentTextPayload = Schemas["DocumentText"];
 export type DocumentTextPage = Schemas["DocumentTextPage"];
+// The analysis envelope `GET /documents/{id}/analysis` returns: the API plane's shape,
+// not the agent's raw AnalyzerOutput. `claims[].statement` is document-derived and
+// UNTRUSTED — render it through DocumentText, never as markup.
+export type Analysis = Schemas["Analysis"];
+export type AnalysisClaim = Schemas["Claim"];
+export type AnalysisCoverage = Schemas["AnalysisCoverage"];
 export type DocumentPage = Schemas["DocumentPage"];
 
 export type JobRequest = Schemas["JobRequest"];
