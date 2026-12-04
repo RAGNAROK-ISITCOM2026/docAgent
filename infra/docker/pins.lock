@@ -21,10 +21,9 @@
 #   - It is not a build result. A resolvable digest only means the build can start. Which
 #     DocAgent images have actually been built, and on what host, is recorded in
 #     infra/docker/README.md -- not here.
-#   - It does not cover the OCR model artefact. `models/ocria-nano-1.sha256` still holds four
-#     zero placeholders and `vendor/models/ocria-nano-1/` does not exist in the tree, so the
-#     `weights` stage of worker-ocr.Dockerfile cannot succeed. That is the intended fail-closed
-#     state -- no verified artefact, no OCR image -- and it is tracked there, not here.
+#   - It does not cover the OCR model artefact. Its digests live in `models/ocria-nano-1.sha256`
+#     (resolved 2026-12-04, provenance in docs/adr/0020) and the files are staged into
+#     `vendor/models/ocria-nano-1/` by the CI build job, not committed.
 #
 # Resolve one pin (does not pull the whole image):
 #   docker buildx imagetools inspect <name>:<tag> --format '{{.Manifest.Digest}}'
@@ -106,8 +105,6 @@ ghcr.io/versity/versitygw:v1.0.7@sha256:dc329d80d397711c060edfe8b6739490054d37ea
 # alloy | local OTLP collector, light collection only
 grafana/alloy:v1.10.0@sha256:1bc130e909116a4bf950eb5187a346007d3b796f96832b529acb14a64e41230f
 
-# tinyauth | forward-auth identity provider, part of the edge-auth unit
-#
 # v3.0.1 -> v3.6.2 is REQUIRED, not an upgrade for its own sake. v3.0.1's forward-auth
 # endpoints answer 200/401 and emit no headers at all:
 #
@@ -129,6 +126,7 @@ grafana/alloy:v1.10.0@sha256:1bc130e909116a4bf950eb5187a346007d3b796f96832b529ac
 # made the container restart-loop on this amd64 host with "the requested image's platform
 # (linux/arm64) does not match". `docker buildx imagetools inspect --format
 # '{{.Manifest.Digest}}'` gives the index digest, which resolves per host.
+# tinyauth | forward-auth identity provider, part of the edge-auth unit
 ghcr.io/steveiliop56/tinyauth:v3.6.2@sha256:6fb523a7bda58f1e6072c3a1c4bc0186ae0c45e79802ca6ac7d21136775807f3
 
 # qdrant | profile `qdrant`, P2 only, off by default
