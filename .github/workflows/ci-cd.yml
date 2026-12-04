@@ -192,8 +192,15 @@ jobs:
               -printf '%h\n' | sed 's|^\./||' | sort -u
           )
           echo "python packages discovered: ${pkgs[*]}"
+          # Every optional extra too (scripts/test-unit.sh asks developers for `uv sync
+          # --all-extras`): without services/api[http] no router test even collects, and mypy
+          # reads fastapi's decorators as untyped.
           for pkg in "${pkgs[@]}"; do
-            uv pip install --python .venv/bin/python -e "$pkg" --quiet
+            extras="$(python3 -c 'import sys, tomllib
+          d = tomllib.load(open(sys.argv[1] + "/pyproject.toml", "rb"))
+          print(",".join(sorted(d.get("project", {}).get("optional-dependencies", {}))))' "$pkg")"
+            spec="$pkg"; [[ -n "$extras" ]] && spec="${pkg}[${extras}]"
+            uv pip install --python .venv/bin/python -e "$spec" --quiet
           done
           # ruff and mypy are the gates lint.sh and typecheck.sh delegate to; pytest-cov and
           # coverage are what makes the coverage floor measurable. Without them those scripts
