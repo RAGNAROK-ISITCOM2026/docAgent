@@ -6,6 +6,9 @@
   "engines": {
     "node": "22.12.0"
   },
+  "overrides": {
+    "postcss": "8.5.33"
+  },
   "scripts": {
     "build": "bun x --cwd apps/web next build",
     "dev": "test -f infra/env/web.env || { echo 'infra/env/web.env missing (gitignored) -- regenerate it before starting web.' >&2; exit 1; }; set -a && . infra/env/web.env && set +a && cd apps/web && bun x next dev -p 3200",
