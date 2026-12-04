@@ -19,7 +19,11 @@ Purpose:
   blocks, every branch of `resolve_basis` still applies, and the only new capability is that a
   tenant can now *record* a basis and have it honoured.
 
-Shape:
+Tables and columns:
+  New table `legal_basis_per_document_type`: `tenant_id`, `document_type`, `basis_ref`, `basis`,
+  `purposes`, `registered_at`, `registered_by_user_id`, `consent_proof_ref`, `art14_notice_ref`,
+  `withdrawn_at`; index `legal_basis_active_idx`. No existing table is altered.
+
   Keyed `(tenant_id, document_type, basis_ref)`, matching `InMemoryLegalBasisRegistry`'s dict key
   exactly, so the two adapters cannot disagree about identity. `basis_ref` is an opaque handle
   quoted by the uploader; it is meaningless outside its tenant, which is why it is not unique on
@@ -32,11 +36,11 @@ Shape:
   `LegalBasisEntry.__post_init__` refuses to construct in Python and so must be unbuildable here
   too.
 
-  No personal data: a document-type code, an opaque reference, an art. 6 code, purpose codes, and
-  references to records held elsewhere. `consent_proof_ref` points AT a consent record; it is
-  never the consent text and never the subject. Nothing here is a retention or erasure subject,
-  because nothing here is about a person - the register outlives the documents it governed, and
-  must, since an erasure has to remain explainable afterwards.
+  The register itself is about no data subject: a document-type code, an opaque reference, an
+  art. 6 code, purpose codes, and references to records held elsewhere. `consent_proof_ref`
+  points AT a consent record; it is never the consent text and never the subject. The register
+  outlives the documents it governed, and must, since an erasure has to remain explainable
+  afterwards. The one exception is `registered_by_user_id` - see Personal data below.
 
 Fail-closed properties this preserves:
   - An absent row is a block, not a default-allow: the adapter returns None and `resolve_basis`
@@ -48,6 +52,30 @@ Fail-closed properties this preserves:
   - `consent_needs_proof` is a CHECK, not a convention. Consent that cannot be proven is not
     consent (art. 7(1)); the Python dataclass already refuses it, and a database that accepted it
     would make the two disagree about what is storable.
+
+Personal data:
+  YES, one column: `registered_by_user_id` is pseudonymous - it names the human who recorded the
+  basis. Every other column is tenant configuration or a pointer, as described above.
+
+Retention:
+  Register rows: legal_obligation, life of the tenant + 36 months, clock `tenants.closed_at`,
+  then delete - by the `ON DELETE CASCADE` from `tenants` when that row is removed. Same rule as
+  `provider_activations`: the record of why processing was lawful must outlive the processing.
+  `registered_by_user_id`: with the user, clock `users.erased_at`, then anonymise.
+
+Erasure:
+  A subject request sets `registered_by_user_id` to NULL; the row itself is not erased, because
+  deleting it would make the basis an erased document was processed under unanswerable. Rows in
+  `db/schema/retention.md` and `db/schema/erasure.md`, with the verification query.
+
+Tenant isolation:
+  `tenant_id` leads the primary key, references `tenants`, and the table is under tenant RLS
+  (`enable_tenant_rls`). `basis_ref` is unique only within its tenant, so a reference quoted from
+  another tenant resolves to nothing.
+
+Expand/contract phase:
+  Expand only. A new table; nothing existing is altered or read differently, and the gate already
+  treats an absent row as a refusal.
 
 Rollback plan:
   Reversible. downgrade() drops the table, after which every upload returns `corpus_blocked /
