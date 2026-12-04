@@ -11,7 +11,13 @@ import { i18n } from "@/lib/i18n";
 import { directionOf } from "@/lib/i18n/config";
 import { asMessageKey } from "@/lib/sanitize";
 import { formatDateTime, formatInteger, shortHash } from "@/lib/format";
-import type { Document, DocumentVersion, Report, Run } from "@/lib/contracts";
+import type {
+  Document,
+  DocumentTextPayload,
+  DocumentVersion,
+  Report,
+  Run,
+} from "@/lib/contracts";
 
 export const dynamic = "force-dynamic";
 
@@ -62,6 +68,20 @@ export default async function DocumentPage({
   const quarantined = data.state === "quarantined" || data.state === "scanning";
   const dir = directionOf(locale);
   const sections = report?.ok ? report.data.sections : [];
+
+  // The extracted text of the newest version. Fetched after the document read rather than
+  // beside it: the text route is only meaningful once the document is readable, and a
+  // quarantined document must not have its bytes requested at all. A 404 here is the honest
+  // "accepted but not yet extracted" answer, so it renders the waiting line, not an error.
+  const newest = versions.ok ? (versions.data[0] ?? null) : null;
+  const extracted =
+    newest === null || quarantined
+      ? null
+      : await read<DocumentTextPayload>(
+          session,
+          `${path}/versions/${encodeURIComponent(newest.version_id)}/text`,
+        );
+  const extractedPages = extracted?.ok ? extracted.data.pages : [];
 
   return (
     <div className="stack">
@@ -124,7 +144,35 @@ export default async function DocumentPage({
               ) : null}
             </div>
 
-            {sections.length === 0 ? (
+            {/* The document itself, before anything an agent said about it. Each block is
+                untrusted content and goes through the one sanitizing renderer, carrying its
+                own language so a bilingual page keeps per-block direction. */}
+            {extractedPages.map((page) => (
+              <section className="paper-section" key={`page-${page.page_number}`}>
+                <div className="paper-body">
+                  {page.needs_review ? (
+                    <p className="notice">{t("workspace.list.needsReview")}</p>
+                  ) : null}
+                  {page.blocks.map((block) => (
+                    <DocumentText
+                      key={block.block_id}
+                      value={block.text}
+                      language={block.language ?? null}
+                      fallbackDir={dir}
+                      blockId={block.block_id}
+                      pageNumber={page.page_number}
+                    />
+                  ))}
+                </div>
+                <div className="apparatus">
+                  <span className="apparatus-ref" aria-hidden="true">
+                    p.{page.page_number}
+                  </span>
+                </div>
+              </section>
+            ))}
+
+            {extractedPages.length === 0 && sections.length === 0 ? (
               <p className="muted">{t("reader.extract.empty")}</p>
             ) : (
               sections.map((section, index) => {

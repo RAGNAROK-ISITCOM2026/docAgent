@@ -120,6 +120,24 @@ class AntivirusUnavailable(ApiError):
     retryable = True
 
 
+class StorageUnavailable(ApiError):
+    """The uploaded bytes could not be written to the object gateway, so there is no document.
+
+    Fail closed in the strongest sense available on this route: nothing is recorded. A document
+    row whose bytes were never stored is worse than a refused upload, because the row claims a
+    state and the OCR job that follows it reads an object that does not exist.
+
+    One client-facing code covers an unreachable gateway, a 5xx and a 403. The client cannot act
+    on the difference — all three mean "retry" — while the operator distinction (a credential or
+    a region, versus an outage) is carried by `document.upload.storage_refused` in the log, which
+    names the environment **variables** and never their values.
+    """
+
+    code = "storage_unavailable"
+    http_status = 503
+    retryable = True
+
+
 class ProviderNotActivated(ApiError):
     code = "provider_not_activated"
     http_status = 409
@@ -262,6 +280,7 @@ __all__ = [
     "QuotaExceeded",
     "ReviewRequired",
     "RunClaimHeld",
+    "StorageUnavailable",
     "UnsupportedMediaType",
     "ValidationFailed",
     "error_envelope",

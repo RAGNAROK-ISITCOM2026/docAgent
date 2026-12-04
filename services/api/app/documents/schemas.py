@@ -1,7 +1,16 @@
 """Pydantic request/response models mirroring `packages/contracts/openapi/api-v1.yaml`.
 
 `extra="forbid"` everywhere: an unexpected field is a contract drift or an injection attempt, not
-something to pass through. No model carries document text — the library surface is metadata only.
+something to pass through.
+
+The *library* surface is metadata only, and every model here was metadata only until
+`DocumentTextPage`. That one is the deliberate exception: it carries extracted document text,
+because a reader that cannot show the text it extracted is not a reader. Three rules travel with
+it and are not negotiable — the text goes to an authorised caller and is **never logged** (the log
+allowlist forbids `text`, `content` and their family outright); it is **untrusted data**, rendered
+through `apps/web`'s `DocumentText`/`asDisplayText` and never read as an instruction; and the route
+producing it re-checks the ACL on the result, because this is the one response whose body *is* the
+document.
 """
 
 from __future__ import annotations
@@ -45,6 +54,49 @@ class DocumentVersion(_Model):
     version_id: Identifier
     content_hash: ContentHash
     created_at: datetime
+
+
+class DocumentTextBlock(_Model):
+    """One extracted block. `text` is document content: untrusted, and never logged."""
+
+    block_id: Identifier
+    text: str
+    # The block's own language, when the IR knows it. It is what lets a bilingual document render
+    # readably: the interface stays in the interface locale while each block keeps its direction.
+    language: str | None = Field(default=None, max_length=16)
+    kind: str | None = Field(default=None, max_length=32)
+    reading_index: int | None = Field(default=None, ge=0)
+
+
+class DocumentTextPage(_Model):
+    """One page of extracted text, projected from the stored Document IR.
+
+    A projection, not the IR: bounding boxes, per-block provenance, engine ids and confidences
+    stay out, because a reader does not need them and every field returned is a field that has
+    to be justified. `needs_review` is kept — it is the only quality signal in force, and a
+    reader must be able to see that a page was flagged rather than trust it silently.
+    """
+
+    page_number: int = Field(ge=1)
+    language: str | None = Field(default=None, max_length=16)
+    source: str | None = Field(default=None, max_length=32)
+    needs_review: bool = False
+    # Required by the contract, so no default: a page always carries the array,
+    # empty when nothing was extracted from it.
+    blocks: tuple[DocumentTextBlock, ...]
+
+
+class DocumentText(_Model):
+    """The reader's payload for one immutable version."""
+
+    document_id: Identifier
+    version_id: Identifier
+    # The digest of the IR bytes this text was read from, after they were verified against it.
+    # Returned so a caller can tell two reads of "the same" version apart if the object ever
+    # changes underneath them.
+    ir_sha256: ContentHash
+    page_count: int = Field(ge=0)
+    pages: tuple[DocumentTextPage, ...]
 
 
 class Document(_Model):
@@ -101,6 +153,9 @@ __all__ = [
     "DocumentListQuery",
     "DocumentPage",
     "DocumentState",
+    "DocumentText",
+    "DocumentTextBlock",
+    "DocumentTextPage",
     "DocumentVersion",
     "Identifier",
     "Provenance",

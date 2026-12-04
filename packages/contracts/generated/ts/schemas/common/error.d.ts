@@ -43,6 +43,7 @@ export interface ErrorEnvelope {
     | "conflict"
     | "review_required"
     | "erasure_incomplete"
+    | "storage_unavailable"
     | "internal_error";
   /**
    * Client-safe summary. Never echoes submitted content.

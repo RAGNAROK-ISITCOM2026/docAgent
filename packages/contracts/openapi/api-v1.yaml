@@ -117,6 +117,26 @@ paths:
         "200": { description: Versions, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/DocumentVersion" } } } } }
         "404": { $ref: "#/components/responses/Error" }
 
+  /documents/{document_id}/versions/{version_id}/text:
+    parameters:
+      - { $ref: "#/components/parameters/DocumentId" }
+      - { name: version_id, in: path, required: true, schema: { type: string, maxLength: 64 } }
+    get:
+      tags: [documents]
+      summary: Extracted text of one version
+      description: |
+        The text `worker-ocr` extracted, projected from the stored Document IR.
+
+        **The body is document content.** It is returned only to a caller the ACL admits, it is
+        never logged, and it is **untrusted data**: a client renders it as text, never as markup
+        and never as an instruction. A document that is accepted but not yet extracted has no
+        text and answers 404 — an honest answer rather than an error.
+      responses:
+        "200": { description: Extracted text, content: { application/json: { schema: { $ref: "#/components/schemas/DocumentText" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
   /jobs:
     post:
       tags: [jobs]
@@ -436,6 +456,46 @@ components:
         version_id:   { type: string }
         content_hash: { type: string, pattern: "^sha256:[0-9a-f]{64}$" }
         created_at:   { type: string, format: date-time }
+
+    DocumentTextBlock:
+      type: object
+      additionalProperties: false
+      required: [block_id, text]
+      properties:
+        block_id: { type: string, maxLength: 64 }
+        text:
+          type: string
+          description: >-
+            Extracted document content. UNTRUSTED: render as text, never as markup and never as
+            an instruction. Never log it, and never place it in a prompt as a directive.
+        language: { type: [string, "null"], maxLength: 16, description: "The block's own language, so a bilingual document keeps per-block direction." }
+        kind: { type: [string, "null"], maxLength: 32 }
+        reading_index: { type: [integer, "null"], minimum: 0 }
+
+    DocumentTextPage:
+      type: object
+      additionalProperties: false
+      required: [page_number, blocks]
+      properties:
+        page_number: { type: integer, minimum: 1 }
+        language: { type: [string, "null"], maxLength: 16 }
+        source: { type: [string, "null"], maxLength: 32, description: "native_text_layer or ocr - how this page's text was obtained." }
+        needs_review: { type: boolean, default: false, description: "The only quality signal in force. A reader must see that a page was flagged." }
+        blocks: { type: array, items: { $ref: "#/components/schemas/DocumentTextBlock" } }
+
+    DocumentText:
+      type: object
+      additionalProperties: false
+      required: [document_id, version_id, ir_sha256, page_count, pages]
+      properties:
+        document_id: { type: string, maxLength: 64 }
+        version_id:  { type: string, maxLength: 64 }
+        ir_sha256:
+          type: string
+          pattern: "^sha256:[0-9a-f]{64}$"
+          description: Digest of the Document IR these pages were read from, verified against the bytes received.
+        page_count:  { type: integer, minimum: 0 }
+        pages: { type: array, items: { $ref: "#/components/schemas/DocumentTextPage" } }
 
     DocumentPage:
       type: object

@@ -22,6 +22,7 @@ request that arrived through the edge from satisfying the internal peer check.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -163,6 +164,33 @@ class FakeCorpusDocumentTypes:
         )[:limit]
 
 
+class FakeQuarantineWriter:
+    """Records the deposit instead of PUTting it, and refuses the same things the adapter does.
+
+    Not a no-op: `wire()` builds the real `S3QuarantineWriter` only when the S3 variables are
+    set, so without this the upload route refuses every call with `storage_unavailable` and the
+    transport suite would stop exercising the accept path while still passing -- its one
+    assertion is `!= 500`. The tenant prefix is asserted here because that is the invariant the
+    route depends on and it costs one line to keep honest.
+    """
+
+    def __init__(self) -> None:
+        self.written: list[tuple[str, int, str, str]] = []
+
+    async def store_original(
+        self,
+        object_ref: str,
+        data: bytes,
+        *,
+        tenant_id: str,
+        media_type: str,
+        sensitivity: str,
+    ) -> str:
+        assert object_ref.split("/")[0] == tenant_id, "the deposit key must be tenant-prefixed"
+        self.written.append((object_ref, len(data), media_type, sensitivity))
+        return f"sha256:{hashlib.sha256(data).hexdigest()}"
+
+
 class FakePool:
     """Enough asyncpg surface for `wire()` to build. No query from a route reaches it.
 
@@ -251,6 +279,8 @@ def attach_adapters(app: FastAPI, settings: Settings) -> None:
         {"user-1": (TENANT_A,), "user-b": (TENANT_B,), "user-multi": (TENANT_A, TENANT_B)}
     )
     app.state.corpus_document_types = FakeCorpusDocumentTypes()
+    # Substituted for the same reason as the pool: the real writer needs a gateway.
+    app.state.quarantine_writer = FakeQuarantineWriter()
     # `wire()` registers `PostgresRunAccess`, which runs the `runs -> jobs -> documents` join.
     # Substituted with the in-memory provider from the same module rather than a bespoke fake, so
     # an unseeded run still answers 404 and a seeded one is readable -- which is what the

@@ -118,11 +118,13 @@ from pathlib import Path
 from typing import Any, Final
 
 from docagent_shared import Role, Sensitivity, TenantIsolationError
+from docagent_shared.objectstore import S3Config, missing_storage_env
 
 from .core.identity import TrustedProxies
 from .core.logging import StructuredLogger
 from .core.settings import Settings
 from .documents.antivirus import ClamdScanner
+from .documents.objectstore import S3QuarantineWriter
 from .documents.schemas import Document, DocumentState
 from .documents.service import DocumentRow, NewDocument
 from .documents.versions import HASH_PREFIX as _HASH_PREFIX, VersionRecord
@@ -589,8 +591,12 @@ class InMemoryDocumentRepository:
         state: DocumentState,
         page_count: int | None,
         ir_object_ref: str | None,
+        ir_sha256: str | None = None,
         error_code: str | None,
     ) -> None:
+        # `ir_sha256` is accepted and ignored: this stand-in holds no version rows, so it has no
+        # `document_versions_ready_needs_ir` to satisfy. Present so the port is one shape.
+        del ir_sha256
         # `version_id` scopes the version row, not the document row, so it is dropped here.
         document_filters = {k: v for k, v in filters.items() if k != "version_id"}
         for index, (keys, row) in enumerate(self._rows):
@@ -1268,6 +1274,164 @@ def resource_state_of(row: Mapping[str, Any]) -> ResourceState:
     return ResourceState.ACCEPTED
 
 
+_INSERT_RUN: Final = """
+    INSERT INTO runs (tenant_id, run_id, job_id, attempt, state, worker_kind, review_required)
+         VALUES ($1::uuid, $2, $3, $4, $5, $6, $7)
+    ON CONFLICT (tenant_id, job_id, attempt) DO NOTHING
+      RETURNING tenant_id::text AS tenant_id
+"""
+
+_GET_RUN: Final = """
+    SELECT tenant_id::text AS tenant_id,
+           run_id, state, structure_id, template_id, tool_calls_used, review_required
+      FROM runs
+     WHERE tenant_id = $1::uuid AND run_id = $2
+"""
+
+_RECORD_RUN_STATE: Final = """
+    UPDATE runs
+       SET state = $3,
+           -- A terminal state ends the run, so the clock stops with it rather than in a second
+           -- statement that could be skipped. `completed`/`failed`/`cancelled` are terminal;
+           -- `awaiting_review` is NOT -- the run is still open, waiting on a person.
+           finished_at = CASE WHEN $3 IN ('completed', 'failed', 'cancelled')
+                              THEN now() ELSE finished_at END,
+           -- `runs_failure_has_code` requires a code on a failure. The API records the state
+           -- transition and does not invent a cause, so a bare failure carries the one honest
+           -- code available: that the run failed without the worker saying why.
+           error_code = CASE WHEN $3 = 'failed' AND error_code IS NULL
+                             THEN 'run_failed_without_report' ELSE error_code END
+     WHERE tenant_id = $1::uuid AND run_id = $2
+ RETURNING tenant_id::text AS tenant_id,
+           run_id, state, structure_id, template_id, tool_calls_used, review_required
+"""
+
+_RECORD_RUN_REVIEW: Final = """
+    UPDATE runs
+       SET review_decision = $3,
+           review_reason_key = $4,
+           review_note = $5,
+           reviewed_at = now(),
+           reviewed_by = $6,
+           -- The decision closes the gate: `runs_awaiting_review_has_no_verdict` forbids a
+           -- verdict while the run still reads `awaiting_review`, so the two move together.
+           review_required = false,
+           state = CASE WHEN $3 = 'approve' THEN 'completed' ELSE 'failed' END,
+           finished_at = now(),
+           error_code = CASE WHEN $3 = 'approve' THEN error_code
+                             ELSE COALESCE(error_code, 'review_rejected') END
+     WHERE tenant_id = $1::uuid AND run_id = $2
+ RETURNING tenant_id::text AS tenant_id,
+           run_id, state, structure_id, template_id, tool_calls_used, review_required
+"""
+
+
+def _as_run(row: Mapping[str, Any]) -> Run:
+    return Run(
+        run_id=row["run_id"],
+        state=RunState(row["state"]),
+        structure_id=row["structure_id"],
+        template_id=row["template_id"],
+        tool_calls_used=int(row["tool_calls_used"] or 0),
+        review_required=bool(row["review_required"]),
+    )
+
+
+class PostgresRunRepository:
+    """`realtime.execution.RunRepository` against the `runs` table.
+
+    Replaces `InMemoryRunRepository`, which was provisional because "`runs` has no column for a
+    review". Migration `0017` added them, and the consequence of the gap is what makes this
+    worth stating plainly: **no run row was ever written**, so `GET /api/v1/runs/{run_id}`
+    answered 404 for a run id the API had minted one request earlier. The run page, the review
+    queue and the decision journal were all blocked behind that single absence.
+
+    Every statement binds `tenant_id` and every result is re-checked through `_recheck`, like
+    the other repositories here: a run is readable only inside the tenant that owns it.
+    """
+
+    __slots__ = ("_pool",)
+
+    def __init__(self, pool: Any) -> None:
+        self._pool = pool
+
+    async def insert(
+        self,
+        *,
+        tenant_id: str,
+        run_id: str,
+        job_id: str,
+        attempt: int = 1,
+        state: RunState = RunState.ACCEPTED,
+        # `runs_worker_kind_known` vocabulary, NOT the job kind: the column names the unit
+        # that executes the run, and "agent" (a JobKind) is refused by the constraint.
+        worker_kind: str = "worker_agent",
+        review_required: bool = False,
+    ) -> None:
+        """Record the run at creation, before its job is published.
+
+        `ON CONFLICT DO NOTHING` on `(tenant_id, job_id, attempt)`: a retried create must not
+        mint a second run for one job. The insert is deliberately first -- an accepted run with
+        no job is visible and honest, while a published job with no run is the defect above.
+        """
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            rows = await connection.fetch(
+                _INSERT_RUN,
+                tenant_id,
+                run_id,
+                job_id,
+                attempt,
+                state.value,
+                worker_kind,
+                review_required,
+            )
+        _recheck(tenant_id, rows)
+
+    async def get(self, *, filters: Mapping[str, Any]) -> Run | None:
+        tenant_id = _scoped_tenant(filters)
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            rows = await connection.fetch(_GET_RUN, tenant_id, str(filters.get("run_id", "")))
+        _recheck(tenant_id, rows)
+        return _as_run(rows[0]) if rows else None
+
+    async def record_state(self, *, filters: Mapping[str, Any], state: RunState) -> Run | None:
+        tenant_id = _scoped_tenant(filters)
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            rows = await connection.fetch(
+                _RECORD_RUN_STATE, tenant_id, str(filters.get("run_id", "")), state.value
+            )
+        _recheck(tenant_id, rows)
+        return _as_run(rows[0]) if rows else None
+
+    async def record_review(
+        self,
+        *,
+        filters: Mapping[str, Any],
+        decision: str,
+        reason_key: str | None,
+        note: str | None,
+        reviewed_by: str | None = None,
+    ) -> Run | None:
+        """Record one human decision. The note is STORED and never logged.
+
+        `runs_review_is_complete` requires the key, the time and the reviewer together, so a
+        decision missing any of them is refused by the database rather than half-written.
+        """
+        tenant_id = _scoped_tenant(filters)
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            rows = await connection.fetch(
+                _RECORD_RUN_REVIEW,
+                tenant_id,
+                str(filters.get("run_id", "")),
+                decision,
+                reason_key,
+                note,
+                reviewed_by or str(filters.get("user_id") or "unknown"),
+            )
+        _recheck(tenant_id, rows)
+        return _as_run(rows[0]) if rows else None
+
+
 class PostgresRunAccess:
     """`run_access_provider` over `runs -> jobs -> documents`, with `document_acl` alongside.
 
@@ -1668,6 +1832,10 @@ _LIST_VERSIONS: Final = """
            -- through the database silently change the value's shape.
            'sha256:' || encode(v.content_sha256, 'hex')  AS content_hash,
            v.created_at                              AS created_at,
+           v.ir_storage_key                          AS ir_object_ref,
+           -- Re-prefixed exactly like content_hash above, and for the same reason.
+           CASE WHEN v.ir_sha256 IS NULL THEN NULL
+                ELSE 'sha256:' || encode(v.ir_sha256, 'hex') END AS ir_sha256,
            (SELECT p.version_id FROM document_versions p
              WHERE p.tenant_id = v.tenant_id
                AND p.document_id = v.document_id
@@ -1689,21 +1857,50 @@ _RECORD_OCR_DOCUMENT: Final = """
  RETURNING tenant_id::text AS tenant_id
 """
 
-# Only a failure moves `status`. A success cannot: `document_versions_ready_needs_ir` requires
-# `ir_storage_key` AND `ir_sha256` for 'ready', and `DocumentRepository.record_ocr` is handed the
-# IR's object reference but never its hash -- so there is no honest way to mark the version ready
-# from here. The IR reference is still recorded. Reported rather than worked around: writing a
-# zero hash, or relaxing the CHECK, would both turn a missing input into a false claim of
-# integrity. Reads drive off `documents.lifecycle_state`, which is updated above.
+# A success can now reach 'ready', because the missing input arrived: the worker always computed
+# the digest of the IR bytes it wrote, `OcrResult` simply forbade the field and the API threw it
+# away. `document_versions_ready_needs_ir` requires `ir_storage_key` AND `ir_sha256` for 'ready',
+# and both are bound here.
+#
+# The promotion is still CONDITIONAL on having them, which is the part that must not be lost: a
+# result with no digest leaves `status` alone rather than claiming readability, so the CHECK is
+# satisfied by evidence and never by a zero hash or a relaxed constraint. A failure still wins
+# over a success -- `error_code` is tested first -- and reads continue to drive off
+# `documents.lifecycle_state`.
 _RECORD_OCR_VERSION: Final = """
     UPDATE document_versions
-       SET status = CASE WHEN $5::text IS NOT NULL THEN 'ocr_failed' ELSE status END,
+       SET status = CASE
+                      WHEN $5::text IS NOT NULL THEN 'ocr_failed'
+                      WHEN COALESCE($6, ir_storage_key) IS NOT NULL
+                       AND COALESCE($7::bytea, ir_sha256) IS NOT NULL THEN 'ready'
+                      ELSE status
+                    END,
            page_count = COALESCE($4, page_count),
-           ir_storage_key = COALESCE($6, ir_storage_key)
+           ir_storage_key = COALESCE($6, ir_storage_key),
+           ir_sha256 = COALESCE($7::bytea, ir_sha256)
      WHERE tenant_id = $1::uuid
        AND document_id = $2
        AND ($3::text IS NULL OR version_id = $3)
 """
+
+
+def _ir_digest_bytes(ir_sha256: str | None) -> bytes | None:
+    """`sha256:<64 hex>` -> the 32 raw bytes the column holds, or None.
+
+    `document_versions_ir_sha256_length` requires exactly 32 octets, so a malformed value is
+    returned as None rather than padded or truncated: the version then stays un-promoted, which
+    is the fail-closed reading. `OcrResult.ir_sha256` already constrains the shape, so this is
+    the second check, not the first.
+    """
+    if not ir_sha256:
+        return None
+    _, _, hex_digest = ir_sha256.partition("sha256:")
+    if len(hex_digest) != 64:
+        return None
+    try:
+        return bytes.fromhex(hex_digest)
+    except ValueError:
+        return None
 
 
 def _as_document_row(row: Mapping[str, Any]) -> DocumentRow:
@@ -1850,6 +2047,7 @@ class PostgresDocumentRepository:
         state: DocumentState,
         page_count: int | None,
         ir_object_ref: str | None,
+        ir_sha256: str | None = None,
         error_code: str | None,
     ) -> None:
         tenant_id = _scoped_tenant(filters)
@@ -1868,6 +2066,7 @@ class PostgresDocumentRepository:
                 page_count,
                 error_code,
                 ir_object_ref,
+                _ir_digest_bytes(ir_sha256),
             )
 
     async def get(self, *, filters: Mapping[str, Any]) -> DocumentRow | None:
@@ -1923,6 +2122,8 @@ class PostgresDocumentRepository:
                 content_hash=row["content_hash"],
                 created_at=row["created_at"],
                 supersedes=row["supersedes"],
+                ir_object_ref=row["ir_object_ref"],
+                ir_sha256=row["ir_sha256"],
             )
             for row in rows
         ]
@@ -2613,6 +2814,24 @@ async def wire(app: Any, settings: Settings) -> None:
     )
     if settings.antivirus_host is None:
         _log.error("composition.no_scanner", reason_code="antivirus_unavailable")
+    # The deposit's write path. `None` is NOT a configuration here, unlike the scanner: an upload
+    # with nowhere to put the bytes is refused, because a document row whose object was never
+    # written is one every downstream reader trusts and nothing can satisfy. Registered
+    # `provisional` when absent so `refuse_if_provisional` names it at boot in production,
+    # instead of letting the first upload discover it.
+    storage_config = S3Config.from_env()
+    wiring.register(
+        "quarantine_writer",
+        S3QuarantineWriter(storage_config) if storage_config is not None else None,
+        provisional=storage_config is None,
+    )
+    if storage_config is None:
+        # Variable NAMES only -- never a value, never the endpoint, never a bucket.
+        _log.error(
+            "composition.no_object_storage",
+            reason_code="storage_unavailable",
+            env_var=list(missing_storage_env()),
+        )
     # The internal-surface peer set, read by `internal_v1._principal`. Absent when unconfigured,
     # which makes `internal_principal` refuse the whole surface.
     app.state.internal_proxies = (
@@ -2670,7 +2889,16 @@ async def wire(app: Any, settings: Settings) -> None:
         PostgresIdempotencyStore(pool) if sql else InMemoryIdempotencyStore(),
         provisional=not sql,
     )
-    wiring.register("run_repository", InMemoryRunRepository(), provisional=True)
+    # REAL as of `0017_run_projection_and_review`. The in-memory stand-in was provisional
+    # because `runs` had no review columns; it now has them, and the gap it left was not
+    # cosmetic: no run row was written at all, so every `GET /runs/{run_id}` answered 404 one
+    # request after the API minted that very id. The stand-in stays in the module for the
+    # suites that run without a server.
+    wiring.register(
+        "run_repository",
+        PostgresRunRepository(pool) if sql else InMemoryRunRepository(),
+        provisional=not sql,
+    )
     # REAL: the `runs -> jobs -> documents` join, with `document_acl` beside it. Its absence
     # refused every subscribe, so the whole realtime surface authorised through a tuple that was
     # always empty. `default_run_access` stays in the module for a stack with no database.

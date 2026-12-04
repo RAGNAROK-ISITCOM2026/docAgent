@@ -22,6 +22,10 @@ export type DocumentState = Schemas["DocumentState"];
 export type DocumentAccepted = Schemas["DocumentAccepted"];
 export type Document = Schemas["Document"];
 export type DocumentVersion = Schemas["DocumentVersion"];
+// Extracted document content. UNTRUSTED: render only through `DocumentText`, which runs
+// `asDisplayText` and isolates direction. Never interpolate it into markup or a prompt.
+export type DocumentTextPayload = Schemas["DocumentText"];
+export type DocumentTextPage = Schemas["DocumentTextPage"];
 export type DocumentPage = Schemas["DocumentPage"];
 
 export type JobRequest = Schemas["JobRequest"];
@@ -285,6 +289,7 @@ export const ERROR_CODE_VALUES = [
   "conflict",
   "review_required",
   "erasure_incomplete",
+  "storage_unavailable",
   "internal_error",
 ] as const;
 

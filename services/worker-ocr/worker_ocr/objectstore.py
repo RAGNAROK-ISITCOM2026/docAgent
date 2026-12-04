@@ -8,50 +8,46 @@ path addresses an object that does not exist. No branch lets a caller's ref deci
 Reads go to the quarantine bucket, writes to the documents bucket — the worker-ocr storage
 identity holds exactly those two grants and no general storage credential.
 
-SigV4 is implemented here rather than pulled in with an SDK: the signing is ~40 lines of hmac,
-and an SDK would hold megabytes of service metadata in the RSS of a 1536m container for three
-operations (vps-budget: measure before adding a dependency that holds memory). The credential is
-read once into the configuration and never logged, never placed in a URL, never in an error.
+SigV4 is hand-rolled rather than pulled in with an SDK: the signing is ~40 lines of hmac, and an
+SDK would hold megabytes of service metadata in the RSS of a 1536m container for three operations
+(vps-budget: measure before adding a dependency that holds memory). It lives in
+`docagent_shared.objectstore` rather than here because the API signs against the same gateway to
+deposit the bytes this worker reads back, and a second copy of the signing drifts — the region is
+the worked example, since it is scoped into the signature and a mismatch refuses *every* request.
+The names it owns are re-exported below, so this module stays this worker's single storage import.
+
+The credential is read once into the configuration and never logged, never placed in a URL, never
+in an error.
 """
 
 from __future__ import annotations
 
-import datetime as dt
 import hashlib
-import hmac
 import json
-import os
 from collections.abc import Mapping
-from dataclasses import dataclass
-from typing import Any, Self
-from urllib.parse import quote
+from typing import Any
 
 from docagent_shared.ids import TenantId
+from docagent_shared.objectstore import (
+    ACCESS_KEY_ENV,
+    DEFAULT_REGION,
+    DEFAULT_TIMEOUT_SECONDS,
+    DOCUMENTS_BUCKET_ENV,
+    EMPTY_SHA256,
+    ENDPOINT_ENV,
+    QUARANTINE_BUCKET_ENV,
+    REGION_ENV,
+    REQUIRED_ENV,
+    SECRET_KEY_ENV,
+    TIMEOUT_ENV,
+    S3Config,
+    missing_storage_env,
+    sigv4_headers,
+    uri_encode,
+)
 
 from .errors import OcrWorkerError
 from .ports import ObjectHead, StoredObject
-
-ENDPOINT_ENV = "S3_ENDPOINT"
-REGION_ENV = "S3_REGION"
-QUARANTINE_BUCKET_ENV = "S3_BUCKET_QUARANTINE"
-DOCUMENTS_BUCKET_ENV = "S3_BUCKET_DOCUMENTS"
-ACCESS_KEY_ENV = "S3_ACCESS_KEY_ID"
-SECRET_KEY_ENV = "S3_SECRET_ACCESS_KEY"
-TIMEOUT_ENV = "S3_TIMEOUT_SECONDS"
-
-REQUIRED_ENV = (
-    ENDPOINT_ENV,
-    QUARANTINE_BUCKET_ENV,
-    DOCUMENTS_BUCKET_ENV,
-    ACCESS_KEY_ENV,
-    SECRET_KEY_ENV,
-)
-
-DEFAULT_REGION = "us-east-1"
-DEFAULT_TIMEOUT_SECONDS = 60.0
-_ALGORITHM = "AWS4-HMAC-SHA256"
-_SERVICE = "s3"
-_EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
 
 # Metadata the API records on the quarantine object. An absent value is never guessed: an absent
 # sensitivity resolves to Sensitive in `validation`, which is the fail-closed side.
@@ -65,60 +61,26 @@ class StorageUnavailableError(OcrWorkerError):
     code = "storage_unavailable"
 
 
+class StorageAccessDeniedError(OcrWorkerError):
+    """The gateway authorised nothing: 403.
+
+    Separate from `StorageKeyRefusedError` because a 403 is a fact about *this deployment*, not
+    about the document. Both used to map to `storage_key_refused`, and the consequence was
+    concrete: `S3_REGION` was unset, so every request was signed for `us-east-1` against a
+    gateway configured for `local`; the gateway answered `SignatureDoesNotMatch` with a 403; and
+    each job was reported as a key refusal — a non-retryable verdict — and dropped. A one-line
+    configuration fault presented as a verdict about the deposit.
+
+    Retryable on purpose, and not because a retry fixes a signature: the credential or the region
+    is corrected by an operator, and the alternative is discarding the job in the meantime. The
+    DLQ and `RABBITMQ_MAX_QUEUE_LENGTH` bound the retry; losing the document is unbounded.
+    """
+
+    code = "storage_access_denied"
+
+
 class StorageKeyRefusedError(OcrWorkerError):
     code = "storage_key_refused"
-
-
-@dataclass(frozen=True, slots=True)
-class S3Config:
-    """Endpoint and grants. `secret_access_key` lives here and nowhere else; this class has no
-    field in `log_fields` that could carry it."""
-
-    endpoint: str
-    quarantine_bucket: str
-    documents_bucket: str
-    access_key_id: str
-    secret_access_key: str
-    region: str = DEFAULT_REGION
-    timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
-
-    @classmethod
-    def from_env(cls, env: Mapping[str, str] | None = None) -> Self | None:
-        """Build a configuration, or return None when any required grant is absent.
-
-        None means "no storage adapter", which the composition root turns into a startup
-        refusal. It never means "run without storage".
-        """
-        environ = os.environ if env is None else env
-        if missing_storage_env(environ):
-            return None
-        endpoint = environ[ENDPOINT_ENV].strip().rstrip("/")
-        if "://" not in endpoint:
-            endpoint = f"https://{endpoint}"
-        raw_timeout = environ.get(TIMEOUT_ENV, "").strip()
-        try:
-            timeout = float(raw_timeout) if raw_timeout else DEFAULT_TIMEOUT_SECONDS
-        except ValueError:
-            timeout = DEFAULT_TIMEOUT_SECONDS
-        return cls(
-            endpoint=endpoint,
-            quarantine_bucket=environ[QUARANTINE_BUCKET_ENV].strip(),
-            documents_bucket=environ[DOCUMENTS_BUCKET_ENV].strip(),
-            access_key_id=environ[ACCESS_KEY_ENV],
-            secret_access_key=environ[SECRET_KEY_ENV],
-            region=environ.get(REGION_ENV, "").strip() or DEFAULT_REGION,
-            timeout_seconds=timeout if timeout > 0 else DEFAULT_TIMEOUT_SECONDS,
-        )
-
-    def log_fields(self) -> dict[str, object]:
-        """The timeout only. Not the endpoint host, not a bucket, never a key."""
-        return {"duration_seconds": self.timeout_seconds}
-
-
-def missing_storage_env(env: Mapping[str, str] | None = None) -> tuple[str, ...]:
-    """Names of the absent storage variables. Names only — no value is ever reported."""
-    environ = os.environ if env is None else env
-    return tuple(name for name in REQUIRED_ENV if not environ.get(name, "").strip())
 
 
 def tenant_key(object_ref: str, tenant_id: str) -> str:
@@ -143,69 +105,6 @@ def tenant_key(object_ref: str, tenant_id: str) -> str:
     if parts[0] == tenant_id:
         return object_ref
     return f"{tenant_id}/{object_ref}"
-
-
-def _uri_encode(value: str, *, encode_slash: bool) -> str:
-    return quote(value, safe="-_.~" if encode_slash else "-_.~/")
-
-
-def _sign_key(secret: str, datestamp: str, region: str) -> bytes:
-    key = f"AWS4{secret}".encode()
-    for part in (datestamp, region, _SERVICE, "aws4_request"):
-        key = hmac.new(key, part.encode(), hashlib.sha256).digest()
-    return key
-
-
-def sigv4_headers(
-    *,
-    config: S3Config,
-    method: str,
-    host: str,
-    path: str,
-    payload_sha256: str,
-    extra_headers: Mapping[str, str] | None = None,
-    now: dt.datetime | None = None,
-) -> dict[str, str]:
-    """Signed headers for one request. Pure: no socket, and the clock is injectable so the
-    signing can be tested without one."""
-    moment = now or dt.datetime.now(tz=dt.UTC)
-    amz_date = moment.strftime("%Y%m%dT%H%M%SZ")
-    datestamp = moment.strftime("%Y%m%d")
-    signed: dict[str, str] = {
-        "host": host,
-        "x-amz-content-sha256": payload_sha256,
-        "x-amz-date": amz_date,
-    }
-    for name, value in (extra_headers or {}).items():
-        signed[name.lower()] = value.strip()
-    names = sorted(signed)
-    canonical_headers = "".join(f"{name}:{signed[name]}\n" for name in names)
-    signed_headers = ";".join(names)
-    canonical_request = "\n".join(
-        (
-            method,
-            _uri_encode(path, encode_slash=False),
-            "",  # none of the three operations uses a query string
-            canonical_headers,
-            signed_headers,
-            payload_sha256,
-        )
-    )
-    scope = f"{datestamp}/{config.region}/{_SERVICE}/aws4_request"
-    string_to_sign = "\n".join(
-        (_ALGORITHM, amz_date, scope, hashlib.sha256(canonical_request.encode()).hexdigest())
-    )
-    signature = hmac.new(
-        _sign_key(config.secret_access_key, datestamp, config.region),
-        string_to_sign.encode(),
-        hashlib.sha256,
-    ).hexdigest()
-    headers = {name: signed[name] for name in names if name != "host"}
-    headers["Authorization"] = (
-        f"{_ALGORITHM} Credential={config.access_key_id}/{scope}, "
-        f"SignedHeaders={signed_headers}, Signature={signature}"
-    )
-    return headers
 
 
 class S3ObjectStore:
@@ -306,12 +205,12 @@ class S3ObjectStore:
         import httpx
 
         path = f"/{bucket}/{key}"
-        url = f"{self._config.endpoint}{_uri_encode(path, encode_slash=False)}"
+        url = f"{self._config.endpoint}{uri_encode(path, encode_slash=False)}"
         host = httpx.URL(self._config.endpoint).netloc.decode("ascii")
         # A caller that already hashed the body passes it rather than hashing twice; the value is
         # the same by construction, so the signature and the reported digest cannot diverge.
         if payload_sha256 is None:
-            payload_sha256 = hashlib.sha256(body).hexdigest() if body else _EMPTY_SHA256
+            payload_sha256 = hashlib.sha256(body).hexdigest() if body else EMPTY_SHA256
         headers = sigv4_headers(
             config=self._config,
             method=method,
@@ -329,7 +228,15 @@ class S3ObjectStore:
         status = int(response.status_code)
         if status >= 400:
             # The body is an S3 error document naming the key; it is never read into the error.
-            failure = StorageKeyRefusedError if status in (403, 404) else StorageUnavailableError
+            # 403 and 404 are deliberately not the same verdict: 403 is a statement about this
+            # deployment's credential or region, and 404 is the only one about the key itself.
+            if status == 403:
+                raise StorageAccessDeniedError(
+                    "object storage refused to authorise the request",
+                    status=status,
+                    env_var=[ACCESS_KEY_ENV, SECRET_KEY_ENV, REGION_ENV],
+                )
+            failure = StorageKeyRefusedError if status == 404 else StorageUnavailableError
             raise failure("object storage refused the request", status=status)
         return response
 
@@ -347,6 +254,7 @@ __all__ = [
     "TIMEOUT_ENV",
     "S3Config",
     "S3ObjectStore",
+    "StorageAccessDeniedError",
     "StorageKeyRefusedError",
     "StorageUnavailableError",
     "missing_storage_env",

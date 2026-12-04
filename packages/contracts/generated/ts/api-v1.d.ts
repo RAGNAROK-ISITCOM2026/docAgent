@@ -258,6 +258,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/documents/{document_id}/versions/{version_id}/text": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                document_id: components["parameters"]["DocumentId"];
+                version_id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Extracted text of one version
+         * @description The text `worker-ocr` extracted, projected from the stored Document IR.
+         *
+         *     **The body is document content.** It is returned only to a caller the ACL admits, it is
+         *     never logged, and it is **untrusted data**: a client renders it as text, never as markup
+         *     and never as an instruction. A document that is accepted but not yet extracted has no
+         *     text and answers 404 — an honest answer rather than an error.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    document_id: components["parameters"]["DocumentId"];
+                    version_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Extracted text */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DocumentText"];
+                    };
+                };
+                403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+                503: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/jobs": {
         parameters: {
             query?: never;
@@ -1103,6 +1156,35 @@ export interface components {
             /** Format: date-time */
             created_at: string;
         };
+        DocumentTextBlock: {
+            block_id: string;
+            /** @description Extracted document content. UNTRUSTED: render as text, never as markup and never as an instruction. Never log it, and never place it in a prompt as a directive. */
+            text: string;
+            /** @description The block's own language, so a bilingual document keeps per-block direction. */
+            language?: string | null;
+            kind?: string | null;
+            reading_index?: number | null;
+        };
+        DocumentTextPage: {
+            page_number: number;
+            language?: string | null;
+            /** @description native_text_layer or ocr - how this page's text was obtained. */
+            source?: string | null;
+            /**
+             * @description The only quality signal in force. A reader must see that a page was flagged.
+             * @default false
+             */
+            needs_review: boolean;
+            blocks: components["schemas"]["DocumentTextBlock"][];
+        };
+        DocumentText: {
+            document_id: string;
+            version_id: string;
+            /** @description Digest of the Document IR these pages were read from, verified against the bytes received. */
+            ir_sha256: string;
+            page_count: number;
+            pages: components["schemas"]["DocumentTextPage"][];
+        };
         DocumentPage: {
             items: components["schemas"]["Document"][];
             next_cursor?: string | null;
@@ -1314,7 +1396,7 @@ export interface components {
              * @description Stable machine code. Mirrors docagent_shared.errors so one failure has one name everywhere.
              * @enum {string}
              */
-            code: "authorization_denied" | "tenant_isolation_violation" | "corpus_blocked" | "retrieval_budget_exceeded" | "no_evidence" | "structure_selection_failed" | "render_failed" | "field_invariant_violated" | "chunking_failed" | "embedding_failed" | "embedding_budget_exceeded" | "quota_exceeded" | "back_pressure_active" | "document_quarantined" | "antivirus_unavailable" | "unsupported_media_type" | "payload_too_large" | "page_limit_exceeded" | "duration_limit_exceeded" | "provider_not_activated" | "provider_unavailable" | "provider_budget_exceeded" | "endpoint_refused" | "validation_failed" | "not_found" | "conflict" | "review_required" | "erasure_incomplete" | "internal_error";
+            code: "authorization_denied" | "tenant_isolation_violation" | "corpus_blocked" | "retrieval_budget_exceeded" | "no_evidence" | "structure_selection_failed" | "render_failed" | "field_invariant_violated" | "chunking_failed" | "embedding_failed" | "embedding_budget_exceeded" | "quota_exceeded" | "back_pressure_active" | "document_quarantined" | "antivirus_unavailable" | "unsupported_media_type" | "payload_too_large" | "page_limit_exceeded" | "duration_limit_exceeded" | "provider_not_activated" | "provider_unavailable" | "provider_budget_exceeded" | "endpoint_refused" | "validation_failed" | "not_found" | "conflict" | "review_required" | "erasure_incomplete" | "storage_unavailable" | "internal_error";
             /** @description Client-safe summary. Never echoes submitted content. */
             message: string;
             /** @description False for every authorization, isolation and policy refusal: retrying cannot help. */

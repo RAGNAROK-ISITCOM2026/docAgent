@@ -286,6 +286,17 @@ services:
       # neither can be used for the other's purpose: an asserter address cannot reach
       # /internal/v1, and a worker cannot assert a Remote-User.
       API_INTERNAL_PEER_CIDRS: "${WORKER_AGENT_INTERNAL_IP:-10.89.0.231}/32,${WORKER_OCR_INTERNAL_IP:-10.89.0.232}/32"
+      # The SECOND gate on /internal/v1, and it was never set. `core/identity.py:internal_principal`
+      # requires both: a trusted peer address AND a `Remote-Service` named in the per-surface
+      # allowlist. With the allowlist empty every callback was refused `service_not_allowed` --
+      # so an OCR job that extracted its text perfectly could not report the result, the document
+      # stayed `accepted` for good, and `ocr.callback_failed` was the only trace of it.
+      #
+      # One allowlist per surface, not one shared list: the OCR worker must not be able to post
+      # agent run callbacks, nor the agent worker OCR results. The values match
+      # `worker_ocr.callback.DEFAULT_SERVICE_ID` and its agent counterpart.
+      API_INTERNAL_OCR_SERVICE_IDS: worker-ocr
+      API_INTERNAL_AGENT_SERVICE_IDS: worker-agent
 
   worker-agent:
     networks: !override

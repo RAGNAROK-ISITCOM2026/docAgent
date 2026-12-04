@@ -9,7 +9,8 @@ from __future__ import annotations
 import time
 import uuid
 from datetime import UTC, datetime
-from typing import Annotated
+from collections.abc import Mapping
+from typing import Annotated, Any
 
 from docagent_shared import Sensitivity
 from fastapi import APIRouter, Depends, File, Form, Header, Path, Query, UploadFile, status
@@ -25,6 +26,7 @@ from ..core.deps import (
     get_job_repository,
     get_legal_basis_registry,
     get_publisher,
+    get_quarantine_writer,
     get_queue_depth,
     get_rights_repository,
     get_scanner,
@@ -33,7 +35,7 @@ from ..core.deps import (
 from ..core.logging import StructuredLogger
 from docagent_shared import CorpusBlockedError
 
-from ..errors import PayloadTooLarge, ValidationFailed
+from ..errors import PayloadTooLarge, StorageUnavailable, ValidationFailed
 from ..jobs import service as jobs
 from ..jobs.idempotency import remember, replay_or_reserve
 from ..jobs.routing import JobKind
@@ -42,11 +44,15 @@ from ..privacy.legal_basis import Purpose, resolve_document_type
 from ..privacy.service import assert_upload_allowed
 from . import service
 from .antivirus import scan_upload
+from .objectstore import store_original_or_refuse
 from .schemas import (
     Document,
     DocumentAccepted,
     DocumentPage,
     DocumentState,
+    DocumentTextBlock,
+    DocumentTextPage,
+    DocumentText,
     DocumentVersion,
     UploadDeclaration,
 )
@@ -84,6 +90,7 @@ async def create_document(
     store: Annotated[object, Depends(get_idempotency_store)],
     queue_depth: Annotated[int, Depends(get_queue_depth)],
     scanner: Annotated[object, Depends(get_scanner)],
+    writer: Annotated[object, Depends(get_quarantine_writer)],
     counter: Annotated[object, Depends(get_usage_counter)],
     legal_basis: Annotated[object, Depends(get_legal_basis_registry)],
     corpus_types: Annotated[object, Depends(get_corpus_document_types)],
@@ -95,11 +102,15 @@ async def create_document(
 
     The order is the whole point and it is not negotiable:
 
-      role -> bounded read -> antivirus -> quarantine gate -> document row -> job row -> publish
+      role -> bounded read -> antivirus -> quarantine gate -> BYTES -> document row -> job row
+      -> publish
 
     The antivirus runs *before* the gate because the gate's input is the verdict, and the gate
     runs before anything is stored because a document must never be recorded in a state no
-    scanner authorised. The job row is written before the publish so a broker failure leaves a
+    scanner authorised. The **bytes go to object storage before the row**, because a row whose
+    object was never written is a document every downstream reader trusts and nothing can
+    satisfy — that step was missing, and it is why each published OCR job failed on an object
+    that did not exist. The job row is written before the publish so a broker failure leaves a
     visible job instead of a lost one, and the publish happens only when the gate released the
     document: a quarantined document's OCR job stays in PostgreSQL, unpublished.
     """
@@ -208,6 +219,26 @@ async def create_document(
         policy=quota_policy,
         counter=counter,  # type: ignore[arg-type]
         now_epoch_seconds=int(time.time()),
+    )
+    # The bytes, before the row. This is the step that did not exist: the route recorded a
+    # document and published an OCR job while the gateway held nothing, so every job failed
+    # reading an object that was never written. Ordered here on the same reasoning the quota
+    # comment above gives -- after validation and the gate, before anything claims a state --
+    # and it refuses rather than degrades, so a storage outage leaves no row behind.
+    #
+    # The quarantine bucket, whatever the verdict: that is what the bucket is for. The gate still
+    # decides whether the OCR job is published, so a held document is stored and unprocessed.
+    await store_original_or_refuse(
+        writer,
+        object_ref=object_ref,
+        data=data,
+        tenant_id=str(context.tenant_id),
+        # The checked facts, not the client's claims: `accept_upload` validated the media type
+        # against the magic bytes, and an absent or unknown sensitivity already resolved to
+        # Sensitive. The worker re-sniffs the bytes and compares, so writing the type the API
+        # verified is what makes its second check mean something.
+        media_type=declaration.declared_media_type,
+        sensitivity=accepted.sensitivity.value,
     )
     await service.store_upload(
         context,
@@ -340,6 +371,95 @@ async def list_versions(
         )
         for version in versions
     ]
+
+
+@router.get(
+    "/documents/{document_id}/versions/{version_id}/text",
+    response_model=DocumentText,
+    summary="Extracted text of one version, from its stored Document IR",
+)
+async def read_version_text(
+    context: ContextDep,
+    document_id: str,
+    version_id: str,
+    repository: Annotated[object, Depends(get_document_repository)],
+    rights_repository: Annotated[object, Depends(get_rights_repository)],
+    reader: Annotated[object, Depends(get_quarantine_writer)],
+) -> DocumentText:
+    """Serve what the OCR worker extracted, so the reader can show the document.
+
+    This route did not exist, and its absence was the whole reason a document could reach
+    `ready` -- bytes stored, IR written, version promoted -- and the interface still said
+    "Rien d'extrait pour l'instant". Everything downstream of extraction was invisible for the
+    same reason: there was no way to read the text back out.
+
+    The projection is deliberately narrow (see `DocumentTextPage`), and the text it carries is
+    **untrusted data**: `apps/web` renders it through `DocumentText`, which isolates direction
+    and strips bidi overrides. Nothing here is logged -- the log line below counts pages.
+    """
+    if reader is None:
+        # Same refusal as the write side, for the same reason: no storage, no honest answer.
+        raise StorageUnavailable("object storage is not configured")
+    version, payload = await service.read_document_text(
+        context,
+        document_id,
+        version_id,
+        repository=repository,  # type: ignore[arg-type]
+        reader=reader,
+        rights_repository=rights_repository,
+    )
+    pages = tuple(_text_page(page) for page in _as_sequence(payload.get("pages")))
+    _log.info(
+        "document.text.read",
+        document_id=document_id,
+        version_id=version.version_id,
+        page_count=len(pages),
+    )
+    return DocumentText(
+        document_id=document_id,
+        version_id=version.version_id,
+        # Non-null by construction: `read_document_text` refuses a version with no IR, and
+        # `record_ocr` writes the ref and the digest together.
+        ir_sha256=version.ir_sha256 or "",
+        page_count=len(pages),
+        pages=pages,
+    )
+
+
+def _as_sequence(value: object) -> list[Any]:
+    return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+
+def _text_page(page: Mapping[str, Any]) -> DocumentTextPage:
+    """One IR page -> the reader's projection. Unknown shapes are dropped, never guessed."""
+    blocks = tuple(
+        DocumentTextBlock(
+            block_id=str(block.get("block_id") or ""),
+            text=str(block.get("text") or ""),
+            language=_short(block.get("language"), 16),
+            kind=_short(block.get("kind"), 32),
+            reading_index=block.get("reading_index")
+            if isinstance(block.get("reading_index"), int)
+            else None,
+        )
+        for block in _as_sequence(page.get("blocks"))
+        if str(block.get("block_id") or "") and str(block.get("text") or "")
+    )
+    number = page.get("page_number")
+    return DocumentTextPage(
+        page_number=number if isinstance(number, int) and number >= 1 else 1,
+        language=_short(page.get("language"), 16),
+        source=_short(page.get("source"), 32),
+        needs_review=bool(page.get("needs_review")),
+        blocks=blocks,
+    )
+
+
+def _short(value: object, limit: int) -> str | None:
+    """A bounded tag, or None. Language and kind are vocabulary, not free text."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    return value.strip()[:limit]
 
 
 async def _read_capped(file: UploadFile, max_bytes: int) -> bytes:

@@ -85,6 +85,18 @@ def get_scanner(request: Request) -> Any:
     return getattr(request.app.state, "scanner", None)
 
 
+def get_quarantine_writer(request: Request) -> Any:
+    """The object-store writer for the deposit, or `None`.
+
+    Also deliberately not `get_adapter`, but for the opposite reason to `get_scanner`: an absent
+    writer is not a verdict, it is a refusal. `documents.objectstore`'s
+    `store_original_or_refuse(None, ...)` raises `storage_unavailable`, so the upload is refused
+    and nothing is recorded. Returning `None` here rather than raising keeps that decision in the
+    one module that knows a document without its bytes must not exist.
+    """
+    return getattr(request.app.state, "quarantine_writer", None)
+
+
 def get_usage_counter(request: Request) -> Any:
     """The quota usage counter (`policy.usage.UsageCounterPort`).
 
@@ -176,6 +188,7 @@ __all__ = [
     "get_legal_basis_registry",
     "get_publisher",
     "get_queue_depth",
+    "get_quarantine_writer",
     "get_quota_policy",
     "get_rights_repository",
     "get_run_repository",

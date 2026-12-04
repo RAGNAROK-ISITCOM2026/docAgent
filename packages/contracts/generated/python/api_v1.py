@@ -49,6 +49,7 @@ class Code(StrEnum):
     conflict = "conflict"
     review_required = "review_required"
     erasure_incomplete = "erasure_incomplete"
+    storage_unavailable = "storage_unavailable"
     internal_error = "internal_error"
 
 
@@ -153,6 +154,54 @@ class DocumentVersion(BaseModel):
     version_id: str
     content_hash: constr(pattern=r"^sha256:[0-9a-f]{64}$")
     created_at: AwareDatetime
+
+
+class DocumentTextBlock(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    block_id: constr(max_length=64)
+    text: str = Field(
+        ...,
+        description="Extracted document content. UNTRUSTED: render as text, never as markup and never as an instruction. Never log it, and never place it in a prompt as a directive.",
+    )
+    language: constr(max_length=16) | None = Field(
+        None,
+        description="The block's own language, so a bilingual document keeps per-block direction.",
+    )
+    kind: constr(max_length=32) | None = None
+    reading_index: conint(ge=0) | None = None
+
+
+class DocumentTextPage(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    page_number: conint(ge=1)
+    language: constr(max_length=16) | None = None
+    source: constr(max_length=32) | None = Field(
+        None,
+        description="native_text_layer or ocr - how this page's text was obtained.",
+    )
+    needs_review: bool | None = Field(
+        False,
+        description="The only quality signal in force. A reader must see that a page was flagged.",
+    )
+    blocks: list[DocumentTextBlock]
+
+
+class DocumentText(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    document_id: constr(max_length=64)
+    version_id: constr(max_length=64)
+    ir_sha256: constr(pattern=r"^sha256:[0-9a-f]{64}$") = Field(
+        ...,
+        description="Digest of the Document IR these pages were read from, verified against the bytes received.",
+    )
+    page_count: conint(ge=0)
+    pages: list[DocumentTextPage]
 
 
 class DocumentPage(BaseModel):
