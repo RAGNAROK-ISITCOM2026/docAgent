@@ -86,7 +86,10 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
             </span>
             <a
               className="rail-signout da-press da-hover"
-              href="/auth/logout"
+              /* Edge-owned route, served by Tinyauth at the root of the public hostname -
+                 see apps/edge-auth/nginx/snippets/tinyauth-public.conf. Not a BFF route: the
+                 app issues no credential, so only the edge can end a session. */
+              href="/logout"
               aria-label={t("app.account.signOut")}
               title={t("app.account.signOut")}
             >

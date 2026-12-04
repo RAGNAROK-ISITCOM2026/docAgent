@@ -41,11 +41,17 @@ COPY services/shared/pyproject.toml /src/services/shared/
 #   error: package directory 'docagent_shared' does not exist
 # Excluding it keeps this layer to third-party wheels, which is what makes it survive an
 # application-code change; the sync below installs shared and the unit once sources are present.
-RUN uv sync --frozen --no-dev --no-install-project --no-install-package docagent-shared
+# --extra runtime installs aio-pika and httpx. services/worker-agent/pyproject.toml line 25
+# states the requirement outright - "the runtime image must install this extra" - and this
+# Dockerfile did not, so every container built from it logged
+#   worker.startup_refused error_code=runtime_extra_not_installed invalid_fields=[aio_pika, httpx]
+# and restart-looped on exit 78. The guard is correct; the image was wrong. It must be on BOTH
+# sync lines: the first is the layer that actually resolves third-party wheels.
+RUN uv sync --frozen --no-dev --extra runtime --no-install-project --no-install-package docagent-shared
 
 COPY services/shared /src/services/shared
 COPY services/worker-agent /src/services/worker-agent
-RUN uv sync --frozen --no-dev --no-editable
+RUN uv sync --frozen --no-dev --extra runtime --no-editable
 
 RUN : "${SOURCE_DATE_EPOCH:?SOURCE_DATE_EPOCH is required for a reproducible build}" \
  && find /opt/venv -newermt "@${SOURCE_DATE_EPOCH}" -print0 \

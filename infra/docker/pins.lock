@@ -107,7 +107,29 @@ ghcr.io/versity/versitygw:v1.0.7@sha256:dc329d80d397711c060edfe8b6739490054d37ea
 grafana/alloy:v1.10.0@sha256:1bc130e909116a4bf950eb5187a346007d3b796f96832b529acb14a64e41230f
 
 # tinyauth | forward-auth identity provider, part of the edge-auth unit
-ghcr.io/steveiliop56/tinyauth:v3.0.1@sha256:e3236d54140f96cf4c626ceeb3dd6285841fe9c56fde44f54a4292caf857524f
+#
+# v3.0.1 -> v3.6.2 is REQUIRED, not an upgrade for its own sake. v3.0.1's forward-auth
+# endpoints answer 200/401 and emit no headers at all:
+#
+#   v3.0.1  GET /api/auth/nginx -> 200  {"message":"Authenticated"}   (no Remote-*)
+#   v3.6.2  GET /api/auth/nginx -> 200  Remote-User / Remote-Name / Remote-Email
+#
+# Both probed with a live session on 2026-12-04. The edge reads the principal off that
+# response (`auth_request_set $auth_remote_user $upstream_http_remote_user`), so on v3.0.1
+# the variable was always empty, no Remote-User reached the api, and every authenticated
+# call was refused with reason_code=bad_principal - "exactly one principal is required".
+# A login succeeded and nothing behind it worked.
+#
+# v3.6.2 still emits no Remote-Groups for a username/password user and no Remote-Email-Hash
+# at all; both stay empty downstream, which the edge handles by omitting the header rather
+# than forwarding a stale value.
+#
+# The digest is the multi-arch INDEX, not a per-platform manifest. `docker manifest
+# inspect -v` reports the FIRST sub-manifest's descriptor (arm64 here), and pinning that
+# made the container restart-loop on this amd64 host with "the requested image's platform
+# (linux/arm64) does not match". `docker buildx imagetools inspect --format
+# '{{.Manifest.Digest}}'` gives the index digest, which resolves per host.
+ghcr.io/steveiliop56/tinyauth:v3.6.2@sha256:6fb523a7bda58f1e6072c3a1c4bc0186ae0c45e79802ca6ac7d21136775807f3
 
 # qdrant | profile `qdrant`, P2 only, off by default
 qdrant/qdrant:v1.15.0@sha256:709bd2656bb929b745a956260f61a6395d09f8eed72c5bf2131985ae70f95974

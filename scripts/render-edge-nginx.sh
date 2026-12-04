@@ -23,6 +23,7 @@ OUT="${1:-}"
 # which is the outcome we want over a silent empty value.
 VARS=(
   API_UPSTREAM_URL
+  EDGE_DEV_REMOTE_GROUPS
   EDGE_MAX_BODY_SIZE
   EDGE_PUBLIC_HOSTNAME
   EDGE_RATE_LIMIT_API_PER_MINUTE
@@ -58,8 +59,15 @@ command -v envsubst >/dev/null 2>&1 || {
 }
 [[ -d "$SRC" ]] || { echo "${SCRIPT_NAME}: ${SRC} not found - run from the repository root" >&2; exit 2; }
 
+# EDGE_DEV_REMOTE_GROUPS is the one name whose correct production value is EMPTY: it feeds a
+# fallback that grants roles, so "unset" must mean "grant nothing", not "refuse to render".
+# Declared here so it renders as an empty string rather than surviving as a literal ${NAME}.
+: "${EDGE_DEV_REMOTE_GROUPS:=}"
+export EDGE_DEV_REMOTE_GROUPS
+
 missing=()
 for name in "${VARS[@]}"; do
+  [[ "$name" == "EDGE_DEV_REMOTE_GROUPS" ]] && continue
   [[ -n "${!name:-}" ]] || missing+=("$name")
 done
 if (( ${#missing[@]} )); then

@@ -52,7 +52,10 @@ services:
       dockerfile: infra/docker/edge-auth.Dockerfile
       target: ${EDGE_PROXY:-caddy}
       args:
+      # edge-auth.Dockerfile declares SOURCE_DATE_EPOCH too; it is passed for the same
+      # reproducibility reason, and it declares no BASE_DIGEST so none is sent.
         GIT_SHA: ${GIT_SHA:-dev}
+        SOURCE_DATE_EPOCH: ${SOURCE_DATE_EPOCH:?set SOURCE_DATE_EPOCH, e.g. $(git log -1 --format=%ct)}
     user: "10005:10005"
     env_file: ["../env/edge-auth.env"]
     ports:
@@ -164,7 +167,17 @@ services:
       context: ../..
       dockerfile: infra/docker/web.Dockerfile
       args:
+      # The Dockerfiles declare three build args; this passed only GIT_SHA, so `compose build`
+      # died on `SOURCE_DATE_EPOCH is required for a reproducible build` for api, web,
+      # worker-agent and worker-ocr. Both are REQUIRED rather than defaulted: a placeholder
+      # epoch silently destroys reproducibility, and a placeholder digest silently mislabels
+      # org.opencontainers.image.base.digest (worker-agent.Dockerfile:14 says so outright).
+      # Set them from the commit being built:
+      #   SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+      #   BASE_DIGEST=$(docker image inspect docagent/python-base -f '{{index .RepoDigests 0}}')
         GIT_SHA: ${GIT_SHA:-dev}
+        SOURCE_DATE_EPOCH: ${SOURCE_DATE_EPOCH:?set SOURCE_DATE_EPOCH, e.g. $(git log -1 --format=%ct)}
+        BASE_DIGEST: ${BASE_DIGEST:?set BASE_DIGEST to the digest of the base image being built on}
     user: "10001:10001"
     env_file: ["../env/web.env"]
     tmpfs:
@@ -200,7 +213,17 @@ services:
       context: ../..
       dockerfile: infra/docker/api.Dockerfile
       args:
+      # The Dockerfiles declare three build args; this passed only GIT_SHA, so `compose build`
+      # died on `SOURCE_DATE_EPOCH is required for a reproducible build` for api, web,
+      # worker-agent and worker-ocr. Both are REQUIRED rather than defaulted: a placeholder
+      # epoch silently destroys reproducibility, and a placeholder digest silently mislabels
+      # org.opencontainers.image.base.digest (worker-agent.Dockerfile:14 says so outright).
+      # Set them from the commit being built:
+      #   SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+      #   BASE_DIGEST=$(docker image inspect docagent/python-base -f '{{index .RepoDigests 0}}')
         GIT_SHA: ${GIT_SHA:-dev}
+        SOURCE_DATE_EPOCH: ${SOURCE_DATE_EPOCH:?set SOURCE_DATE_EPOCH, e.g. $(git log -1 --format=%ct)}
+        BASE_DIGEST: ${BASE_DIGEST:?set BASE_DIGEST to the digest of the base image being built on}
     user: "10002:10002"
     env_file: ["../env/api.env"]
     tmpfs:
@@ -267,7 +290,17 @@ services:
       context: ../..
       dockerfile: infra/docker/worker-ocr.Dockerfile
       args:
+      # The Dockerfiles declare three build args; this passed only GIT_SHA, so `compose build`
+      # died on `SOURCE_DATE_EPOCH is required for a reproducible build` for api, web,
+      # worker-agent and worker-ocr. Both are REQUIRED rather than defaulted: a placeholder
+      # epoch silently destroys reproducibility, and a placeholder digest silently mislabels
+      # org.opencontainers.image.base.digest (worker-agent.Dockerfile:14 says so outright).
+      # Set them from the commit being built:
+      #   SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+      #   BASE_DIGEST=$(docker image inspect docagent/python-base -f '{{index .RepoDigests 0}}')
         GIT_SHA: ${GIT_SHA:-dev}
+        SOURCE_DATE_EPOCH: ${SOURCE_DATE_EPOCH:?set SOURCE_DATE_EPOCH, e.g. $(git log -1 --format=%ct)}
+        BASE_DIGEST: ${BASE_DIGEST:?set BASE_DIGEST to the digest of the base image being built on}
     user: "10003:10003"
     env_file: ["../env/worker-ocr.env"]
     environment:
@@ -310,7 +343,17 @@ services:
       context: ../..
       dockerfile: infra/docker/worker-agent.Dockerfile
       args:
+      # The Dockerfiles declare three build args; this passed only GIT_SHA, so `compose build`
+      # died on `SOURCE_DATE_EPOCH is required for a reproducible build` for api, web,
+      # worker-agent and worker-ocr. Both are REQUIRED rather than defaulted: a placeholder
+      # epoch silently destroys reproducibility, and a placeholder digest silently mislabels
+      # org.opencontainers.image.base.digest (worker-agent.Dockerfile:14 says so outright).
+      # Set them from the commit being built:
+      #   SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+      #   BASE_DIGEST=$(docker image inspect docagent/python-base -f '{{index .RepoDigests 0}}')
         GIT_SHA: ${GIT_SHA:-dev}
+        SOURCE_DATE_EPOCH: ${SOURCE_DATE_EPOCH:?set SOURCE_DATE_EPOCH, e.g. $(git log -1 --format=%ct)}
+        BASE_DIGEST: ${BASE_DIGEST:?set BASE_DIGEST to the digest of the base image being built on}
     user: "10004:10004"
     env_file: ["../env/worker-agent.env"]
     environment:

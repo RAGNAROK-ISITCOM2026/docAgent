@@ -27,6 +27,10 @@ x-service-urls: &service-urls
 
 services:
   edge-auth:
+    networks: !override
+      docagent-edge:
+      docagent-internal:
+        ipv4_address: ${EDGE_INTERNAL_IP:-10.89.0.241}
     image: docagent/edge-nginx:${GIT_SHA:-dev}
     build:
       target: nginx
@@ -119,9 +123,13 @@ services:
       # that had in fact been supplied.
       SECRET: ${TINYAUTH_SECRET:?set TINYAUTH_SECRET in infra/env/edge-auth.env}
       USERS: ${TINYAUTH_USERS:-}
-      # It is served under /auth/ by the edge, so its own URL must carry that base path or
-      # its form actions and assets 404 - the TODO(verify) at caddy/Caddyfile:140 said so.
-      APP_URL: "${TINYAUTH_APP_URL:-http://localhost:8088/auth}"
+      # The edge serves it at the ROOT of the public hostname, so this carries NO path.
+      # v3.0.1 has no base-path flag (`tinyauth --help` is the whole surface) and its HTML
+      # hard-codes /assets/..., so a base path here would still produce a blank login page;
+      # snippets/tinyauth-public.conf records the full reasoning. The scheme and host must
+      # match what the browser sees, or the session cookie is scoped to the wrong origin and
+      # forward-auth never sees it.
+      APP_URL: "${TINYAUTH_APP_URL:-https://localhost}"
 
   # api.env and worker-agent.env hold HOST addresses (127.0.0.1 on the dev stack's published
   # ports) because that is what a developer running uvicorn directly needs. Inside a container
@@ -131,13 +139,71 @@ services:
   migrations:
     environment: *service-urls
 
+  worker-ocr:
+    networks: !override
+      docagent-internal:
+        ipv4_address: ${WORKER_OCR_INTERNAL_IP:-10.89.0.232}
+    environment:
+      # See the AGENT_RUNS_QUEUE note under worker-agent: the default "docagent.ocr" is bound to
+      # nothing. The api publishes OCR with routing key "ocr.extract" and its own back-pressure
+      # probe passively declares that queue, so that is the name the consumer must use.
+      OCR_QUEUE: ocr.extract
+
   api:
     environment:
       <<: *service-urls
       API_SQL_REPOSITORIES: "true"
+      # api.env ships 127.0.0.1/32 because that is correct for a developer running uvicorn on
+      # the host. In a container 127.0.0.1 is the api itself, so EVERY forwarded identity was
+      # refused with reason_code=untrusted_peer and the whole API surface answered 403 behind a
+      # working login. Same class of defect as the DATABASE_URL note below.
+      #
+      # Two asserters, by address, never by subnet:
+      #   edge-auth  - location /api/v1/ proxies straight to the api
+      #   web (BFF)  - outboundIdentity() in apps/web/lib/bff/headers.ts asserts Remote-User
+      # The whole docagent-internal /24 would ALSO trust postgres, redis, versitygw, tinyauth
+      # and - once they run - both workers, each of which would then be able to assert any
+      # user. Workers reach the api through /internal/v1 and API_INTERNAL_PEER_CIDRS instead,
+      # which settings.py requires to be a network disjoint from this one.
+      API_TRUSTED_PROXY_CIDRS: "${EDGE_INTERNAL_IP:-10.89.0.241}/32,${WEB_INTERNAL_IP:-10.89.0.242}/32"
+      # /internal/v1 is a different trust decision from forwarded identity, and settings.py
+      # refuses the two networks if they overlap (_assert_internal_network_is_separate). The
+      # workers live at .23x, the asserters at .24x, so they are disjoint by construction and
+      # neither can be used for the other's purpose: an asserter address cannot reach
+      # /internal/v1, and a worker cannot assert a Remote-User.
+      API_INTERNAL_PEER_CIDRS: "${WORKER_AGENT_INTERNAL_IP:-10.89.0.231}/32,${WORKER_OCR_INTERNAL_IP:-10.89.0.232}/32"
 
   worker-agent:
-    environment: *service-urls
+    networks: !override
+      docagent-internal:
+        ipv4_address: ${WORKER_AGENT_INTERNAL_IP:-10.89.0.231}
+      docagent-egress:
+    environment:
+      <<: *service-urls
+      # worker-agent.env carries no value for this at all, so the worker refused to start with
+      # required_env_missing(INTERNAL_API_URL). An ORIGIN, not a path: the adapter appends
+      # /internal/v1/... itself (orchestrator/adapters/internal_api.py).
+      INTERNAL_API_URL: http://api:8000
+      # Asserted as Remote-Service on the internal surface. Default in code is already
+      # "worker-agent"; stated here so the identity the api logs is not an implicit default.
+      INTERNAL_API_SERVICE_ID: worker-agent
+      # The consumers disagreed with the publisher. jobs/routing.py:ROUTES is the source of
+      # truth - the api publishes AGENT to exchange docagent.agent.v1 with routing key
+      # "agent.run" - but orchestrator/config.py defaults the queue to "docagent.agent.runs"
+      # and worker_ocr/worker.py defaults OCR_QUEUE to "docagent.ocr". Neither name is bound to
+      # any exchange, so a worker started on the defaults would consume an empty queue forever
+      # while jobs piled up in the bound one, with nothing logging an error on either side.
+      # Pointed at the routing keys until the defaults themselves are reconciled.
+      AGENT_RUNS_QUEUE: agent.run
+
+  # Fixed addresses for the two identity asserters, so API_TRUSTED_PROXY_CIDRS above can name
+  # them. High in the /24: Docker allocates dynamically from the bottom, so .24x stays clear.
+  # Mapping form with !override because compose.yaml declares `networks: [a, b]` as a list and
+  # merging a list with a mapping across files is not defined - replacing is.
+  web:
+    networks: !override
+      docagent-internal:
+        ipv4_address: ${WEB_INTERNAL_IP:-10.89.0.242}
 
 networks:
   docagent-internal:
