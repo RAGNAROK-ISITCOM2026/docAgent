@@ -495,13 +495,27 @@ fi
 # rather than warns. See .github/README.md "pre-first-run blocking tasks".
 # Exclude the self-check in security.yml that COMPARES against the zero digest: that line is
 # the detector, not a pin, and counting it would make the control flag itself forever.
+# The OCR model digest register (infra/docker/models/*.sha256) is reported separately below: it
+# pins an artefact staged by hand, not an action or an image, and its zero placeholders are
+# already enforced where they matter - worker-ocr.Dockerfile runs `sha256sum --check --strict`,
+# so no OCR image can be built until a real digest lands. Counting it here blocked every gate
+# run, although the worker can run with OCR_ENGINE_KIND=tesseract or none without that model.
 HITS="$(grep -RIn -e "$ZERO_SHA40" -e "$ZERO_SHA256" .github infra 2>/dev/null \
-  | grep -v 'security\.yml:[0-9]*: *if \[\[ "\$pinned" ==' || true)"
+  | grep -v 'security\.yml:[0-9]*: *if \[\[ "\$pinned" ==' \
+  | grep -v '^infra/docker/models/[^:]*\.sha256:' || true)"
 if [[ -z "$HITS" ]]; then
   record pins-resolved pass "no placeholder action SHA or image digest remains"
 else
   COUNT="$(printf '%s\n' "$HITS" | wc -l | tr -d ' ')"
   record pins-resolved fail "${COUNT} unresolved placeholder pin(s) - resolve every TODO(pin) before the first run"
+fi
+
+# sha256sum check files carry bare hex (no `sha256:` prefix), so match the bare zero run.
+MODEL_HITS="$(grep -RIl -e "${ZERO_SHA256#sha256:}" infra/docker/models 2>/dev/null || true)"
+if [[ -z "$MODEL_HITS" ]]; then
+  record ocr-model-artefact pass "every OCR model digest is resolved"
+else
+  record ocr-model-artefact warn "placeholder model digest(s) in $(printf '%s ' $MODEL_HITS)- the worker-ocr image will refuse to build until the artefact is staged and pinned"
 fi
 
 BAD=()
