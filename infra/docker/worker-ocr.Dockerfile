@@ -20,7 +20,7 @@ ARG BASE_DIGEST
 # reviewed in git -- a build-time download would make the image non-reproducible and would put
 # an uncontrolled third party in the supply chain of the only unit that reads raw documents.
 # pins.lock: python-toolchain
-FROM python:3.12.8-bookworm@sha256:68ca65265c466f4b64f8ddab669e13bcba8d4ba77ec4c26658d36f2b9d1b1cad AS weights
+FROM python:3.12.16-bookworm@sha256:5f0cc9bc924d72614831d2b1575de5d7c4114609a0d42ca60dfc2f0abca10dd6 AS weights
 
 ARG SOURCE_DATE_EPOCH
 WORKDIR /opt/models
@@ -38,7 +38,7 @@ RUN sha256sum --check --strict ocria-nano-1.sha256 \
 
 # ---------------------------------------------------------------- builder ----
 # pins.lock: python-toolchain
-FROM python:3.12.8-bookworm@sha256:68ca65265c466f4b64f8ddab669e13bcba8d4ba77ec4c26658d36f2b9d1b1cad AS builder
+FROM python:3.12.16-bookworm@sha256:5f0cc9bc924d72614831d2b1575de5d7c4114609a0d42ca60dfc2f0abca10dd6 AS builder
 
 # pins.lock: uv
 COPY --from=ghcr.io/astral-sh/uv:0.5.14@sha256:f0786ad49e2e684c18d38697facb229f538a6f5e374c56f54125aabe7d14b3f7 /uv /usr/local/bin/uv

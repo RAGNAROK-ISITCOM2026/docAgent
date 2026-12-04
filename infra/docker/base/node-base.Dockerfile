@@ -22,7 +22,7 @@
 # Every `@sha256:` literal below is registered in ../pins.lock.
 
 # pins.lock: node-toolchain
-FROM node:22.12.0-bookworm@sha256:0e910f435308c36ea60b4cfd7b80208044d77a074d16b768a81901ce938a62dc AS toolchain
+FROM node:22.23.5-bookworm@sha256:7c400d78797d8cbe3f6bb21d2227b86af4cd24b0014cc9f62ff989cc16de988e AS toolchain
 
 # bun arrives as a pinned binary copied out of its official image rather than through an install
 # script: `curl | bash` would resolve a version at build time and reach the network from a build
@@ -42,7 +42,7 @@ ENV BUN_INSTALL=/usr/local \
 RUN bun --version
 
 # pins.lock: node-runtime
-FROM node:22.12.0-bookworm-slim@sha256:35531c52ce27b6575d69755c73e65d4468dba93a25644eed56dc12879cae9213 AS runtime
+FROM node:22.23.5-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS runtime
 
 ARG GIT_SHA
 ARG SOURCE_DATE_EPOCH
@@ -53,12 +53,25 @@ LABEL org.opencontainers.image.title="docagent-node-base" \
       org.opencontainers.image.revision="${GIT_SHA}" \
       org.opencontainers.image.created="${SOURCE_DATE_EPOCH}" \
       org.opencontainers.image.licenses="LicenseRef-DocAgent-Proprietary" \
-      org.opencontainers.image.base.name="node:22.12.0-bookworm-slim"
+      org.opencontainers.image.base.name="node:22.23.5-bookworm-slim"
 
 # No package manager in the runtime layer: the standalone bundle carries its own dependencies,
 # so bun/npm would only be an attack surface. bun is deliberately NOT copied into this stage.
-# The upstream image ships npm; it is unusable under a read-only rootfs as a non-root user, and
-# CI asserts no install happens at run time.
+# The upstream image ships npm, corepack and yarn; they are removed below, because their bundled
+# modules (tar, brace-expansion, cross-spawn, ...) carried 30 fixable HIGH findings on 2026-12-04
+# and nothing at run time uses them - the unit runs `node apps/web/server.js` only.
+#
+# Debian security updates on top of the pinned image: scan/policy.md §2 fails any fixable HIGH and
+# the official image lags the security archive. Non-reproducible by design - the same trade the
+# maintainer accepted for python-base on 2026-12-04.
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends \
+ && apt-get clean \
+ && rm -rf /var/lib/apt/lists/* \
+ && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-v* \
+ && rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+          /usr/local/bin/yarn /usr/local/bin/yarnpkg
+
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \
     TMPDIR=/tmp \

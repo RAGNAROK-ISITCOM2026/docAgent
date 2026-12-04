@@ -79,7 +79,7 @@ CMD ["nginx", "-g", "daemon off;"]
 # Same Caddy patch release as the `caddy` runtime stage below: the binary built here is copied
 # into that image, so the two pins are resolved and bumped together.
 # pins.lock: caddy-builder
-FROM caddy:2.9.1-builder-alpine@sha256:0d51ab53402e144be9cab449f5adfec681b87d481dcd175230813427d5e00f00 AS caddy-builder
+FROM caddy:2.11.9-builder-alpine@sha256:86e132d1d6db8850352b2dbc15f82a4cb25363ac305ee41e11405873e5931f37 AS caddy-builder
 
 # Pinned, never floating: a module bump would silently change the login path's rate-limit
 # behaviour on an unrelated rebuild. v0.1.0 is the only version the module has ever published
@@ -90,7 +90,7 @@ ARG CADDY_RATELIMIT_VERSION=v0.1.0
 # The Caddy version xcaddy links against. The builder image already defaults to its own release,
 # but naming it makes a builder-image bump that moved it show up as a reviewable diff instead of
 # silently relinking the public edge against a different Caddy.
-ARG CADDY_VERSION=v2.9.1
+ARG CADDY_VERSION=v2.11.9
 
 # CGO_ENABLED=0: a static binary, because it is copied into the runtime stage and must not
 # depend on that image's libc. GOTOOLCHAIN=local forbids Go from downloading a different
@@ -104,7 +104,7 @@ RUN xcaddy build "${CADDY_VERSION}" \
 
 # ------------------------------------------------------------------ caddy ----
 # pins.lock: caddy
-FROM caddy:2.9.1-alpine@sha256:b4e3952384eb9524a887633ce65c752dd7c71314d2c2acf98cd5c715aaa534f0 AS caddy
+FROM caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 AS caddy
 
 ARG GIT_SHA
 ARG SOURCE_DATE_EPOCH
@@ -115,12 +115,16 @@ LABEL org.opencontainers.image.title="docagent-edge-auth-caddy" \
       org.opencontainers.image.revision="${GIT_SHA}" \
       org.opencontainers.image.created="${SOURCE_DATE_EPOCH}" \
       org.opencontainers.image.licenses="LicenseRef-DocAgent-Proprietary" \
-      org.opencontainers.image.base.name="caddy:2.9.1-alpine"
+      org.opencontainers.image.base.name="caddy:2.11.9-alpine"
 
 # /data holds the ACME account key and the issued certificates, /config the autosave. Both are
 # created here owned by the runtime UID so the named volumes inherit that ownership; everything
 # else stays read-only.
-RUN addgroup -S -g 10005 edge-auth \
+# `apk upgrade`: scan/policy.md §2 fails any fixable HIGH, and caddy:2.11.9-alpine still carried
+# openssl and busybox fixes it had not picked up (2026-12-04). Non-reproducible by design - the
+# maintainer accepted that trade for every runtime base on 2026-12-04.
+RUN apk upgrade --no-cache \
+ && addgroup -S -g 10005 edge-auth \
  && adduser -S -u 10005 -G edge-auth -H -s /sbin/nologin edge-auth \
  && install -d -o 10005 -g 10005 -m 0700 /data /config \
  && install -d -o 0 -g 0 -m 0755 /etc/caddy

@@ -14,7 +14,7 @@
 # in this file is absent from pins.lock or is a floating tag.
 
 # pins.lock: python-toolchain
-FROM python:3.12.8-bookworm@sha256:68ca65265c466f4b64f8ddab669e13bcba8d4ba77ec4c26658d36f2b9d1b1cad AS toolchain
+FROM python:3.12.16-bookworm@sha256:5f0cc9bc924d72614831d2b1575de5d7c4114609a0d42ca60dfc2f0abca10dd6 AS toolchain
 
 # uv is copied as a static binary instead of pip-installed: no index access, no resolver run.
 # pins.lock: uv
@@ -37,7 +37,7 @@ ENV UV_LINK_MODE=copy \
 # The secret is a mount, so it appears in no layer and in no image history.
 
 # pins.lock: python-runtime
-FROM python:3.12.8-slim-bookworm@sha256:2199a62885a12290dc9c5be3ca0681d367576ab7bf037da120e564723292a2f0 AS runtime
+FROM python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 AS runtime
 
 ARG GIT_SHA
 ARG SOURCE_DATE_EPOCH
@@ -48,7 +48,7 @@ LABEL org.opencontainers.image.title="docagent-python-base" \
       org.opencontainers.image.revision="${GIT_SHA}" \
       org.opencontainers.image.created="${SOURCE_DATE_EPOCH}" \
       org.opencontainers.image.licenses="LicenseRef-DocAgent-Proprietary" \
-      org.opencontainers.image.base.name="python:3.12.8-slim-bookworm"
+      org.opencontainers.image.base.name="python:3.12.16-slim-bookworm"
 
 # PYTHONDONTWRITEBYTECODE: the root filesystem is read-only at runtime, so a .pyc write would
 # raise instead of being silently skipped. Bytecode is pre-compiled at build time by uv.
@@ -64,5 +64,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 # No user is created here: the UID/GID is fixed per unit (api 10002, worker-ocr 10003,
 # worker-agent 10004) so one compromised unit cannot impersonate another on a shared volume.
-# No apt invocation either: the CA bundle shipped by the upstream slim image is the pinned one,
-# and an `apt-get upgrade` would make the layer non-reproducible.
+
+# Debian security updates on top of the pinned image. scan/policy.md §2 fails any HIGH with a fix
+# available, and the official image lags Debian's security archive (2026-12-04: python:3.12.16-
+# slim-bookworm still carried 6 fixable HIGH). This makes the layer non-reproducible - a trade the
+# maintainer accepted on 2026-12-04: a shipped, fixable vulnerability outranks a bit-identical rebuild.
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends \
+ && apt-get clean \
+ && rm -rf /var/lib/apt/lists/*
