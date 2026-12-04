@@ -124,8 +124,26 @@ async def read_document(
     *,
     repository: DocumentRepository,
     rights_repository: Any | None = None,
+    action: Action = Action.DOCUMENT_READ,
 ) -> Document:
     """Read one document's metadata, or report `not_found`.
+
+    `action` is the authorisation this read is performed under, and it defaults to the strict
+    one. Three of the four callers are re-checks on a content path - the export download's
+    source check, the findings check, and the upload's own - and every one of them must stay
+    DOCUMENT_READ: `policy/acl.py:evaluate` step 3 refuses that action while a document is
+    quarantined, which is what stops an artefact built from an unscanned source from being
+    released. `test_a_quarantined_source_refuses_the_artefact` exists for exactly that and
+    catches it if this default is ever widened.
+
+    `GET /documents/{id}` passes DOCUMENT_LIST instead, because what it returns is the metadata
+    the caller can already obtain from `list_documents` under that same action - id, corpus,
+    state, sensitivity, page count, hash, created_at. Gating identical bytes on the stricter
+    action meant a depositor saw their own document in the list, clicked it, and got
+    "Page introuvable": `authz.denied action=document:read reason_code=quarantined` became a
+    404 that protected nothing, the list having disclosed existence and state one request
+    earlier. Content stays sealed either way - `list_versions` requires VERSION_LIST and
+    `QA_ASK` is in the same refused set.
 
     `rights_repository` is how an open GDPR request reaches the predicate. `policy.acl.evaluate`
     already refuses a blocked or frozen object, but nothing used to *set* either flag, so both
@@ -135,7 +153,7 @@ async def read_document(
     composition root always wires it.
     """
     # Role gate first: it reveals nothing about the object, so a role failure is a plain 403.
-    require_permission(context, Action.DOCUMENT_READ)
+    require_permission(context, action)
 
     filters = require_scoped(
         {"tenant_id": str(context.tenant_id), "document_id": document_id}, context=context
@@ -151,14 +169,14 @@ async def read_document(
         rights_repository=rights_repository,
     )
     row = DocumentRow(acl=acl, metadata=row.metadata)
-    decision = evaluate(context, row.acl, Action.DOCUMENT_READ)
+    decision = evaluate(context, row.acl, action)
     record_decision(decision, context, resource_id=document_id)
     if not decision.allow:
         # Deliberately indistinguishable from "does not exist".
         raise NotFound("document not found", document_id=document_id)
 
     # Re-check on the assembled result: between the first check and now, the row is what we have.
-    if not filter_results(context, [row.acl], Action.DOCUMENT_READ):
+    if not filter_results(context, [row.acl], action):
         raise NotFound("document not found", document_id=document_id)
     return row.metadata
 

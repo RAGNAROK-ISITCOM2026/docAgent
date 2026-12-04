@@ -52,6 +52,16 @@ COPY --from=deps /src /src
 COPY tsconfig.json tsconfig.base.json /src/
 COPY packages /src/packages
 COPY apps/web /src/apps/web
+# The /evaluation dashboard reads these off disk at request time, and next.config.ts already
+# names them in `outputFileTracingIncludes` so the tracer carries them into .next/standalone.
+# That half was implemented; this one was not, so `../../evaluation/baselines/*.md` resolved to
+# nothing in the build context and the tracer had nothing to include. The page then reported
+# "could not read the baseline files" in the image while working in dev - precisely the failure
+# the config's own comment predicts.
+#
+# Only `baselines/`, and only the markdown: the rest of `evaluation/` is datasets and a Python
+# harness that the web unit must never carry.
+COPY evaluation/baselines /src/evaluation/baselines
 
 # No build secret is passed: anything the browser bundle could capture must not exist at build
 # time. Provider keys and session secrets are read by the server at run time only.

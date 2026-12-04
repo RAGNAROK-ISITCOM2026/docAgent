@@ -26,6 +26,19 @@
 !vendor/models/
 !infra/docker/models/
 
+# --- Evaluation baselines read by the /evaluation dashboard -----------------
+# `web.Dockerfile` copies `evaluation/baselines` and `apps/web/next.config.ts` names the same
+# path in `outputFileTracingIncludes`, but this allowlist never re-included it, so the COPY
+# failed with "/evaluation/baselines: not found" and before that the tracer silently had
+# nothing to carry. Three places had to agree and only two did.
+#
+# Scoped to `baselines/` on purpose: `evaluation/` also holds datasets and a Python harness,
+# and re-including the whole tree would put fixtures into the web image - exactly what the
+# deny-by-default rule at the top of this file exists to prevent.
+!evaluation/
+evaluation/*
+!evaluation/baselines/
+
 # --- Legal text shipped with the images -------------------------------------
 !LICENSE
 !LICENSE.md

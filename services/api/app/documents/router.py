@@ -281,6 +281,10 @@ async def read_document(
         document_id,
         repository=repository,  # type: ignore[arg-type]
         rights_repository=rights_repository,
+        # Metadata only, and the same payload `GET /documents` already returns under this
+        # action; see `service.read_document`'s docstring for why the stricter default does not
+        # apply here, and what still refuses a quarantined document.
+        action=Action.DOCUMENT_LIST,
     )
 
 
