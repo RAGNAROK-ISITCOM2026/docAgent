@@ -92,13 +92,13 @@ async def scan_upload(
         return AntivirusVerdict.UNAVAILABLE
     if hasattr(scanner, "scan_stream"):
         return await scan_stream_or_unavailable(
-            scanner,  # type: ignore[arg-type]
+            scanner,
             data,
             timeout_seconds=timeout_seconds,
         )
     if hasattr(scanner, "scan"):
         return await scan_or_unavailable(
-            scanner,  # type: ignore[arg-type]
+            scanner,
             object_key,
             timeout_seconds=timeout_seconds,
         )

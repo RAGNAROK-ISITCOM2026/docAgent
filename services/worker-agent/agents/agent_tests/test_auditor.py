@@ -9,7 +9,7 @@ on the way out rather than trusted to the rules that built it.
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from docagent_shared.context import Role
@@ -145,7 +145,7 @@ def test_a_ruleset_reference_carries_no_rule_bodies() -> None:
 def test_a_payload_cannot_attach_a_rule_definition(field: str) -> None:
     """There is no field to write a rule into, so an inline rule cannot be submitted."""
     with pytest.raises(ValidationError):
-        RulesetRef(ruleset_id="baseline", version="1.0.0", **{field: "anything"})
+        RulesetRef(ruleset_id="baseline", version="1.0.0", **{field: "anything"})  # type: ignore[arg-type]
 
 
 def test_an_unknown_ruleset_is_a_refusal_not_a_best_effort(fake_logger: Any) -> None:
@@ -184,9 +184,9 @@ def test_a_refusal_still_reports_both_counters(fake_logger: Any) -> None:
 def test_both_summary_counters_are_mandatory() -> None:
     """A summary that omits them cannot distinguish a clean audit from an absent one."""
     with pytest.raises(ValidationError):
-        AuditSummary(checks_run=1)
+        AuditSummary(checks_run=1)  # type: ignore[call-arg]
     with pytest.raises(ValidationError):
-        AuditSummary(checks_skipped=1)
+        AuditSummary(checks_skipped=1)  # type: ignore[call-arg]
 
 
 @pytest.mark.parametrize("ruleset_id", ["Baseline", "base line", "../etc/passwd", "base:line"])
@@ -283,7 +283,10 @@ def test_the_broker_call_audits_argument_names_and_never_the_ruleset_value(
 def test_the_lookup_argument_schema_forbids_additional_properties() -> None:
     """Two identifier-shaped strings and nothing else is the whole surface."""
     assert RULES_LOOKUP_SCHEMA["additionalProperties"] is False
-    assert set(RULES_LOOKUP_SCHEMA["properties"]) == {"ruleset_id", "version"}
+    assert set(cast("dict[str, object]", RULES_LOOKUP_SCHEMA["properties"])) == {
+        "ruleset_id",
+        "version",
+    }
     validate_arguments(RULES_LOOKUP_SCHEMA, {"ruleset_id": "baseline", "version": "1.0.0"})
 
 

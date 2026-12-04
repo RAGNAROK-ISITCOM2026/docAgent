@@ -636,9 +636,7 @@ class ExportJobWorker:
             export_id = job.export_id
         except ExportJobError as exc:
             self.exports_failed += 1
-            self._logger.error(
-                "export.rejected", **job.identity.log_fields(), error_code=exc.code
-            )
+            self._logger.error("export.rejected", **job.identity.log_fields(), error_code=exc.code)
             return ExportOutcome(failed=True, error_code=exc.code, requeue=False)
 
         try:

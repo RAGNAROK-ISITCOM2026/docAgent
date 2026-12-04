@@ -114,8 +114,7 @@ def test_the_verifier_declares_no_tool() -> None:
 def test_the_verifier_stop_condition_is_one_verdict_per_claim() -> None:
     """Its stop condition names what it is for: a verdict each, not a global score."""
     assert (
-        VERIFIER_CONTRACT.limits.stop_condition_key
-        == "agent.verifier.stop.one_verdict_per_claim"
+        VERIFIER_CONTRACT.limits.stop_condition_key == "agent.verifier.stop.one_verdict_per_claim"
     )
 
 
@@ -144,7 +143,7 @@ def test_a_verdict_refuses_any_attempt_to_write_a_claims_origin(field: str) -> N
             claim_id="claim-1",
             verdict=Verdict.SUPPORTED,
             confidence=1.0,
-            **{field: "extracted"},
+            **{field: "extracted"},  # type: ignore[arg-type]
         )
 
 
@@ -153,7 +152,7 @@ def test_a_verdict_is_frozen() -> None:
     verdict = ClaimVerdict(claim_id="claim-1", verdict=Verdict.SUPPORTED, confidence=1.0)
 
     with pytest.raises(ValidationError):
-        verdict.verdict = Verdict.CONTRADICTED  # type: ignore[misc]
+        verdict.verdict = Verdict.CONTRADICTED
 
 
 def test_every_non_supported_verdict_must_carry_a_reason_key() -> None:

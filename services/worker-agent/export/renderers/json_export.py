@@ -49,8 +49,7 @@ def export_payload(document: ExportDocument) -> dict[str, object]:
             for section in document.sections
         ],
         "citations": [
-            {"marker": citation.marker, **citation.as_source()}
-            for citation in document.citations
+            {"marker": citation.marker, **citation.as_source()} for citation in document.citations
         ],
     }
 

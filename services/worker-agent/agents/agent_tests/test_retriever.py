@@ -9,7 +9,7 @@ from the question alone.
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from docagent_shared.context import RequestContext, Role
@@ -253,7 +253,9 @@ def test_a_non_positive_budget_cannot_be_requested(make_subject: Callable[..., S
     for overrides in ({"max_chunks": 0}, {"max_tokens": 0}):
         with pytest.raises(ValidationError):
             RetrieverInput(
-                invocation=build_invocation(), subject=make_subject(text=QUESTION), **overrides
+                invocation=build_invocation(),
+                subject=make_subject(text=QUESTION),
+                **cast("dict[str, Any]", overrides),
             )
 
 
@@ -762,7 +764,11 @@ def test_every_non_ok_outcome_carries_a_reason_key(
         ({"max_chunks": 1}, corpus_chunks(make_chunk, 3)),
         ({}, []),
     ):
-        run = retriever_run(logger=fake_logger, subject=make_subject(text=QUESTION), **overrides)
+        run = retriever_run(
+            logger=fake_logger,
+            subject=make_subject(text=QUESTION),
+            **cast("dict[str, Any]", overrides),
+        )
         output = retrieve_evidence(
             run, embedder=fake_embedder, store=make_store(store_chunks), clock=fixed_clock
         )

@@ -527,8 +527,7 @@ class _Consumer:
 
     def __init__(self, *bodies: bytes) -> None:
         self._pending = [
-            QueueMessage(delivery_tag=f"dt-{index}", body=body)
-            for index, body in enumerate(bodies)
+            QueueMessage(delivery_tag=f"dt-{index}", body=body) for index, body in enumerate(bodies)
         ]
         self.acked: list[str] = []
         self.nacked: list[tuple[str, bool]] = []

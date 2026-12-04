@@ -344,7 +344,14 @@ def test_the_report_body_is_the_routes_envelope_with_the_payload_nested() -> Non
     """
     body = _body(_port_input())
 
-    assert set(body) == {"tenant_id", "correlation_id", "run_id", "job_id", "caller_kind", "payload"}
+    assert set(body) == {
+        "tenant_id",
+        "correlation_id",
+        "run_id",
+        "job_id",
+        "caller_kind",
+        "payload",
+    }
     assert body["tenant_id"] == TENANT_A
     assert body["caller_kind"] == "service"
     # Nested, not flattened: the route's `payload` field is a model of its own.

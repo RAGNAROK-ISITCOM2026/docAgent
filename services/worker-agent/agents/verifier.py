@@ -257,7 +257,9 @@ def assert_no_promotion(claims: Sequence[Claim], verdicts: Sequence[ClaimVerdict
             )
 
 
-def _passages_by_citation(pack: EvidencePack | None) -> Mapping[tuple[str, str, int, str, str], str]:
+def _passages_by_citation(
+    pack: EvidencePack | None,
+) -> Mapping[tuple[str, str, int, str, str], str]:
     """Inert source text, keyed by citation. Built once, read as data and nothing else."""
     if pack is None:
         return {}
@@ -312,7 +314,10 @@ def verify(
     payload = run.payload
     supplied = dedupe_citations(
         list(payload.citations)
-        + [scored.chunk.provenance for scored in (payload.evidence_pack.chunks if payload.evidence_pack else ())]
+        + [
+            scored.chunk.provenance
+            for scored in (payload.evidence_pack.chunks if payload.evidence_pack else ())
+        ]
     )
     allowed = {citation_key(citation) for citation in supplied}
     passages = _passages_by_citation(payload.evidence_pack)
@@ -366,7 +371,11 @@ def verify(
         if claim.confidence < payload.min_confidence:
             current = _demote(current, Verdict.UNSUPPORTED, REASON_BELOW_MIN_CONFIDENCE)
         # Whatever a previous pass decided stands unless this one is harsher.
-        prior = Verdict(claim.verification.value) if claim.verification is not Verification.UNVERIFIED else None
+        prior = (
+            Verdict(claim.verification.value)
+            if claim.verification is not Verification.UNVERIFIED
+            else None
+        )
         if prior is not None:
             current = _demote(current, prior, REASON_PRIOR_VERDICT)
 
@@ -417,9 +426,7 @@ def verify(
     return output
 
 
-def apply_verdicts(
-    claims: Sequence[Claim], verdicts: Sequence[ClaimVerdict]
-) -> tuple[Claim, ...]:
+def apply_verdicts(claims: Sequence[Claim], verdicts: Sequence[ClaimVerdict]) -> tuple[Claim, ...]:
     """Stamp verdicts onto claims. Uses Claim.demoted_to, so it can only ever demote."""
     by_id = {verdict.claim_id: verdict for verdict in verdicts}
     return tuple(

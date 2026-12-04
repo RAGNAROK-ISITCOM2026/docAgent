@@ -208,9 +208,7 @@ def test_plan_id_is_a_property_not_a_field() -> None:
 
 
 def test_plan_id_changes_when_the_decision_changes() -> None:
-    assert _plan(WorkflowName.EVIDENCE_AUDIT).plan_id != _plan(
-        WorkflowName.SUBJECT_REPORT
-    ).plan_id
+    assert _plan(WorkflowName.EVIDENCE_AUDIT).plan_id != _plan(WorkflowName.SUBJECT_REPORT).plan_id
 
 
 def test_a_plan_cannot_name_a_step_outside_its_own_workflow() -> None:
@@ -345,13 +343,13 @@ def test_a_plan_whose_step_has_no_node_is_refused() -> None:
 
     broken = dict(NODE_REGISTRY)
     broken.pop("render_report")
-    original = graph_module.NODE_REGISTRY
-    graph_module.NODE_REGISTRY = broken  # type: ignore[assignment]
+    original = graph_module.NODE_REGISTRY  # type: ignore[attr-defined]
+    graph_module.NODE_REGISTRY = broken  # type: ignore[attr-defined]
     try:
         with pytest.raises(PlanValidationError):
             sequence_for(_plan(WorkflowName.SUBJECT_REPORT))
     finally:
-        graph_module.NODE_REGISTRY = original  # type: ignore[assignment]
+        graph_module.NODE_REGISTRY = original  # type: ignore[attr-defined]
 
 
 # ================================================ 4. the five agents run, through the graph
@@ -399,7 +397,7 @@ def test_a_planned_agent_step_with_no_adapter_stops_the_run(
     port_name: str, ports: Ports, limits: RunLimits, state: SupervisorState
 ) -> None:
     """Fail closed. Skipping the step would report a run in which the agent never ran."""
-    unwired = replace(ports, **{port_name: None})
+    unwired = replace(ports, **{port_name: None})  # type: ignore[arg-type]
     with pytest.raises(NodePortUnbound):
         build_graph(ports=unwired, limits=limits).invoke(_audited(state))
 
@@ -457,9 +455,7 @@ def test_a_branch_answering_for_an_unplanned_section_is_a_merge_conflict(
         )
 
 
-def test_the_fan_out_is_bounded(
-    ports: Ports, limits: RunLimits, state: SupervisorState
-) -> None:
+def test_the_fan_out_is_bounded(ports: Ports, limits: RunLimits, state: SupervisorState) -> None:
     """More sections than the envelope allows is refused, never trimmed to fit."""
     specs = tuple(
         SectionSpec(
@@ -523,9 +519,9 @@ def test_a_verifier_contradiction_raises_review(
             outcome=ok_outcome(),
         )
 
-    final = build_graph(
-        ports=replace(ports, verify_section=contradicting), limits=limits
-    ).invoke(_audited(state))
+    final = build_graph(ports=replace(ports, verify_section=contradicting), limits=limits).invoke(
+        _audited(state)
+    )
     assert final.status is RunStatus.AWAITING_REVIEW
 
 

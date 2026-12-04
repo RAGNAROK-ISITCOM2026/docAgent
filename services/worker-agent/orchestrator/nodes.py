@@ -543,9 +543,7 @@ def default_ports(
         )
         output = run.output
         if output is None:
-            return AuditedClaims(
-                findings=(), outcome=run.outcome, requires_human_review=True
-            )
+            return AuditedClaims(findings=(), outcome=run.outcome, requires_human_review=True)
         return AuditedClaims(
             findings=output.findings,
             outcome=run.outcome,
@@ -798,8 +796,10 @@ def _claims_for_section(claims: Sequence[Claim], spec: SectionSpec) -> tuple[Cla
 def _assert_branch_count(count: int, *, step: str) -> None:
     if count > MAX_SECTION_BRANCHES:
         raise RunFanOutLimitExceeded(
-            "run_fanout_limit_exceeded", step=step, branches=count, max_branches=
-            MAX_SECTION_BRANCHES
+            "run_fanout_limit_exceeded",
+            step=step,
+            branches=count,
+            max_branches=MAX_SECTION_BRANCHES,
         )
 
 
@@ -821,9 +821,7 @@ def retrieve_evidence_node(state: SupervisorState, ports: Ports) -> NodeResult:
         top_k=state.request.top_k,
     )
     report = _step_report("retrieve_evidence", AgentRole.RETRIEVER, result.outcome)
-    ports.logger.info(
-        "graph.agent_step", **_agent_log(state, report, abstained=result.abstained)
-    )
+    ports.logger.info("graph.agent_step", **_agent_log(state, report, abstained=result.abstained))
     return NodeResult(
         state.with_review_floor(
             result.outcome.needs_review or result.abstained,
@@ -1008,9 +1006,7 @@ def verify_sections_node(state: SupervisorState, ports: Ports) -> NodeResult:
     raised = False
     for index, written in enumerate(state.written_sections):
         section = written.section
-        claims = tuple(
-            claim for claim in state.claims if claim.claim_id in set(written.claim_ids)
-        )
+        claims = tuple(claim for claim in state.claims if claim.claim_id in set(written.claim_ids))
         if not claims:
             # No claim was written into this section, so there is nothing to verify against.
             # Recorded, and it raises review: an unverifiable section is not a verified one.
@@ -1043,8 +1039,8 @@ def verify_sections_node(state: SupervisorState, ports: Ports) -> NodeResult:
         report = _step_report(f"verify_sections[{index}]", AgentRole.VERIFIER, verdict.outcome)
         reports.append(report)
         verifications.append(verdict.verification)
-        raised = raised or verdict.outcome.needs_review or (
-            verdict.verification.requires_human_review
+        raised = (
+            raised or verdict.outcome.needs_review or (verdict.verification.requires_human_review)
         )
         for claim in verdict.verification.claims:
             demoted[claim.claim_id] = claim

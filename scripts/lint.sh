@@ -252,7 +252,7 @@ else
         continue
       fi
       if RUNNER="$(resolve_tool bun)"; then
-        RUN_ARGS=(--dir "$dir" lint)
+        RUN_ARGS=(run --cwd "$dir" lint)
       elif RUNNER="$(resolve_tool npm)"; then
         RUN_ARGS=(--prefix "$dir" run lint)
       else

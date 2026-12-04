@@ -460,7 +460,7 @@ class ToolBroker:
         )
         try:
             result = spec.handler(call)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - any handler failure is denied and audited, never leaked
             # The exception text is not audited: a handler may embed content in its message.
             self._record(
                 name,

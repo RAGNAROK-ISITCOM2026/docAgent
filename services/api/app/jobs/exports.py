@@ -107,7 +107,7 @@ async def read_export(
     artifact = await store.get(filters=filters)  # type: ignore[attr-defined]
     if artifact is None:
         await _refuse_absent(store, filters, export_id, context=context)
-    manifest = artifact.manifest  # type: ignore[union-attr]
+    manifest = artifact.manifest
 
     # The re-check, before a single byte is opened rather than after they are sent.
     await assert_sources_readable(
@@ -128,7 +128,7 @@ async def read_export(
         byte_count=int(primary.get("byte_size", 0) or 0),
     )
     return StreamingResponse(
-        artifact.chunks(),  # type: ignore[union-attr]
+        artifact.chunks(),
         media_type=media_type,
         headers={
             # The hash of the exact stored bytes: an ETag is a hash of the body, so this is what
@@ -169,7 +169,7 @@ async def read_export_manifest(
     artifact = await store.get(filters=filters)  # type: ignore[attr-defined]
     if artifact is None:
         await _refuse_absent(store, filters, export_id, context=context)
-    manifest = dict(artifact.manifest)  # type: ignore[union-attr]
+    manifest = dict(artifact.manifest)
 
     await assert_sources_readable(
         context,

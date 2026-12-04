@@ -154,9 +154,10 @@ class AuditorOutput(BaseModel):
 
     @model_validator(mode="after")
     def _review_flag_is_not_lowered(self) -> AuditorOutput:
-        if any(finding.requires_human_review for finding in self.findings):
-            if not self.requires_human_review:
-                raise ValueError("a finding demanding review cannot leave the flag down")
+        if not self.requires_human_review and any(
+            finding.requires_human_review for finding in self.findings
+        ):
+            raise ValueError("a finding demanding review cannot leave the flag down")
         if self.requires_human_review and not self.outcome.needs_review:
             # The outcome is what the orchestrator reads; the two must not disagree.
             raise ValueError("requires_human_review must be reflected in the outcome")
@@ -393,9 +394,7 @@ BASELINE_RULESET: Final[RulesetDefinition] = RulesetDefinition(
     rule_keys=frozenset(RULES),
 )
 
-RULESETS: Final[Mapping[str, RulesetDefinition]] = {
-    BASELINE_RULESET.ruleset_id: BASELINE_RULESET
-}
+RULESETS: Final[Mapping[str, RulesetDefinition]] = {BASELINE_RULESET.ruleset_id: BASELINE_RULESET}
 
 RULES_LOOKUP: Final[str] = "rules.lookup"
 
@@ -519,9 +518,7 @@ def audit(
     # The floor drives escalation only. Nothing below it is dropped: suppressing a low-severity
     # finding would make the audit look cleaner than it is.
     escalated = [f for f in findings if f.severity.rank >= payload.severity_floor.rank]
-    ordered = tuple(
-        sorted(findings, key=lambda f: (-f.severity.rank, f.type.value, f.finding_id))
-    )
+    ordered = tuple(sorted(findings, key=lambda f: (-f.severity.rank, f.type.value, f.finding_id)))
 
     # The invariant this agent exists to protect, re-checked on the way out.
     assert_absence_is_not_falsehood(ordered, payload.claims)

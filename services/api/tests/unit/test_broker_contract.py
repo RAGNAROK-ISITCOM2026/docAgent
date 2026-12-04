@@ -38,16 +38,24 @@ def _envelope_path() -> Path:
     """
     import docagent_contracts
 
-    root = Path(docagent_contracts.__file__).resolve().parents[2]
-    envelope = root / "queues" / "_queue-envelope.json"
-    if not envelope.is_file():
-        # Loud and specific: the anti-drift assertion silently passing is the one outcome worse
-        # than it failing.
-        raise AssertionError(
-            f"queue envelope schema not found at {envelope}; "
-            "NO_CONTENT_FIELDS cannot be checked against the contract"
-        )
-    return envelope
+    # An editable install resolves through the package. A regular one does not carry the JSON
+    # schemas: CI installs services/api after packages/contracts, and api's `tool.uv.sources`
+    # path dependency reinstalls contracts non-editable. So also search upward from this file
+    # for the checkout's `packages/contracts`, by name rather than by a counted `..`.
+    installed = Path(docagent_contracts.__file__).resolve().parents[2]
+    candidates = [installed / "queues" / "_queue-envelope.json"] + [
+        ancestor / "packages" / "contracts" / "queues" / "_queue-envelope.json"
+        for ancestor in Path(__file__).resolve().parents
+    ]
+    for envelope in candidates:
+        if envelope.is_file():
+            return envelope
+    # Loud and specific: the anti-drift assertion silently passing is the one outcome worse
+    # than it failing.
+    raise AssertionError(
+        f"queue envelope schema not found at {candidates[0]} or in any parent checkout; "
+        "NO_CONTENT_FIELDS cannot be checked against the contract"
+    )
 
 
 ENVELOPE = _envelope_path()

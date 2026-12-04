@@ -265,9 +265,7 @@ def analyze(
         run.logger.warn("agent.analyzer_no_source", **run.log_fields(), **context.log_fields())
         return AnalyzerOutput(
             claims=(),
-            coverage=AnalyzerCoverage(
-                requested=len(requested), extracted=0, inferred=0, missing=0
-            ),
+            coverage=AnalyzerCoverage(requested=len(requested), extracted=0, inferred=0, missing=0),
             truncation=context.truncation,
             outcome=refusal(reason_key=REASON_NO_SOURCE),
         )

@@ -81,7 +81,7 @@ def test_a_body_cell_that_would_start_with_a_formula_is_guarded() -> None:
 def test_framing_is_rfc4180_and_every_cell_is_quoted() -> None:
     payload = render_csv(document(cited_section("s1"))).content
     assert payload.startswith(b'"section_id","kind"')
-    assert payload.endswith(b'\r\n')
+    assert payload.endswith(b"\r\n")
     assert b"\n" not in payload.replace(b"\r\n", b"")
 
 

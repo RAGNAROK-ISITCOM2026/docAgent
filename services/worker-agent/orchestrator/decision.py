@@ -311,9 +311,7 @@ def reconcile_plan(
         # Versions are a contract, not a heuristic: two different plan schemas cannot be merged.
         raise PlanValidationError("stored_plan_version_mismatch")
 
-    steps = (
-        stored.steps if set(stored.steps) <= set(derived.steps) else derived.steps
-    )
+    steps = stored.steps if set(stored.steps) <= set(derived.steps) else derived.steps
     review_required = stored.review_required or derived.review_required or policy.review_required
     reason_key = stored.review_reason_key or derived.review_reason_key
     if review_required and not reason_key:

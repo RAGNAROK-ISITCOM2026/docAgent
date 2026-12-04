@@ -13,12 +13,13 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Sequence
-from typing import Any, Final, Generic, TypeVar
+from typing import Any, Final, TypeVar
 
 from docagent_shared.errors import DocAgentError
 from docagent_shared.ports import LoggerPort
 from pydantic import BaseModel
 
+from .context import BoundedContext, ContextBudget
 from .contract import (
     AgentContract,
     AgentInvocation,
@@ -31,7 +32,6 @@ from .contract import (
     require_cited_claims,
     resolve_review,
 )
-from .context import BoundedContext, ContextBudget
 from .errors import (
     AgentContractError,
     AgentDeadlineError,
@@ -59,7 +59,7 @@ NON_RETRYABLE: Final[tuple[type[Exception], ...]] = (
 )
 
 
-class AgentRunContext(Generic[InputT]):
+class AgentRunContext[InputT: BaseModel]:
     """What a step function is given. Everything bounded is already bounded here."""
 
     __slots__ = (
@@ -115,7 +115,7 @@ class AgentRunContext(Generic[InputT]):
 StepFn = Callable[[AgentRunContext[InputT]], OutputT]
 
 
-class AgentRun(Generic[OutputT]):
+class AgentRun[OutputT: BaseModel]:
     """The result of a bounded invocation: an output when there is one, and always an outcome."""
 
     __slots__ = ("outcome", "output")
@@ -161,7 +161,7 @@ def _claims_of(output: BaseModel) -> Sequence[Claim]:
     return [claim for claim in claims if isinstance(claim, Claim)]
 
 
-def run_agent(
+def run_agent[InputT: BaseModel, OutputT: BaseModel](
     contract: AgentContract,
     step: StepFn[InputT, OutputT],
     payload: InputT,
@@ -287,7 +287,7 @@ def _usage(*, duration_ms: int, retries: int, budget: ToolBudget) -> AgentUsage:
     return AgentUsage(duration_ms=duration_ms, retries=retries, tool_calls=budget.used)
 
 
-def _validated(
+def _validated[OutputT: BaseModel](
     contract: AgentContract,
     output: OutputT,
     *,

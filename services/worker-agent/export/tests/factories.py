@@ -183,9 +183,7 @@ def cited_section(
     """A section whose body carries one `[n]` marker per citation, as render_report produces."""
     citations = tuple(provenances) if provenances is not None else (prov(),)
     body = "\n".join(f"[{index}] «{text}»" for index in range(1, len(citations) + 1))
-    return RenderedSection(
-        spec=spec(section_id), body=body, citations=citations, status=status
-    )
+    return RenderedSection(spec=spec(section_id), body=body, citations=citations, status=status)
 
 
 def unsupported_section(section_id: str) -> RenderedSection:

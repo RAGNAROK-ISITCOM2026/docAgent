@@ -393,7 +393,7 @@ def test_every_input_model_is_frozen() -> None:
     for model in (payload, payload.section, payload.style, payload.claims[0]):
         assert model.model_config["frozen"] is True
     with pytest.raises(ValidationError):
-        payload.structure_id = "other"  # type: ignore[misc]
+        payload.structure_id = "other"
 
 
 def test_the_output_is_a_new_frozen_object(fake_logger: Any) -> None:
@@ -403,7 +403,7 @@ def test_the_output_is_a_new_frozen_object(fake_logger: Any) -> None:
     assert isinstance(output, EditorOutput)
     assert output.model_config["frozen"] is True
     with pytest.raises(ValidationError):
-        output.body = "rewritten"  # type: ignore[misc]
+        output.body = "rewritten"
 
 
 def test_two_runs_over_the_same_input_render_identically(fake_logger: Any) -> None:

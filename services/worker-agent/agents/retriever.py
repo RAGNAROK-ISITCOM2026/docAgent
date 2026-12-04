@@ -20,6 +20,7 @@ from docagent_shared.evidence import EvidencePack
 from docagent_shared.ports import ClockPort, EmbeddingPort, LoggerPort, VectorStorePort
 from docagent_shared.subject import Subject
 from pydantic import BaseModel, ConfigDict, Field
+
 from rag.budget import apply_budget
 from rag.evidence import build_evidence_pack, with_section_assignments
 from rag.filters import CorpusPolicy, require_retrieval_access
@@ -178,9 +179,7 @@ def retrieve_evidence(
         truncated=truncated,
     )
     if payload.section_ids:
-        pack = with_section_assignments(
-            pack, payload.section_ids, per_section=payload.per_section
-        )
+        pack = with_section_assignments(pack, payload.section_ids, per_section=payload.per_section)
 
     # Re-checked on the assembled pack too: `with_section_assignments` rebuilds it, and the pack
     # is the object that actually travels, so it is the one worth re-verifying.

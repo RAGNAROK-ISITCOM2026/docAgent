@@ -19,6 +19,9 @@ from pathlib import Path
 import pytest
 from helpers import REPO_ROOT, VERSIONS, RecordingOp
 
+# The retention and erasure registers moved here with the db package (dae860b).
+SCHEMA_REGISTERS = REPO_ROOT / "packages" / "db" / "schema"
+
 # Mirrors db/migrations/README.md section 3 and scripts/migrate-check.sh.
 REQUIRED_LABELS = (
     "Purpose:",
@@ -262,15 +265,15 @@ def test_no_open_todo_survives_in_a_migration(version_files) -> None:  # type: i
 
 def test_a_revision_declaring_personal_data_is_cited_in_both_registers(version_files) -> None:  # type: ignore[no-untyped-def]
     """Retention AND erasure, never one. This is the "same change" rule, mechanically."""
-    retention = (REPO_ROOT / "db" / "schema" / "retention.md").read_text(encoding="utf-8")
-    erasure = (REPO_ROOT / "db" / "schema" / "erasure.md").read_text(encoding="utf-8")
+    retention = (SCHEMA_REGISTERS / "retention.md").read_text(encoding="utf-8")
+    erasure = (SCHEMA_REGISTERS / "erasure.md").read_text(encoding="utf-8")
     for path in version_files:
         docstring = ast.get_docstring(ast.parse(path.read_text(encoding="utf-8"))) or ""
         declaration = docstring.split("Personal data:", 1)[1].split("Retention:", 1)[0]
         if "YES" not in declaration.upper():
             continue
-        assert path.stem in retention, f"{path.name} not cited in db/schema/retention.md"
-        assert path.stem in erasure, f"{path.name} not cited in db/schema/erasure.md"
+        assert path.stem in retention, f"{path.name} not cited in packages/db/schema/retention.md"
+        assert path.stem in erasure, f"{path.name} not cited in packages/db/schema/erasure.md"
 
 
 def test_no_retention_declaration_says_indefinitely(version_files) -> None:  # type: ignore[no-untyped-def]
@@ -330,7 +333,7 @@ def test_the_event_journal_retention_matches_the_privacy_retention_table() -> No
 
 def test_the_event_journal_is_in_both_schema_registers() -> None:
     for name in ("retention.md", "erasure.md"):
-        text = (REPO_ROOT / "db" / "schema" / name).read_text(encoding="utf-8")
+        text = (SCHEMA_REGISTERS / name).read_text(encoding="utf-8")
         assert "agui_event_journal" in text, name
 
 
@@ -492,8 +495,8 @@ def test_every_table_a_migration_creates_is_in_both_registers(version_files, mon
     erasure request silently skips — which is exactly how five store families went unregistered
     until they were found by hand.
     """
-    retention = (REPO_ROOT / "db" / "schema" / "retention.md").read_text(encoding="utf-8")
-    erasure = (REPO_ROOT / "db" / "schema" / "erasure.md").read_text(encoding="utf-8")
+    retention = (SCHEMA_REGISTERS / "retention.md").read_text(encoding="utf-8")
+    erasure = (SCHEMA_REGISTERS / "erasure.md").read_text(encoding="utf-8")
     for path in version_files:
         _, recorder, _, _, _ = run_upgrade(path, monkeypatch)
         for table in recorder.tables_created:

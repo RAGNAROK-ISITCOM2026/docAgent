@@ -156,10 +156,11 @@ class AmqpConsumer:
         """One delivery, or None when the queue is empty. Never blocks past the timeout."""
         if self._queue is None:
             raise AdapterUnavailable("runtime_adapter_unavailable", reason="consumer_not_started")
+        queue = self._queue
 
         async def get() -> Any:
             # fail=False: an empty queue is a normal poll result, not an exception.
-            return await self._queue.get(no_ack=False, fail=False)
+            return await queue.get(no_ack=False, fail=False)
 
         # The inner wait is what the broker is given; the outer one keeps a stuck loop bounded.
         message = self._submit(

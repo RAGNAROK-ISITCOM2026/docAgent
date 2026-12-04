@@ -115,7 +115,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, cast
 
 from docagent_shared import Role, Sensitivity, TenantIsolationError
 
@@ -125,7 +125,8 @@ from .core.settings import Settings
 from .documents.antivirus import ClamdScanner
 from .documents.schemas import Document, DocumentState
 from .documents.service import DocumentRow, NewDocument
-from .documents.versions import HASH_PREFIX as _HASH_PREFIX, VersionRecord
+from .documents.versions import HASH_PREFIX as _HASH_PREFIX
+from .documents.versions import VersionRecord
 from .errors import Conflict, InternalError, NotFound, ValidationFailed
 from .jobs.idempotency import IdempotencyRecord
 from .jobs.routing import JobKind, JobState
@@ -239,7 +240,8 @@ class PostgresAclVersions:
         self._pool = pool
 
     async def current(self, tenant_id: str) -> str | None:
-        return await self._pool.fetchval(_CURRENT_ACL_VERSION, tenant_id)
+        # asyncpg is untyped; the column is text, so the row value is a str or NULL.
+        return cast("str | None", await self._pool.fetchval(_CURRENT_ACL_VERSION, tenant_id))
 
     async def bump_if_newer(self, tenant_id: str, candidate: str) -> str:
         value = await self._pool.fetchval(_BUMP_ACL_VERSION, tenant_id, _as_int(candidate))
@@ -1180,7 +1182,7 @@ class InMemoryEventJournal:
             for row in self._rows
             if row.get("tenant_id") == tenant_id
             and row.get("run_id") == run_id
-            and int(row.get("sequence", 0)) > after
+            and int(cast("int", row.get("sequence", 0))) > after
         ][:capped]
 
 
@@ -1559,6 +1561,7 @@ _DOCUMENT_READ_COLUMNS: Final = """
            a.rag_enabled                             AS acl_rag_enabled
 """
 
+
 # `documents.content_sha256` and `document_versions.content_sha256` are bytea, and both INSERTs
 # wrap their parameter in `decode($n, 'hex')`. The application's representation is NOT bare hex:
 # `documents/versions.py:content_hash` returns `sha256:<64 hex>`, a self-describing value that
@@ -1581,7 +1584,6 @@ def _sha256_hex(value: str, *, document_id: str) -> str:
             document_id=document_id,
         )
     return bare
-
 
 
 _INSERT_DOCUMENT: Final = f"""

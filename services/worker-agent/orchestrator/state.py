@@ -253,16 +253,12 @@ class SupervisorState(BaseModel):
         `or` on purpose, in one place, so no caller can read a narrower answer than the gate does.
         """
         return (
-            self.policy.review_required
-            or self.plan.review_required
-            or self.agent_review_required
+            self.policy.review_required or self.plan.review_required or self.agent_review_required
         )
 
     def with_review_floor(self, raised: bool, **changes: object) -> Self:
         """Raise the agent review floor. `and not`-free: False can never lower a standing True."""
-        return self.advance(
-            agent_review_required=self.agent_review_required or raised, **changes
-        )
+        return self.advance(agent_review_required=self.agent_review_required or raised, **changes)
 
     def claim(self, claim_id: str) -> Claim | None:
         for existing in self.claims:

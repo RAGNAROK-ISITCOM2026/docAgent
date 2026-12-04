@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import pytest
 from docagent_shared.report import SectionStatus
 
 from export.errors import CitationResolutionError, ExportBudgetError
 from export.model import ExportFormat, ExportLimits
+from export.renderers.common import RenderedArtifact
 from export.renderers.json_export import JSON_SCHEMA_ID, export_payload, render_json
 from export.tests.factories import (
     ARABIC_TEXT,
@@ -21,8 +23,9 @@ from export.tests.factories import (
 )
 
 
-def _payload(artifact: object) -> dict[str, object]:
-    return json.loads(artifact.content.decode("utf-8"))  # type: ignore[attr-defined]
+def _payload(artifact: RenderedArtifact) -> dict[str, Any]:
+    payload: dict[str, Any] = json.loads(artifact.content.decode("utf-8"))
+    return payload
 
 
 def test_render_json_produces_utf8_json_bytes() -> None:

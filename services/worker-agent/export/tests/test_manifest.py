@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+from typing import Any
 
 import pytest
+from docagent_shared.report import RenderedSection
 
 from export.errors import CitationResolutionError, ExportError
 from export.manifest import (
     MANIFEST_VERSION,
+    ExportManifest,
     artifact_key,
     build_manifest,
     manifest_bytes,
@@ -34,13 +37,13 @@ from export.tests.factories import (
 _MISSING = object()
 
 
-def _build(*sections, **overrides):
+def _build(*sections: RenderedSection, **overrides: Any) -> ExportManifest:
     doc = overrides.pop("doc", None) or document(*sections)
     # Sentinel, not `or`: an explicitly empty artifact list is the point of one test.
     artifacts = overrides.pop("artifacts", _MISSING)
     if artifacts is _MISSING:
         artifacts = [render_json(doc)]
-    kwargs = {
+    kwargs: dict[str, Any] = {
         "ctx": ctx(),
         "clock": FixedClock(),
         "logger": FakeLogger(),
@@ -138,9 +141,7 @@ def test_object_keys_are_immutable_and_versioned() -> None:
 
 def test_a_zero_export_version_is_refused() -> None:
     with pytest.raises(ExportError):
-        artifact_key(
-            tenant_id="t", run_id="r", export_id="e", export_version=0, name="export.json"
-        )
+        artifact_key(tenant_id="t", run_id="r", export_id="e", export_version=0, name="export.json")
 
 
 def test_manifest_id_is_deterministic_for_the_same_bytes() -> None:

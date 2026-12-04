@@ -89,12 +89,9 @@ class LatinPdfEngine:
         objects: list[bytes] = []
         kids = " ".join(f"{oid} 0 R" for oid in page_object_ids)
         objects.append(b"<< /Type /Catalog /Pages 2 0 R >>")
+        objects.append(f"<< /Type /Pages /Kids [{kids}] /Count {len(pages)} >>".encode("ascii"))
         objects.append(
-            f"<< /Type /Pages /Kids [{kids}] /Count {len(pages)} >>".encode("ascii")
-        )
-        objects.append(
-            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica "
-            b"/Encoding /WinAnsiEncoding >>"
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
         )
         for index, stream in enumerate(streams):
             content_id = page_object_ids[index] + 1
@@ -105,9 +102,7 @@ class LatinPdfEngine:
                 ).encode("ascii")
             )
             objects.append(
-                f"<< /Length {len(stream)} >>\nstream\n".encode("ascii")
-                + stream
-                + b"\nendstream"
+                f"<< /Length {len(stream)} >>\nstream\n".encode("ascii") + stream + b"\nendstream"
             )
 
         out = bytearray(b"%PDF-1.4\n")

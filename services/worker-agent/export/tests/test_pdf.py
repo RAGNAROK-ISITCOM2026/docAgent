@@ -39,7 +39,7 @@ class CapturingEngine:
         return self.rtl_ok or not rtl
 
     def write(self, pages: object) -> bytes:
-        self.pages = [list(page) for page in pages]  # type: ignore[union-attr]
+        self.pages = [list(page) for page in pages]  # type: ignore[attr-defined]
         return b"%PDF-fake\n"
 
 

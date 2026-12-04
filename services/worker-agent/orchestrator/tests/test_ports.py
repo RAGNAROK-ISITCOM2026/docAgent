@@ -73,7 +73,7 @@ def test_the_delivery_body_is_never_in_the_repr() -> None:
 def test_a_delivery_is_frozen() -> None:
     message = QueueMessage(delivery_tag="dt-1", body=BODY)
     with pytest.raises(ValidationError):
-        message.delivery_tag = "dt-2"  # type: ignore[misc]
+        message.delivery_tag = "dt-2"
 
 
 def test_a_delivery_refuses_an_unknown_field() -> None:
@@ -98,7 +98,7 @@ def test_the_stored_command_hides_the_question_from_the_repr(run_input: RunInput
 
 def test_the_stored_command_is_frozen(run_input: RunInput) -> None:
     with pytest.raises(ValidationError):
-        run_input.acl_version = "acl-8"  # type: ignore[misc]
+        run_input.acl_version = "acl-8"
 
 
 def test_the_stored_command_refuses_an_unknown_field(

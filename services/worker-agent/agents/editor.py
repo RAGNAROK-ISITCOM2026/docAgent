@@ -235,9 +235,7 @@ def edit_section(run: AgentRunContext[EditorInput]) -> EditorOutput:
 
     # Deterministic order: highest confidence first, then claim_id, so two runs render the same.
     ordered = sorted(usable, key=lambda claim: (-claim.confidence, claim.claim_id))
-    all_citations = dedupe_citations(
-        citation for claim in ordered for citation in claim.citations
-    )
+    all_citations = dedupe_citations(citation for claim in ordered for citation in claim.citations)
 
     cap = payload.token_cap()
     written: list[Claim] = []
@@ -265,16 +263,12 @@ def edit_section(run: AgentRunContext[EditorInput]) -> EditorOutput:
         )
 
     # Re-index against the citations actually used, so no marker ever points past the list.
-    used_citations = dedupe_citations(
-        citation for claim in written for citation in claim.citations
-    )
+    used_citations = dedupe_citations(citation for claim in written for citation in claim.citations)
     body = " ".join(_render(written, used_citations))
     tokens = estimate_tokens(body)
 
     dropped = len(usable) - len(written)
-    inferred = tuple(
-        claim.claim_id for claim in written if claim.support is ClaimSupport.INFERRED
-    )
+    inferred = tuple(claim.claim_id for claim in written if claim.support is ClaimSupport.INFERRED)
     missing_claims = len(payload.claims) - len(usable)
 
     if truncated or dropped:

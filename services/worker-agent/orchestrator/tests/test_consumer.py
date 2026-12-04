@@ -22,9 +22,11 @@ for real, over the conftest fakes, so the budget assertions are end-to-end rathe
 from __future__ import annotations
 
 import json
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 from docagent_shared.context import RequestContext, Role
@@ -199,7 +201,7 @@ class FakeCallback:
         self.payloads: list[dict[str, object]] = []
         self._error = error
 
-    def report(self, payload: dict[str, object]) -> None:
+    def report(self, payload: Mapping[str, object]) -> None:
         self.payloads.append(dict(payload))
         if self._error is not None:
             raise self._error
@@ -249,6 +251,10 @@ def stored_command(policy: PolicySnapshot, plan: WorkflowPlan) -> RunInput:
     )
 
 
+# The fixture returns its builder; tests call it with the keyword overrides they need.
+MakeHarness = Callable[..., Harness]
+
+
 @pytest.fixture
 def make_harness(  # one builder keeps every test free of wiring noise
     tmp_path: Path,
@@ -256,7 +262,7 @@ def make_harness(  # one builder keeps every test free of wiring noise
     ports: Ports,
     limits: RunLimits,
     stored_command: RunInput,
-):
+) -> MakeHarness:
     def build(
         *,
         stored: RunInput | None = None,
@@ -342,7 +348,7 @@ def test_a_heartbeat_interval_beyond_the_liveness_budget_is_refused(limits: RunL
 def test_the_configuration_is_frozen_and_closed(limits: RunLimits) -> None:
     config = ConsumerConfig(limits=limits)
     with pytest.raises(Exception):  # noqa: B017 - pydantic frozen refusal
-        config.queue = "other"  # type: ignore[misc]
+        config.queue = "other"
     with pytest.raises(Exception):  # noqa: B017 - extra="forbid"
         ConsumerConfig(limits=limits, surprise=1)  # type: ignore[call-arg]
 
@@ -521,7 +527,9 @@ def test_outcome_log_fields_are_the_four_decision_fields(state: SupervisorState)
 # ====================================================== a contract breach: no claim
 
 
-def test_a_malformed_delivery_is_refused_before_anything_is_claimed(make_harness) -> None:
+def test_a_malformed_delivery_is_refused_before_anything_is_claimed(
+    make_harness: MakeHarness,
+) -> None:
     harness = make_harness()
     outcome = harness.worker.handle_message(QueueMessage(delivery_tag="dt-1", body=b"{"))
     assert outcome.failed and outcome.requeue is False
@@ -532,7 +540,9 @@ def test_a_malformed_delivery_is_refused_before_anything_is_claimed(make_harness
     assert harness.worker.runs_failed == 1
 
 
-def test_a_delivery_carrying_document_content_is_refused_and_never_echoed(make_harness) -> None:
+def test_a_delivery_carrying_document_content_is_refused_and_never_echoed(
+    make_harness: MakeHarness,
+) -> None:
     harness = make_harness()
     outcome = harness.worker.handle_message(
         QueueMessage(
@@ -549,7 +559,7 @@ def test_a_delivery_carrying_document_content_is_refused_and_never_echoed(make_h
     _assert_no_personal_data(harness.logger)
 
 
-def test_the_loop_sends_a_contract_breach_to_the_dlq(make_harness) -> None:
+def test_the_loop_sends_a_contract_breach_to_the_dlq(make_harness: MakeHarness) -> None:
     harness = make_harness()
     consumer = FakeConsumer([QueueMessage(delivery_tag="dt-1", body=b"not json")])
     assert harness.worker.run(consumer, max_messages=1) == 1
@@ -559,7 +569,9 @@ def test_the_loop_sends_a_contract_breach_to_the_dlq(make_harness) -> None:
 # ================================================= 1. idempotency on the run_id
 
 
-def test_a_claim_refusal_acknowledges_the_redelivery_without_running_it(make_harness) -> None:
+def test_a_claim_refusal_acknowledges_the_redelivery_without_running_it(
+    make_harness: MakeHarness,
+) -> None:
     harness = make_harness(ledger=FakeLedger(terminal={"run-1"}))
     outcome = harness.worker.handle_message(_message(redelivered=True))
 
@@ -575,7 +587,9 @@ def test_a_claim_refusal_acknowledges_the_redelivery_without_running_it(make_har
     assert ("info", "agent.run_duplicate_skipped") in harness.events()
 
 
-def test_a_redelivery_of_a_finished_run_produces_exactly_one_report(make_harness) -> None:
+def test_a_redelivery_of_a_finished_run_produces_exactly_one_report(
+    make_harness: MakeHarness,
+) -> None:
     # The correctness heart of the consumer: the same body twice, one run, one report, two acks.
     harness = make_harness()
     consumer = FakeConsumer([_message(delivery_tag="dt-1"), _message(delivery_tag="dt-2")])
@@ -589,13 +603,13 @@ def test_a_redelivery_of_a_finished_run_produces_exactly_one_report(make_harness
     assert consumer.decisions == [("ack", "dt-1"), ("ack", "dt-2")]
 
 
-def test_the_claim_is_scoped_to_the_tenant_and_names_the_attempt(make_harness) -> None:
+def test_the_claim_is_scoped_to_the_tenant_and_names_the_attempt(make_harness: MakeHarness) -> None:
     harness = make_harness()
     harness.worker.handle_message(_message(attempt=2))
     assert harness.ledger.claims == [("run-1", "tenant-a", 2)]
 
 
-def test_two_distinct_runs_are_each_claimed_and_each_executed(make_harness) -> None:
+def test_two_distinct_runs_are_each_claimed_and_each_executed(make_harness: MakeHarness) -> None:
     harness = make_harness()
     second = {**IDENTITY, "run_id": "run-2"}
     consumer = FakeConsumer(
@@ -607,7 +621,9 @@ def test_two_distinct_runs_are_each_claimed_and_each_executed(make_harness) -> N
     assert harness.worker.runs_done == 2
 
 
-def test_a_ledger_outage_on_claim_is_back_pressure_not_a_dead_loop(make_harness) -> None:
+def test_a_ledger_outage_on_claim_is_back_pressure_not_a_dead_loop(
+    make_harness: MakeHarness,
+) -> None:
     # Without a claim the delivery cannot be executed safely, so it returns to the durable queue.
     # The outage must not end the consume loop with the delivery undecided.
     harness = make_harness(ledger=FakeLedger(claim_error=RuntimeError(SUBJECT_SENTINEL)))
@@ -634,7 +650,9 @@ TERMINAL_CASES = [
 
 
 @pytest.mark.parametrize("error_class", TERMINAL_CASES)
-def test_a_verdict_is_never_requeued(make_harness, error_class: type[DocAgentError]) -> None:
+def test_a_verdict_is_never_requeued(
+    make_harness: MakeHarness, error_class: type[DocAgentError]
+) -> None:
     # The message is the sentinel: a verdict is logged by code, never by message.
     harness = make_harness(fetch_error=error_class(SUBJECT_SENTINEL))
     outcome = harness.worker.handle_message(_message(attempt=1))
@@ -664,7 +682,7 @@ def test_the_retryable_set_is_exactly_transient_infrastructure() -> None:
 
 @pytest.mark.parametrize("error_class", [RunInputUnavailable, NodeFailed, RunAdmissionRejected])
 def test_a_transient_failure_is_requeued_while_attempts_remain(
-    make_harness, error_class: type[DocAgentError]
+    make_harness: MakeHarness, error_class: type[DocAgentError]
 ) -> None:
     harness = make_harness(fetch_error=error_class(SUBJECT_SENTINEL), max_attempts=3)
     outcome = harness.worker.handle_message(_message(attempt=1))
@@ -677,7 +695,7 @@ def test_a_transient_failure_is_requeued_while_attempts_remain(
 
 @pytest.mark.parametrize("error_class", [RunInputUnavailable, NodeFailed, RunAdmissionRejected])
 def test_a_transient_failure_stops_being_requeued_at_the_attempt_cap(
-    make_harness, error_class: type[DocAgentError]
+    make_harness: MakeHarness, error_class: type[DocAgentError]
 ) -> None:
     harness = make_harness(fetch_error=error_class("transient"), max_attempts=3)
     outcome = harness.worker.handle_message(_message(attempt=3))
@@ -685,7 +703,7 @@ def test_a_transient_failure_stops_being_requeued_at_the_attempt_cap(
     assert harness.fields_of("agent.run_failed")["will_retry"] is False
 
 
-def test_a_contract_error_raised_during_a_run_is_never_requeued(make_harness) -> None:
+def test_a_contract_error_raised_during_a_run_is_never_requeued(make_harness: MakeHarness) -> None:
     # Attempt 1 of 3, so the attempt cap cannot be what refuses the retry: the classification is.
     # A replay of a malformed run only replays the bug.
     harness = make_harness(fetch_error=RunContractError("bad stored command"))
@@ -694,14 +712,16 @@ def test_a_contract_error_raised_during_a_run_is_never_requeued(make_harness) ->
     assert outcome.error_code == RunContractError.code
 
 
-def test_an_unavailable_graph_engine_is_not_requeued(make_harness) -> None:
+def test_an_unavailable_graph_engine_is_not_requeued(make_harness: MakeHarness) -> None:
     harness = make_harness(fetch_error=GraphEngineUnavailable("langgraph_not_installed"))
     outcome = harness.worker.handle_message(_message(attempt=1))
     assert outcome.requeue is False
     assert outcome.error_code == GraphEngineUnavailable.code
 
 
-def test_an_unexpected_exception_is_contained_and_reported_by_class(make_harness) -> None:
+def test_an_unexpected_exception_is_contained_and_reported_by_class(
+    make_harness: MakeHarness,
+) -> None:
     harness = make_harness(fetch_error=RuntimeError(SUBJECT_SENTINEL))
     outcome = harness.worker.handle_message(_message())
 
@@ -722,7 +742,7 @@ def test_an_unexpected_exception_is_contained_and_reported_by_class(make_harness
     ],
 )
 def test_the_loop_applies_the_classification_to_the_broker(
-    make_harness, error_class: type[DocAgentError], expected: tuple[str, str]
+    make_harness: MakeHarness, error_class: type[DocAgentError], expected: tuple[str, str]
 ) -> None:
     harness = make_harness(fetch_error=error_class("x"))
     consumer = FakeConsumer([_message()])
@@ -733,7 +753,7 @@ def test_the_loop_applies_the_classification_to_the_broker(
 # ============================================ 3. budgets narrow at consume time
 
 
-def test_the_environment_limits_win_over_a_greedy_message(make_harness) -> None:
+def test_the_environment_limits_win_over_a_greedy_message(make_harness: MakeHarness) -> None:
     harness = make_harness()
     outcome = harness.worker.handle_message(
         _message(
@@ -758,7 +778,7 @@ def test_the_environment_limits_win_over_a_greedy_message(make_harness) -> None:
     assert admitted["budget_max_graph_steps"] == 999  # what was asked, for the audit record
 
 
-def test_a_tighter_message_budget_actually_ends_the_run(make_harness) -> None:
+def test_a_tighter_message_budget_actually_ends_the_run(make_harness: MakeHarness) -> None:
     # Behavioural, not cosmetic: three graph steps cannot complete the eight-node pipeline, so a
     # narrowed budget must produce a typed failure. Drop narrow() and this run completes.
     harness = make_harness()
@@ -768,7 +788,7 @@ def test_a_tighter_message_budget_actually_ends_the_run(make_harness) -> None:
     assert outcome.requeue is False  # an exhausted budget is a verdict
 
 
-def test_a_tighter_timeout_reaches_the_graph(make_harness) -> None:
+def test_a_tighter_timeout_reaches_the_graph(make_harness: MakeHarness) -> None:
     harness = make_harness()
     outcome = harness.worker.handle_message(_message(budgets={**BUDGETS, "run_timeout_seconds": 7}))
     assert outcome.state is not None
@@ -776,7 +796,7 @@ def test_a_tighter_timeout_reaches_the_graph(make_harness) -> None:
     assert harness.fields_of("agent.run_admitted")["effective_run_timeout_s"] == 7.0
 
 
-def test_concurrency_is_never_message_controlled(make_harness) -> None:
+def test_concurrency_is_never_message_controlled(make_harness: MakeHarness) -> None:
     harness = make_harness()
     outcome = harness.worker.handle_message(_message())
     assert outcome.state is not None
@@ -786,7 +806,7 @@ def test_concurrency_is_never_message_controlled(make_harness) -> None:
 # ============================================ the run scope comes from the store
 
 
-def test_the_acl_version_and_roles_come_from_the_stored_command(make_harness) -> None:
+def test_the_acl_version_and_roles_come_from_the_stored_command(make_harness: MakeHarness) -> None:
     # A message cannot name its own roles or ACL version: that is the whole reason `agent.runs`
     # carries a `plan_ref` and the API keeps the command.
     harness = make_harness()
@@ -799,7 +819,7 @@ def test_the_acl_version_and_roles_come_from_the_stored_command(make_harness) ->
     assert "acl-FORGED-9999" not in harness.logger.rendered()
 
 
-def test_the_context_is_scoped_to_the_message_identifiers(make_harness) -> None:
+def test_the_context_is_scoped_to_the_message_identifiers(make_harness: MakeHarness) -> None:
     harness = make_harness()
     harness.worker.handle_message(_message())
     ctx, run_input = harness.factory_calls[0]
@@ -813,7 +833,7 @@ def test_the_context_is_scoped_to_the_message_identifiers(make_harness) -> None:
     assert run_input is harness.stored
 
 
-def test_a_service_caller_becomes_the_context_principal(make_harness) -> None:
+def test_a_service_caller_becomes_the_context_principal(make_harness: MakeHarness) -> None:
     harness = make_harness()
     identity = {k: v for k, v in IDENTITY.items() if k != "user_id"} | {"service_id": "svc-1"}
     harness.worker.handle_message(_message(identity=identity))
@@ -822,7 +842,9 @@ def test_a_service_caller_becomes_the_context_principal(make_harness) -> None:
     assert harness.fields_of("agent.run_admitted")["caller_kind"] == "service"
 
 
-def test_the_stored_plan_reference_is_fetched_within_the_run_scope(make_harness) -> None:
+def test_the_stored_plan_reference_is_fetched_within_the_run_scope(
+    make_harness: MakeHarness,
+) -> None:
     harness = make_harness()
     harness.worker.handle_message(_message())
     assert harness.run_input.calls == [("plan/abc123", "run-1", "tenant-a")]
@@ -830,7 +852,7 @@ def test_the_stored_plan_reference_is_fetched_within_the_run_scope(make_harness)
 
 @pytest.mark.parametrize("roles", [frozenset(), frozenset({Role.PLATFORM_ADMIN})])
 def test_a_caller_without_a_content_role_is_refused_before_any_port_is_built(
-    make_harness, stored_command: RunInput, roles: frozenset[Role]
+    make_harness: MakeHarness, stored_command: RunInput, roles: frozenset[Role]
 ) -> None:
     # platform_admin alone is refused by design: no tenant content without a logged exception.
     harness = make_harness(stored=stored_command.model_copy(update={"roles": roles}))
@@ -841,7 +863,7 @@ def test_a_caller_without_a_content_role_is_refused_before_any_port_is_built(
 
 
 def test_a_stored_plan_that_drops_a_mandatory_review_is_refused(
-    make_harness, stored_command: RunInput
+    make_harness: MakeHarness, stored_command: RunInput
 ) -> None:
     # The stored plan is untrusted until re-validated: it was written by another process.
     stored = stored_command.model_copy(
@@ -859,7 +881,7 @@ def test_a_stored_plan_that_drops_a_mandatory_review_is_refused(
 
 
 def test_a_review_required_run_halts_and_is_acknowledged(
-    make_harness, stored_command: RunInput
+    make_harness: MakeHarness, stored_command: RunInput
 ) -> None:
     stored = stored_command.model_copy(
         update={
@@ -889,13 +911,15 @@ def test_a_review_required_run_halts_and_is_acknowledged(
 # ============================================================= the ledger write
 
 
-def test_the_ledger_records_the_terminal_status_and_no_failure_code(make_harness) -> None:
+def test_the_ledger_records_the_terminal_status_and_no_failure_code(
+    make_harness: MakeHarness,
+) -> None:
     harness = make_harness()
     harness.worker.handle_message(_message())
     assert harness.ledger.finishes == [("run-1", "tenant-a", RunStatus.COMPLETED, None)]
 
 
-def test_the_ledger_records_the_failure_code_of_a_refused_run(make_harness) -> None:
+def test_the_ledger_records_the_failure_code_of_a_refused_run(make_harness: MakeHarness) -> None:
     harness = make_harness(fetch_error=AuthorizationError("denied"))
     harness.worker.handle_message(_message())
     assert harness.ledger.finishes == [
@@ -903,7 +927,9 @@ def test_the_ledger_records_the_failure_code_of_a_refused_run(make_harness) -> N
     ]
 
 
-def test_a_ledger_write_failure_requeues_the_run_and_withholds_the_report(make_harness) -> None:
+def test_a_ledger_write_failure_requeues_the_run_and_withholds_the_report(
+    make_harness: MakeHarness,
+) -> None:
     # The ledger is the source of truth for idempotency: if it cannot be written the run must come
     # back, not be reported as settled.
     harness = make_harness(ledger=FakeLedger(finish_error=RuntimeError(SUBJECT_SENTINEL)))
@@ -917,7 +943,9 @@ def test_a_ledger_write_failure_requeues_the_run_and_withholds_the_report(make_h
     _assert_no_personal_data(harness.logger)
 
 
-def test_a_requeued_transient_failure_is_never_written_to_the_ledger(make_harness) -> None:
+def test_a_requeued_transient_failure_is_never_written_to_the_ledger(
+    make_harness: MakeHarness,
+) -> None:
     # A run going back to the durable queue is not settled, so no terminal row is written: the
     # ledger's lease expiry releases the claim, as it does for a worker that crashed mid-run.
     harness = make_harness(fetch_error=RunInputUnavailable("store down"))
@@ -927,7 +955,7 @@ def test_a_requeued_transient_failure_is_never_written_to_the_ledger(make_harnes
     assert harness.worker.runs_failed == 1  # the attempt still counts as a failed attempt
 
 
-def test_a_requeued_run_stays_claimable_for_its_retry(make_harness) -> None:
+def test_a_requeued_run_stays_claimable_for_its_retry(make_harness: MakeHarness) -> None:
     """The retry AGENT_MAX_ATTEMPTS pays for must actually run, not be acked as a duplicate."""
     harness = make_harness(fetch_error=RunInputUnavailable("store down"))
     first = harness.worker.handle_message(_message(delivery_tag="dt-1", attempt=1))
@@ -940,7 +968,7 @@ def test_a_requeued_run_stays_claimable_for_its_retry(make_harness) -> None:
 # =================================================================== the callback
 
 
-def test_the_report_carries_identifiers_and_counts_only(make_harness) -> None:
+def test_the_report_carries_identifiers_and_counts_only(make_harness: MakeHarness) -> None:
     """Exactly `RunCallback`'s fields, and not one more.
 
     This assertion used to list `corpus_id`, `plan_ref`, `attempt` and `document_count` as well,
@@ -997,7 +1025,7 @@ def test_a_non_terminal_status_is_refused_rather_than_reported_as_an_outcome() -
     assert RunStatus.RUNNING not in CALLBACK_STATUS
 
 
-def test_the_report_never_carries_the_rendered_document(make_harness) -> None:
+def test_the_report_never_carries_the_rendered_document(make_harness: MakeHarness) -> None:
     # The final state holds the report body, the chunk text and the question; the callback must
     # carry none of it. The API reads the content from its own stores.
     harness = make_harness()
@@ -1009,7 +1037,7 @@ def test_the_report_never_carries_the_rendered_document(make_harness) -> None:
     assert not FORBIDDEN_FIELDS.intersection(harness.callback.payloads[0])
 
 
-def test_a_failed_run_reports_its_code_and_no_run_counts(make_harness) -> None:
+def test_a_failed_run_reports_its_code_and_no_run_counts(make_harness: MakeHarness) -> None:
     harness = make_harness(fetch_error=AuthorizationError("denied"))
     harness.worker.handle_message(_message())
     assert harness.callback is not None
@@ -1019,7 +1047,7 @@ def test_a_failed_run_reports_its_code_and_no_run_counts(make_harness) -> None:
     assert "steps_used" not in payload  # no state to count
 
 
-def test_a_callback_outage_does_not_change_the_outcome(make_harness) -> None:
+def test_a_callback_outage_does_not_change_the_outcome(make_harness: MakeHarness) -> None:
     harness = make_harness(callback_error=RuntimeError(SUBJECT_SENTINEL))
     outcome = harness.worker.handle_message(_message())
     assert outcome.status is RunStatus.COMPLETED
@@ -1029,7 +1057,7 @@ def test_a_callback_outage_does_not_change_the_outcome(make_harness) -> None:
     _assert_no_personal_data(harness.logger)
 
 
-def test_a_worker_without_a_callback_still_settles_the_run(make_harness) -> None:
+def test_a_worker_without_a_callback_still_settles_the_run(make_harness: MakeHarness) -> None:
     harness = make_harness(with_callback=False)
     outcome = harness.worker.handle_message(_message())
     assert outcome.status is RunStatus.COMPLETED
@@ -1039,7 +1067,7 @@ def test_a_worker_without_a_callback_still_settles_the_run(make_harness) -> None
 # ============================================ 5. the loop, concurrency, shutdown
 
 
-def test_the_loop_handles_at_most_max_messages(make_harness) -> None:
+def test_the_loop_handles_at_most_max_messages(make_harness: MakeHarness) -> None:
     harness = make_harness()
     consumer = FakeConsumer(
         [
@@ -1052,14 +1080,14 @@ def test_the_loop_handles_at_most_max_messages(make_harness) -> None:
     assert len(consumer.pending) == 1
 
 
-def test_the_loop_polls_with_the_configured_timeout(make_harness) -> None:
+def test_the_loop_polls_with_the_configured_timeout(make_harness: MakeHarness) -> None:
     harness = make_harness()
     consumer = FakeConsumer([_message()])
     harness.worker.run(consumer, max_messages=1)
     assert consumer.poll_timeouts == [harness.config.poll_timeout_seconds]
 
 
-def test_an_empty_queue_is_not_a_failure(make_harness) -> None:
+def test_an_empty_queue_is_not_a_failure(make_harness: MakeHarness) -> None:
     harness = make_harness()
     consumer = FakeConsumer([])
     assert harness.worker.run(consumer, max_messages=1) == 0
@@ -1067,7 +1095,7 @@ def test_an_empty_queue_is_not_a_failure(make_harness) -> None:
     assert json.loads(harness.heartbeat_path.read_text())["state"] == "idle"
 
 
-def test_stop_before_the_first_poll_consumes_nothing(make_harness) -> None:
+def test_stop_before_the_first_poll_consumes_nothing(make_harness: MakeHarness) -> None:
     harness = make_harness()
     harness.worker.stop()
     consumer = FakeConsumer([_message()])
@@ -1076,7 +1104,7 @@ def test_stop_before_the_first_poll_consumes_nothing(make_harness) -> None:
     assert consumer.decisions == []
 
 
-def test_stop_during_a_run_finishes_the_current_delivery_only(make_harness) -> None:
+def test_stop_during_a_run_finishes_the_current_delivery_only(make_harness: MakeHarness) -> None:
     # Clean shutdown: the loop never kills a run mid-flight, and it never starts another.
     harness = make_harness()
     harness.ledger.on_finish = harness.worker.stop
@@ -1091,7 +1119,7 @@ def test_stop_during_a_run_finishes_the_current_delivery_only(make_harness) -> N
     assert len(consumer.pending) == 1
 
 
-def test_the_counters_count_runs_not_deliveries(make_harness) -> None:
+def test_the_counters_count_runs_not_deliveries(make_harness: MakeHarness) -> None:
     harness = make_harness()
     consumer = FakeConsumer(
         [
@@ -1105,14 +1133,16 @@ def test_the_counters_count_runs_not_deliveries(make_harness) -> None:
     assert (beat["runs_done"], beat["runs_failed"]) == (1, 1)
 
 
-def test_the_heartbeat_marks_processing_and_returns_to_idle(make_harness) -> None:
+def test_the_heartbeat_marks_processing_and_returns_to_idle(make_harness: MakeHarness) -> None:
     harness = make_harness()
     consumer = FakeConsumer([_message()])
     harness.worker.run(consumer, max_messages=1)
     assert json.loads(harness.heartbeat_path.read_text())["state"] == "idle"
 
 
-def test_the_admission_gate_is_released_between_deliveries(make_harness, limits) -> None:
+def test_the_admission_gate_is_released_between_deliveries(
+    make_harness: MakeHarness, limits: RunLimits
+) -> None:
     # One gate for the whole worker, so the slot must be released on every path or the second
     # delivery would be refused with run_admission_rejected.
     single = limits.model_copy(update={"max_concurrent_runs": 1})
@@ -1148,7 +1178,7 @@ def test_a_saturated_admission_gate_is_back_pressure_not_a_verdict(
     # *before* the graph takes an admission slot, so recursing from there would re-enter while no
     # slot is held and prove nothing. `retrieve` runs inside the slot, which is the state this
     # test is about.
-    def reentrant_retrieve(subject, *, ctx, top_k):
+    def reentrant_retrieve(subject: object, *, ctx: RequestContext, top_k: int) -> Any:
         # Simulates a concurrent delivery arriving while this run holds the slot.
         return worker.execute(_job(identity={**IDENTITY, "run_id": "run-2"}))
 
@@ -1168,14 +1198,16 @@ def test_a_saturated_admission_gate_is_back_pressure_not_a_verdict(
 # ========================================================= 4. the log-leak sweep
 
 
-def test_no_log_line_of_a_complete_run_carries_personal_data(make_harness) -> None:
+def test_no_log_line_of_a_complete_run_carries_personal_data(make_harness: MakeHarness) -> None:
     harness = make_harness()
     harness.worker.run(FakeConsumer([_message()]), max_messages=1)
     assert len(harness.logger.calls) > 3  # the sweep is worthless over an empty log
     _assert_no_personal_data(harness.logger)
 
 
-def test_every_log_line_of_a_run_carries_the_run_and_correlation_ids(make_harness) -> None:
+def test_every_log_line_of_a_run_carries_the_run_and_correlation_ids(
+    make_harness: MakeHarness,
+) -> None:
     harness = make_harness()
     harness.worker.run(FakeConsumer([_message()]), max_messages=1)
     for level, event, fields in harness.logger.calls:
@@ -1183,7 +1215,7 @@ def test_every_log_line_of_a_run_carries_the_run_and_correlation_ids(make_harnes
         assert fields.get("correlation_id") == "cid-0123456789ab", (level, event)
 
 
-def test_no_log_line_names_the_user_id(make_harness) -> None:
+def test_no_log_line_names_the_user_id(make_harness: MakeHarness) -> None:
     # In some deployments user_id is an email address, so it is never a log field.
     harness = make_harness()
     harness.worker.run(FakeConsumer([_message()]), max_messages=1)
@@ -1191,7 +1223,9 @@ def test_no_log_line_names_the_user_id(make_harness) -> None:
         assert "user_id" not in fields, event
 
 
-def test_the_admitted_line_carries_the_scope_and_the_budgets_only(make_harness) -> None:
+def test_the_admitted_line_carries_the_scope_and_the_budgets_only(
+    make_harness: MakeHarness,
+) -> None:
     harness = make_harness()
     harness.worker.handle_message(_message())
     fields = harness.fields_of("agent.run_admitted")

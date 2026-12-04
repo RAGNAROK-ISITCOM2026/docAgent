@@ -98,3 +98,17 @@ module = [
   "app.realtime.ws_router",
 ]
 disable_error_code = ["untyped-decorator"]
+
+# docagent_contracts is our own generated package but ships no py.typed marker, so mypy is told
+# to analyse it when it can. Installed editable (CI and local dev), setuptools maps the package
+# onto generated/python through an import hook mypy cannot follow, so it may also be missing;
+# broker.py only uses it to build a lookup table. asyncpg publishes no stubs; it is reached only
+# through the composition root, which casts what it returns.
+[[tool.mypy.overrides]]
+module = ["docagent_contracts", "docagent_contracts.*"]
+follow_untyped_imports = true
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["asyncpg", "asyncpg.*"]
+ignore_missing_imports = true

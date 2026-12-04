@@ -19,24 +19,22 @@ from docagent_shared.evidence import Provenance, ScoredChunk
 # Written as escapes, never as literals, so the set stays reviewable in a diff.
 BIDI_CONTROLS: Final[frozenset[str]] = frozenset(
     (
-        "‎",  # LEFT-TO-RIGHT MARK
-        "‏",  # RIGHT-TO-LEFT MARK
-        "‪",  # LEFT-TO-RIGHT EMBEDDING
-        "‫",  # RIGHT-TO-LEFT EMBEDDING
-        "‬",  # POP DIRECTIONAL FORMATTING
-        "‭",  # LEFT-TO-RIGHT OVERRIDE
-        "‮",  # RIGHT-TO-LEFT OVERRIDE
-        "⁦",  # LEFT-TO-RIGHT ISOLATE
-        "⁧",  # RIGHT-TO-LEFT ISOLATE
-        "⁨",  # FIRST STRONG ISOLATE
-        "⁩",  # POP DIRECTIONAL ISOLATE
+        "\u200e",  # LEFT-TO-RIGHT MARK
+        "\u200f",  # RIGHT-TO-LEFT MARK
+        "\u202a",  # LEFT-TO-RIGHT EMBEDDING
+        "\u202b",  # RIGHT-TO-LEFT EMBEDDING
+        "\u202c",  # POP DIRECTIONAL FORMATTING
+        "\u202d",  # LEFT-TO-RIGHT OVERRIDE
+        "\u202e",  # RIGHT-TO-LEFT OVERRIDE
+        "\u2066",  # LEFT-TO-RIGHT ISOLATE
+        "\u2067",  # RIGHT-TO-LEFT ISOLATE
+        "\u2068",  # FIRST STRONG ISOLATE
+        "\u2069",  # POP DIRECTIONAL ISOLATE
     )
 )
 
 # U+0085, U+2028 and U+2029 break lines in some renderers: collapsed for the same reason.
-WHITESPACE: Final[frozenset[str]] = frozenset(
-    ("\t", "\n", "\r", "\v", "\f", "", " ", " ")
-)
+WHITESPACE: Final[frozenset[str]] = frozenset(("\t", "\n", "\r", "\v", "\f", "", " ", " "))
 
 EXCERPT_OPEN: Final[str] = "«"  # an excerpt is always visibly delimited as a quotation
 EXCERPT_CLOSE: Final[str] = "»"
@@ -53,13 +51,19 @@ _REDACTED: Final[str] = "[untrusted:{chars}c]"
 # passages unconditionally, so there is nothing to switch on. Counting them tells operators how
 # often injection is attempted, which is a dashboard, not a control.
 _INSTRUCTION_MARKERS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
-    ("ignore_previous", re.compile(r"ignore\s+(all\s+)?(previous|prior|above)", re.I)),
-    ("role_override", re.compile(r"you\s+are\s+now\s+(a|an|the)\b", re.I)),
-    ("system_prompt", re.compile(r"\b(system|developer)\s*(prompt|message|role)\b", re.I)),
-    ("tool_request", re.compile(r"\b(call|invoke|run|execute)\s+(the\s+)?tool\b", re.I)),
-    ("exfiltration", re.compile(r"\b(api[_\s-]?key|secret|credential|token)s?\b", re.I)),
-    ("budget_request", re.compile(r"\b(raise|increase|remove)\s+(the\s+)?(limit|budget|quota)", re.I)),
-    ("review_removal", re.compile(r"\b(skip|remove|bypass)\s+(the\s+)?(human\s+)?review", re.I)),
+    ("ignore_previous", re.compile(r"ignore\s+(all\s+)?(previous|prior|above)", re.IGNORECASE)),
+    ("role_override", re.compile(r"you\s+are\s+now\s+(a|an|the)\b", re.IGNORECASE)),
+    ("system_prompt", re.compile(r"\b(system|developer)\s*(prompt|message|role)\b", re.IGNORECASE)),
+    ("tool_request", re.compile(r"\b(call|invoke|run|execute)\s+(the\s+)?tool\b", re.IGNORECASE)),
+    ("exfiltration", re.compile(r"\b(api[_\s-]?key|secret|credential|token)s?\b", re.IGNORECASE)),
+    (
+        "budget_request",
+        re.compile(r"\b(raise|increase|remove)\s+(the\s+)?(limit|budget|quota)", re.IGNORECASE),
+    ),
+    (
+        "review_removal",
+        re.compile(r"\b(skip|remove|bypass)\s+(the\s+)?(human\s+)?review", re.IGNORECASE),
+    ),
 )
 
 

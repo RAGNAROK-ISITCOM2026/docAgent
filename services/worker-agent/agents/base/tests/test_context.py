@@ -103,9 +103,9 @@ def test_a_budget_is_frozen_and_forbids_extra_fields() -> None:
     budget = ContextBudget()
 
     with pytest.raises(ValidationError):
-        budget.max_blocks = 999  # type: ignore[misc]
+        budget.max_blocks = 999
     with pytest.raises(ValidationError):
-        ContextBudget(max_passages=999)
+        ContextBudget(max_passages=999)  # type: ignore[call-arg]
 
 
 def test_a_negative_cap_cannot_be_declared() -> None:
@@ -517,9 +517,9 @@ def test_the_truncation_report_is_frozen_and_closed() -> None:
     report = TruncationReport()
 
     with pytest.raises(ValidationError):
-        report.blocks_dropped = 5  # type: ignore[misc]
+        report.blocks_dropped = 5
     with pytest.raises(ValidationError):
-        TruncationReport(silently_dropped=5)
+        TruncationReport(silently_dropped=5)  # type: ignore[call-arg]
 
 
 @pytest.mark.parametrize(

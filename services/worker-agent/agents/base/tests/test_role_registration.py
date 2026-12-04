@@ -16,18 +16,18 @@ See `agents/README.md` §4 for the long form of each decision.
 
 from __future__ import annotations
 
-import importlib.util
+import tomllib
 from pathlib import Path
 
 import pytest
 
 from agents.base.contract import (
     REGISTRY,
-    AgentContractError,
     AgentRole,
     ContractLimits,
     get_contract,
 )
+from agents.base.errors import AgentContractError
 
 # The four roles with no contract, and the one-line reason each is absent.
 DELIBERATELY_UNREGISTERED: dict[AgentRole, str] = {
@@ -48,6 +48,7 @@ SHIPPED: tuple[AgentRole, ...] = (
 _AGENTS_DIR = Path(__file__).resolve().parents[2]
 _WORKER_ROOT = _AGENTS_DIR.parent
 _THIS_FILE = Path(__file__).name
+_OCR_DISTRIBUTION = "docagent-worker-ocr"
 
 
 @pytest.fixture(autouse=True)
@@ -108,8 +109,19 @@ def test_the_agent_plane_cannot_even_import_the_ocr_implementation() -> None:
     forbids outright. Its declared tools (S3, native PDF extraction, the OCR model) are also the
     worker's own capabilities, not broker-mediated tools some prompt chooses between — the Tool
     Broker exists to stop a prompted actor picking an unauthorized tool, and OCR picks nothing.
+
+    Checked against what the image installs, not against `sys.path`: CI and local development put
+    every package in one shared venv, where `worker_ocr` is always findable. The worker-agent image
+    resolves only this package's pyproject and uv.lock, so neither may name the OCR distribution.
     """
-    assert importlib.util.find_spec("worker_ocr") is None
+    project = tomllib.loads((_WORKER_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    declared = list(project["project"].get("dependencies", []))
+    for extra in project["project"].get("optional-dependencies", {}).values():
+        declared.extend(extra)
+    assert not [dep for dep in declared if dep.lower().startswith(_OCR_DISTRIBUTION)]
+
+    lock = (_WORKER_ROOT / "uv.lock").read_text(encoding="utf-8")
+    assert f'name = "{_OCR_DISTRIBUTION}"' not in lock
 
 
 def test_no_agent_module_imports_the_ocr_worker() -> None:

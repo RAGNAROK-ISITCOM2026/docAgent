@@ -178,7 +178,10 @@ def test_truncation_is_deterministic_and_marked() -> None:
 
 def test_truncation_never_leaves_a_dangling_space_before_the_mark() -> None:
     """Cutting mid-collapse would make two runs differ on whitespace alone."""
-    assert quote_excerpt("ab      cdef", max_chars=3) == f"{EXCERPT_OPEN}ab{TRUNCATION_MARK}{EXCERPT_CLOSE}"
+    assert (
+        quote_excerpt("ab      cdef", max_chars=3)
+        == f"{EXCERPT_OPEN}ab{TRUNCATION_MARK}{EXCERPT_CLOSE}"
+    )
 
 
 def test_an_excerpt_shorter_than_the_cap_is_not_marked_as_truncated() -> None:

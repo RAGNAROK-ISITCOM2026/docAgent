@@ -8,6 +8,7 @@ replaced it: no right completes until every store it reaches reports a timed res
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -104,7 +105,7 @@ def test_every_retention_store_is_either_listed_or_deliberately_out(kind: Rights
     """Coverage is accounted for: a store is on the list, or named in the module's `# out:` note."""
     listed = {store for store, _ in CHECKLISTS[kind]}
     source = __import__("app.privacy.checklists", fromlist=["x"]).__file__ or ""
-    text = open(source, encoding="utf-8").read()
+    text = Path(source).read_text(encoding="utf-8")
     for store in ALL_STORES:
         assert store in listed or store in text, store
 

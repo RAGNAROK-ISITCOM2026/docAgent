@@ -136,7 +136,7 @@ def test_a_contract_is_frozen_and_forbids_extra_fields() -> None:
     contract = build_contract()
 
     with pytest.raises(ValidationError):
-        contract.limits = build_contract_limits()  # type: ignore[misc]
+        contract.limits = build_contract_limits()
     with pytest.raises(ValidationError):
         build_contract(bypass_review=True)
 
@@ -533,7 +533,7 @@ def test_a_complete_location_passes_the_same_gate() -> None:
     """The accepted shape, so the rejections above are about the blank field alone."""
     complete = BlankLocation()
 
-    assert require_provenance((complete,), what="claim") == (complete,)  # type: ignore[arg-type]
+    assert require_provenance((complete,), what="claim") == (complete,)  # type: ignore[arg-type,comparison-overlap]
 
 
 def test_a_well_formed_provenance_cannot_hold_a_blank_identifier() -> None:
@@ -750,7 +750,7 @@ def test_the_falsehood_asserting_finding_types_are_enumerated() -> None:
     assert ASSERTS_FALSEHOOD <= set(FindingType)
 
 
-@pytest.mark.parametrize("finding_type", sorted(ASSERTS_FALSEHOOD, key=lambda t: t.value))
+@pytest.mark.parametrize("finding_type", sorted(ASSERTS_FALSEHOOD))
 def test_no_falsehood_asserting_finding_may_rest_only_on_missing_claims(
     finding_type: FindingType,
 ) -> None:
@@ -813,7 +813,7 @@ def test_a_finding_must_point_at_a_page_and_a_block_to_be_contestable() -> None:
         Finding(**fields)
 
 
-@pytest.mark.parametrize("status", sorted(CLOSED_FINDING_STATUSES, key=lambda s: s.value))
+@pytest.mark.parametrize("status", sorted(CLOSED_FINDING_STATUSES))
 def test_a_finding_can_only_be_closed_with_a_human_review_record(status: FindingStatus) -> None:
     """Resolved, dismissed and false-positive are human decisions, so they need the proof."""
     with pytest.raises(FieldInvariantError):

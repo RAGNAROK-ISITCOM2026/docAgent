@@ -200,7 +200,9 @@ def test_a_refused_base_url_is_refused_not_repaired(url: str) -> None:
         _assert_base_url(url)
 
 
-@pytest.mark.parametrize("url", ["http://api:8000", "https://api.internal", "http://127.0.0.1:8000/"])
+@pytest.mark.parametrize(
+    "url", ["http://api:8000", "https://api.internal", "http://127.0.0.1:8000/"]
+)
 def test_an_operator_supplied_internal_url_is_accepted(url: str) -> None:
     """Loopback is allowed on purpose: single-host is the target topology, not a tenant endpoint."""
     assert _assert_base_url(url)
@@ -546,27 +548,27 @@ def test_a_transport_fault_is_transient_and_names_only_the_error_class() -> None
 
 
 def test_the_ledger_reads_a_boolean_verdict_and_nothing_else() -> None:
-    from docagent_shared.ids import TenantId
+    from docagent_shared.ids import RunId, TenantId
 
     from orchestrator.adapters.internal_api import InternalRunLedger
 
     ledger = InternalRunLedger(_client(_responder(200, {"claimed": True})))  # type: ignore[arg-type]
-    assert ledger.claim("run-1", tenant_id=TenantId("tenant-a"), attempt=1) is True
+    assert ledger.claim(RunId("run-1"), tenant_id=TenantId("tenant-a"), attempt=1) is True
 
     refused = InternalRunLedger(_client(_responder(200, {"claimed": False})))  # type: ignore[arg-type]
-    assert refused.claim("run-1", tenant_id=TenantId("tenant-a"), attempt=2) is False
+    assert refused.claim(RunId("run-1"), tenant_id=TenantId("tenant-a"), attempt=2) is False
 
 
 def test_an_unreadable_ledger_verdict_is_transient_not_a_guess() -> None:
     """Fail closed in the direction that cannot duplicate work: requeue rather than run."""
-    from docagent_shared.ids import TenantId
+    from docagent_shared.ids import RunId, TenantId
 
     from orchestrator.adapters.internal_api import InternalRunLedger
     from orchestrator.errors import RunInputUnavailable
 
     ledger = InternalRunLedger(_client(_responder(200, {"claimed": "maybe"})))  # type: ignore[arg-type]
     with pytest.raises(RunInputUnavailable):
-        ledger.claim("run-1", tenant_id=TenantId("tenant-a"), attempt=1)
+        ledger.claim(RunId("run-1"), tenant_id=TenantId("tenant-a"), attempt=1)
 
 
 def test_a_stored_command_that_fails_validation_never_echoes_its_contents() -> None:
@@ -756,14 +758,14 @@ def test_the_derived_policy_actually_reaches_the_bound_retrieve_port(
 @pytest.mark.parametrize(
     "bad",
     [
-        "run/../../etc/passwd",   # path traversal into another route
-        "run-1/command",          # a second path segment
-        "run 1",                  # whitespace: request splitting
+        "run/../../etc/passwd",  # path traversal into another route
+        "run-1/command",  # a second path segment
+        "run 1",  # whitespace: request splitting
         "run\n1",
         "run#1",
-        "run?x=1",                # a query the API would parse as its own
+        "run?x=1",  # a query the API would parse as its own
         "run%2f1",
-        "x" * 65,                 # over the ADR 0019 bound
+        "x" * 65,  # over the ADR 0019 bound
         "",
     ],
 )
@@ -793,23 +795,30 @@ def test_a_run_id_that_is_not_an_opaque_id_is_refused(bad: str) -> None:
 @pytest.mark.parametrize("good", ["run-abc123", "run_1", "RUN-1", "r", "x" * 64])
 def test_an_opaque_prefixed_run_id_is_accepted(good: str) -> None:
     """ADR 0019: `run-<32hex>` and friends are the real shape. Parse nothing out of them."""
+    from docagent_shared.ids import CorrelationId, RunId, TenantId
+
     from orchestrator.runs import RunIdentity
 
     identity = RunIdentity(
-        tenant_id="tenant-a", correlation_id="corr-0001", run_id=good, user_id="user-1"
+        tenant_id=TenantId("tenant-a"),
+        correlation_id=CorrelationId("corr-0001"),
+        run_id=RunId(good),
+        user_id="user-1",
     )
     assert identity.run_id == good
 
 
 def test_a_job_id_is_shape_checked_too() -> None:
     """It was unvalidated before ADR 0019 and it reaches the same log line."""
+    from docagent_shared.ids import CorrelationId, RunId, TenantId
+
     from orchestrator.runs import RunIdentity
 
     with pytest.raises(ValueError, match="A-Za-z0-9"):
         RunIdentity(
-            tenant_id="tenant-a",
-            correlation_id="corr-0001",
-            run_id="run-1",
+            tenant_id=TenantId("tenant-a"),
+            correlation_id=CorrelationId("corr-0001"),
+            run_id=RunId("run-1"),
             user_id="user-1",
             job_id="job/../x",
         )

@@ -110,7 +110,7 @@ def ok_step(run: AgentRunContext[StepInput]) -> StepOutput:
 
 
 def run(
-    step: Callable[[AgentRunContext[StepInput]], Any],
+    step: Callable[[AgentRunContext[Any]], Any],
     *,
     logger: Any,
     contract: AgentContract | None = None,
@@ -194,7 +194,11 @@ def test_the_tool_budget_is_sized_from_the_clamped_limit(fake_logger: Any) -> No
         seen.append(ctx.budget)
         return StepOutput(outcome=success())
 
-    run(step, logger=fake_logger, invocation=build_invocation(limits=build_limits(max_tool_calls=99)))
+    run(
+        step,
+        logger=fake_logger,
+        invocation=build_invocation(limits=build_limits(max_tool_calls=99)),
+    )
 
     assert seen[0].max_calls == 0
     with pytest.raises(ToolBudgetError):

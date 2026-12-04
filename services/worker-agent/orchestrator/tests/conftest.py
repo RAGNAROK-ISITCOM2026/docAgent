@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Any
 
 import pytest
 from docagent_shared.context import RequestContext, Role
@@ -364,13 +365,24 @@ def agent_ports(
 ) -> dict[str, object]:
     """The five agent ports as fakes, keyed by their `Ports` field name."""
 
-    def retrieve_evidence(subject, *, step: StepContext, top_k, section_ids=(), per_section=None):
+    def retrieve_evidence(
+        subject: Any,
+        *,
+        step: StepContext,
+        top_k: Any,
+        section_ids: Any = (),
+        per_section: Any = None,
+    ) -> RetrievedEvidence:
         return RetrievedEvidence(pack=pack, outcome=ok_outcome(tool_calls=0))
 
-    def extract_claims(*, step: StepContext, subject, pack, field_keys):
+    def extract_claims(
+        *, step: StepContext, subject: Any, pack: Any, field_keys: Any
+    ) -> ExtractedClaims:
         return ExtractedClaims(claims=(claim,), outcome=ok_outcome(), extracted=1)
 
-    def audit_claims(*, step: StepContext, claims, pack, mandatory_field_keys=()):
+    def audit_claims(
+        *, step: StepContext, claims: Any, pack: Any, mandatory_field_keys: Any = ()
+    ) -> AuditedClaims:
         return AuditedClaims(
             findings=(finding,),
             outcome=ok_outcome(needs_review=True),
@@ -378,7 +390,9 @@ def agent_ports(
             checks_run=5,
         )
 
-    def write_section(*, step: StepContext, section, structure_id, claims, pack):
+    def write_section(
+        *, step: StepContext, section: Any, structure_id: Any, claims: Any, pack: Any
+    ) -> SectionDraft:
         return SectionDraft(
             written=WrittenSection(
                 section=RenderedSection(
@@ -392,7 +406,15 @@ def agent_ports(
             outcome=ok_outcome(),
         )
 
-    def verify_section(*, step: StepContext, section_id, body, claims, citations, pack):
+    def verify_section(
+        *,
+        step: StepContext,
+        section_id: Any,
+        body: Any,
+        claims: Any,
+        citations: Any,
+        pack: Any,
+    ) -> SectionVerdict:
         return SectionVerdict(
             verification=SectionVerification(
                 section_id=section_id,

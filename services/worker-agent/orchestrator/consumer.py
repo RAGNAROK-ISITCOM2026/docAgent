@@ -139,9 +139,7 @@ class ConsumerConfig(BaseModel):
         if self.prefetch != 1:
             # Prefetch > 1 holds unacknowledged runs in this process while the graph's admission
             # gate refuses them, which turns back-pressure into silently redelivered work.
-            raise WorkerConfigError(
-                "worker-agent consumes with prefetch 1", prefetch=self.prefetch
-            )
+            raise WorkerConfigError("worker-agent consumes with prefetch 1", prefetch=self.prefetch)
         if self.heartbeat_interval_seconds > MAX_HEARTBEAT_INTERVAL_SECONDS:
             raise WorkerConfigError(
                 "heartbeat interval exceeds the liveness budget",
@@ -368,9 +366,7 @@ class AgentRunWorker:
 
     def execute(self, job: AgentRunJob) -> RunOutcome:
         """Run one job whose `run_id` is already claimed. Raises; the caller classifies."""
-        run_input = self._run_input.fetch(
-            job.plan_ref, run_id=job.run_id, tenant_id=job.tenant_id
-        )
+        run_input = self._run_input.fetch(job.plan_ref, run_id=job.run_id, tenant_id=job.tenant_id)
 
         # A stored plan is untrusted until re-validated: it was written by another process and
         # may have been edited since. These two assertions are the reason it is safe to load one.

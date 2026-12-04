@@ -90,7 +90,7 @@ def test_every_forbidden_field_is_refused_at_the_root(field: str) -> None:
 @pytest.mark.parametrize("section", ["identity", "budgets"])
 def test_a_forbidden_field_nested_in_a_section_is_refused(section: str) -> None:
     payload = _payload()
-    nested = dict(payload[section])  # type: ignore[arg-type]
+    nested = dict(payload[section])  # type: ignore[call-overload]
     nested["excerpt"] = "SENTINEL-must-never-be-logged"
     payload[section] = nested
     with pytest.raises(RunContractError) as caught:
@@ -239,7 +239,7 @@ def test_run_id_must_be_a_usable_idempotency_key(run_id: str) -> None:
 
 
 def test_identity_log_fields_omit_the_user_id() -> None:
-    fields = RunIdentity(**IDENTITY).log_fields()
+    fields = RunIdentity.model_validate(IDENTITY).log_fields()
     assert "user_id" not in fields
     assert fields["caller_kind"] == "user"
     assert set(fields) == {"tenant_id", "correlation_id", "run_id", "job_id", "caller_kind"}
