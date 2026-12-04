@@ -64,7 +64,22 @@ jobs:
           if command -v hadolint >/dev/null 2>&1; then hadolint infra/docker/*.Dockerfile; else echo "::notice::hadolint absent, skipped"; fi
 
       - name: Compose renders
-        run: docker compose -f infra/compose/compose.yaml config --quiet
+        run: |
+          set -Eeuo pipefail
+          # A hosted runner has neither the operator env files nor the deploy's project env
+          # file. Render against the two fail-closed images resolved from pins.lock (as the
+          # deploy job does) and inert env files carrying KEY names only, never a value. This
+          # checks structure; the deploy's `${VAR:?}` guard is untouched.
+          pin() { grep -vE '^[[:space:]]*(#|$)' infra/docker/pins.lock | grep -m1 -- "/$1:" || true; }
+          TINYAUTH_IMAGE="$(pin tinyauth)"; VERSITYGW_IMAGE="$(pin versitygw)"
+          if [[ "$TINYAUTH_IMAGE" != *@sha256:* || "$VERSITYGW_IMAGE" != *@sha256:* ]]; then
+            echo "::error::no digest-pinned tinyauth/versitygw reference in infra/docker/pins.lock"; exit 1
+          fi
+          export TINYAUTH_IMAGE VERSITYGW_IMAGE
+          for example in infra/env/*.env.example; do
+            sed -n 's/^\([A-Z][A-Z0-9_]*\)=.*$/\1=ci-placeholder/p' "$example" >"${example%.example}"
+          done
+          docker compose -f infra/compose/compose.yaml config --quiet
 
       # --synth-env is REQUIRED here, not optional. The script defaults SYNTH_ENV=false, and
       # without it no throwaway env file is built, so every `${VAR:?}` in infra/compose/*.yaml
