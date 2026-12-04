@@ -37,7 +37,7 @@ scripts/
   typecheck.sh                  # mypy, per package, targets discovered from pytest config
   test-unit.sh                  # pytest ONE PACKAGE PER INVOCATION; 0 collected = failure
   test-integration.sh           # ephemeral stack, teardown from an EXIT trap even on failure
-  test-security.sh              # composes the two CI gates + pip-audit + trivy
+  test-security.sh              # composes the two CI gates + pip-audit + trivy (--deps-only in CI tests)
   test-e2e.sh                   # upload -> OCR -> run -> review -> export, 10-step journey
   # --- stack lifecycle -------------------------------------------------------
   bootstrap-local.sh            # toolchain check, .venv, locked deps, env templates (never overwrites)

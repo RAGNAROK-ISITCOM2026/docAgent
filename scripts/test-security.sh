@@ -11,6 +11,7 @@ REPO_ROOT=""
 JSON_OUTPUT=false
 TOOL_TIMEOUT=900
 SCAN_IMAGES=()
+DEPS_ONLY=false
 
 HARDENING_SCRIPT="scripts/ci-verify-hardening.sh"
 ENV_EXAMPLES_SCRIPT="scripts/ci-verify-env-examples.sh"
@@ -35,10 +36,14 @@ Options:
                        Default: $DOCAGENT_SCAN_IMAGES (whitespace-separated).
   --timeout SECONDS    Per-tool wall-clock budget (default: 900).
   --repo-root DIR      Repository root (default: the parent of scripts/).
+  --deps-only          Run the dependency audits and env-example check only. hardening and
+                       image-scan are reported NOT APPLICABLE, naming the CI job that runs
+                       them: a hosted runner has no built image and no rendered compose env.
 
 What this gate asserts
-  deps-audit[python]   pip-audit over the resolved lockfile, not over whatever happens to be
-                       installed. No lockfile means no audit: that is a missing prerequisite.
+  deps-audit[python]   pip-audit over each services/*/uv.lock - the locks the images install
+                       with `uv sync --frozen` - not over whatever happens to be installed.
+                       No lockfile means no audit: that is a missing prerequisite.
   deps-audit[node]     bun audit. Reported NOT APPLICABLE while no package.json exists, since
                        there are no Node dependencies to audit - not "skipped".
   image-scan[<ref>]    trivy image, scanners vuln+secret+misconfig, failing on the severities
@@ -167,6 +172,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --help|-h) usage; exit 0 ;;
     --json) JSON_OUTPUT=true; shift ;;
+    --deps-only) DEPS_ONLY=true; shift ;;
     --image)
       [[ $# -ge 2 ]] || die_misuse "--image needs an image reference"
       SCAN_IMAGES+=("$2"); shift 2 ;;
@@ -245,40 +251,68 @@ PY
 # --synth-env builds a throwaway env from the KEY names in infra/env/*.env.example, so no real
 # env file is read. --require-rendered forbids degrading to source-text assertions when docker
 # compose is unavailable: a half-run hardening check must report 3, not a weaker pass.
-run_delegated "hardening" "$HARDENING_SCRIPT" --synth-env --require-rendered
+if [[ "$DEPS_ONLY" == true ]]; then
+  # Not a pass: recorded as n/a with the job that owns the check, so the JSON shows where it ran.
+  record "hardening" n/a \
+    "--deps-only: run by the ci-cd.yml gates job after it renders compose with the CI env"
+else
+  run_delegated "hardening" "$HARDENING_SCRIPT" --synth-env --require-rendered
+fi
 run_delegated "env-examples" "$ENV_EXAMPLES_SCRIPT"
 
 # --------------------------------------------------------------------- dependency audit: python
 audit_python() {
-  local lock="uv.lock" req="${SCRATCH}/requirements.txt" rc=0 out="${SCRATCH}/pip-audit.txt"
+  local locks=() lock
   if ! command -v pip-audit >/dev/null 2>&1; then
     record "deps-audit[python]" prereq \
       "pip-audit is absent; install it with: uv tool install pip-audit"
     return 0
   fi
-  if [[ ! -f "$lock" ]]; then
-    record "deps-audit[python]" prereq \
-      "${lock} does not exist, so there is no resolved dependency set to audit. Auditing the \
-installed venv instead would audit the developer's machine, not the release"
-    return 0
-  fi
   if ! command -v uv >/dev/null 2>&1; then
-    record "deps-audit[python]" prereq "uv is absent and is needed to export ${lock}"
+    record "deps-audit[python]" prereq "uv is absent and is needed to export the uv.lock files"
     return 0
   fi
-  if ! timeout "$TOOL_TIMEOUT" uv export --frozen --no-emit-project \
-       --format requirements-txt >"$req" 2>"${SCRATCH}/uv-export.err"; then
-    record "deps-audit[python]" fail \
-      "uv export --frozen failed: ${lock} is out of date with the manifests, so the audited set \
+  # The released set is per service: each Dockerfile runs `uv sync --frozen` against its own
+  # services/<name>/uv.lock. There is no root workspace lock, and auditing the installed venv
+  # instead would audit the developer's machine, not the release.
+  for lock in services/*/uv.lock; do
+    [[ -f "$lock" ]] && locks+=("$lock")
+  done
+  if [[ ${#locks[@]} -eq 0 ]]; then
+    record "deps-audit[python]" prereq \
+      "no services/*/uv.lock exists, so there is no resolved dependency set to audit"
+    return 0
+  fi
+  for lock in "${locks[@]}"; do
+    audit_python_lock "$lock"
+  done
+}
+
+audit_python_lock() {
+  local lock="$1" dir name rc=0 req out
+  dir="$(dirname "$lock")"
+  name="$(basename "$dir")"
+  req="${SCRATCH}/requirements-${name}.txt"
+  out="${SCRATCH}/pip-audit-${name}.txt"
+  # --all-extras audits a superset of what any image installs. --no-emit-local drops the
+  # repository's own path packages (docagent-shared, docagent-contracts): they have no
+  # advisories, and pip cannot hash-verify a directory, so leaving them in aborts the audit.
+  if ! (cd "$dir" && timeout "$TOOL_TIMEOUT" uv export --frozen --no-emit-project \
+       --no-emit-local --all-extras --format requirements-txt) \
+       >"$req" 2>"${SCRATCH}/uv-export-${name}.err"; then
+    record "deps-audit[python:${name}]" fail \
+      "uv export --frozen failed: ${lock} is out of date with its manifest, so the audited set \
 would not be the released set"
     return 0
   fi
-  timeout "$TOOL_TIMEOUT" pip-audit --strict --requirement "$req" >"$out" 2>&1 || rc=$?
+  # The export is fully pinned and hashed, so pip need not resolve anything: --disable-pip.
+  timeout "$TOOL_TIMEOUT" pip-audit --strict --disable-pip --requirement "$req" \
+    >"$out" 2>&1 || rc=$?
   tail -n 30 "$out" >&2
   case "$rc" in
-    0) record "deps-audit[python]" pass "no known vulnerability in the locked dependency set" ;;
-    124) record "deps-audit[python]" fail "pip-audit exceeded the ${TOOL_TIMEOUT}s budget" ;;
-    *) record "deps-audit[python]" fail \
+    0) record "deps-audit[python:${name}]" pass "no known vulnerability in ${lock}" ;;
+    124) record "deps-audit[python:${name}]" fail "pip-audit exceeded the ${TOOL_TIMEOUT}s budget" ;;
+    *) record "deps-audit[python:${name}]" fail \
          "pip-audit reported findings or could not reach an advisory source (exit ${rc})" ;;
   esac
 }
@@ -415,7 +449,12 @@ layer, ${n_misconf} failing misconfiguration(s); first ids: ${id_list}"
 
 audit_python
 audit_node
-scan_images
+if [[ "$DEPS_ONLY" == true ]]; then
+  record "image-scan" n/a \
+    "--deps-only: images exist only on the build runner; the ci-cd.yml build job scans each one"
+else
+  scan_images
+fi
 
 EXIT_CODE="$(decide_exit)"
 

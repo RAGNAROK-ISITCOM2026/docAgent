@@ -256,8 +256,14 @@ jobs:
       - name: Migration chain and privacy declarations
         run: scripts/migrate-check.sh --offline
 
-      - name: Security gate (dependency audit, hardening, scan policy)
-        run: scripts/test-security.sh
+      # --deps-only: a hosted runner has no built image and no rendered compose env, so the image
+      # scan would always report "unavailable" here. The gates job owns hardening and the build
+      # job scans every image with trivy; this step owns the dependency audits.
+      - name: Security gate (dependency audit)
+        run: |
+          set -Eeuo pipefail
+          uv pip install --python .venv/bin/python pip-audit==2.10.1 --quiet
+          PATH="$PWD/.venv/bin:$PATH" scripts/test-security.sh --deps-only
 
       # --self-test is a REAL verdict and is blocking: it plants each of the 6 canary classes
       # into the matcher and fails if any goes undetected, proving the detector works before
