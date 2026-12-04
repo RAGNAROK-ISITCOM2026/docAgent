@@ -57,7 +57,7 @@ scripts/
   stack-down.sh                 # volumes preserved unless --purge --yes --target; production refused
   deploy-stack.sh               # pull by digest, up -d, wait healthy, smoke
   rollback-stack.sh             # restore the previous digest set and re-verify
-  smoke-test.sh                 # edge TLS, 80->443, /healthz, forged Remote-* denied, port surface
+  smoke-test.sh                 # edge TLS, 80->443, http /healthz, forged Remote-* denied, port surface
   # --- schema and contracts --------------------------------------------------
   migrate.sh                    # apply migrations; asserts a single head, never auto-merges
   migrate-new.sh                # scaffold with the 8 declarations; TODO(personal-data) by default

@@ -5,7 +5,9 @@
 # It answers five questions, and a "no" to any of them fails the deploy:
 #   1. Does the public hostname serve valid TLS (>= 1.2) on 443?
 #   2. Does 80 redirect to HTTPS instead of serving content?
-#   3. Is the health probe reachable?
+#   3. Is the health probe reachable? It lives on the plain-HTTP listener (80 -> 8080),
+#      unauthenticated, in both edge implementations (apps/edge-auth/README.md, "Health");
+#      on 443 every path sits behind forward-auth, so https://host/healthz is a 302 by design.
 #   4. Is an anonymous request to a protected route denied - including one that
 #      forges the Remote-* identity headers the proxy is supposed to strip?
 #   5. Is 443/80 the only port any container publishes?
@@ -176,7 +178,14 @@ if ! curl "${CURL_COMMON[@]}" --output /dev/null "https://${HOSTNAME_ARG}${HEALT
 fi
 
 # --- 1. TLS -----------------------------------------------------------------
-tls_version="$(curl "${CURL_COMMON[@]}" --output /dev/null --write-out '%{ssl_version}' "https://${HOSTNAME_ARG}${HEALTH_PATH}" 2>/dev/null || true)"
+# curl has no write-out variable for the negotiated TLS version (`%{ssl_version}` is rejected as
+# unknown and prints nothing, which made this check fail on every run), so the version is read
+# from the verbose handshake line. It is only read when curl exits 0, i.e. after the handshake
+# succeeded with verification on and the --tlsv1.2 floor applied.
+tls_version=""
+if tls_trace="$(curl "${CURL_COMMON[@]}" --verbose --output /dev/null "https://${HOSTNAME_ARG}/" 2>&1)"; then
+  tls_version="$(sed -nE 's/.*SSL connection using (TLSv1\.[0-9]).*/\1/p' <<<"$tls_trace" | head -n 1)"
+fi
 case "$tls_version" in
   TLSv1.3|TLSv1.2) record edge-tls pass "negotiated ${tls_version}, certificate verified" ;;
   '') record edge-tls fail "TLS handshake failed or the certificate did not verify (verification is never disabled)" ;;
@@ -198,11 +207,12 @@ case "$redirect_code" in
 esac
 
 # --- 3. health probe --------------------------------------------------------
-health_code="$(curl "${CURL_COMMON[@]}" --output /dev/null --write-out '%{http_code}' "https://${HOSTNAME_ARG}${HEALTH_PATH}" 2>/dev/null || true)"
+# Plain HTTP on purpose: see question 3 in the header.
+health_code="$(curl "${CURL_PLAIN[@]}" --output /dev/null --write-out '%{http_code}' "http://${HOSTNAME_ARG}${HEALTH_PATH}" 2>/dev/null || true)"
 if [[ "$health_code" == "200" ]]; then
-  record edge-health pass "${HEALTH_PATH} -> 200"
+  record edge-health pass "http ${HEALTH_PATH} -> 200"
 else
-  record edge-health fail "${HEALTH_PATH} -> ${health_code:-no response}, expected 200"
+  record edge-health fail "http ${HEALTH_PATH} -> ${health_code:-no response}, expected 200"
 fi
 
 # --- 4. anonymous access is denied -----------------------------------------
@@ -267,14 +277,17 @@ if command -v docker >/dev/null 2>&1 && docker ps >/dev/null 2>&1; then
   fi
 
   unhealthy=()
-  while IFS=$'\t' read -r cname cstatus; do
+  # `migrations` is a one-shot: `Exited (0)` is its success state, the same rule the deploy job's
+  # health wait applies. Any other exited container, or a non-zero exit, still fails.
+  while IFS=$'\t' read -r cname cservice cstatus; do
     [[ -z "$cname" ]] && continue
     case "$cstatus" in
       *healthy*) [[ "$cstatus" == *unhealthy* ]] && unhealthy+=("${cname}:unhealthy") ;;
       Up*) : ;;
+      "Exited (0)"*) [[ "$cservice" == "migrations" ]] || unhealthy+=("${cname}:${cstatus}") ;;
       *) unhealthy+=("${cname}:${cstatus}") ;;
     esac
-  done < <(docker ps --all --filter "label=com.docker.compose.project=${COMPOSE_PROJECT}" --format '{{.Names}}\t{{.Status}}')
+  done < <(docker ps --all --filter "label=com.docker.compose.project=${COMPOSE_PROJECT}" --format '{{.Names}}\t{{.Label "com.docker.compose.service"}}\t{{.Status}}')
   if [[ ${#unhealthy[@]} -eq 0 ]]; then
     record containers-healthy pass "every container is up"
   else
