@@ -44,7 +44,9 @@ trust model, token format, session and group semantics — not a drop-in replace
 **Owns**
 - TLS termination, HSTS, cipher policy, certificate renewal (Caddy) or certificate
   consumption (Nginx).
-- Routing: `/` → `web`, `/api/v1/*` → API, `/ws/*` → Realtime Gateway, `/auth/*` → Tinyauth UI.
+- Routing: `/` → `web`, `/api/v1/*` → API, `/ws/*` → Realtime Gateway, Tinyauth's own paths
+  at the root (`/login`, `/assets/*`, `/api/login`, … — the exact list is in
+  `nginx/conf.d/docagent.conf` and `caddy/Caddyfile`); `/auth/*` is a legacy 301 to them.
 - The forward-auth decision loop and the login redirect flow.
 - Stripping every client-injected identity header **before** the auth sub-request.
 - Seeding and propagating `X-Request-Id` as `correlation_id`.
@@ -217,7 +219,7 @@ fallback to `Remote-Email`.
 | Auth response | Result |
 | --- | --- |
 | `2xx` | request proceeds; `Remote-*` copied from the **response** |
-| `401` / `403` | `/` → `302 /auth/login`; `/api/v1`, `/ws` → typed `401 problem+json` |
+| `401` / `403` | `/` → `302 /login`; `/api/v1`, `/ws` → typed `401 problem+json` |
 | anything else | request is **not** proxied |
 | unreachable / timeout | request is **not** proxied (Caddy 502, Nginx 500) |
 
@@ -244,10 +246,12 @@ implementations: `(forward_auth_browser)` in `caddy/snippets/identity.caddy`, an
 rendered `conf.d/docagent.conf`. Both emit the identical **relative** `Location`
 (`absolute_redirect off` on the Nginx side), so `EDGE_PROXY` cannot change the response.
 
-One caveat carried over: the `/auth/login` path in both assumes Tinyauth is served under the
-`/auth` base path. Tinyauth v3 cannot do that — its login SPA reads
-`window.location.pathname` — so when that routing is corrected to root paths, this path
-becomes `/login` in both files.
+The redirect target is `/login`, not `/auth/login`, in both files: Tinyauth v3 cannot be
+served under a base path (its login SPA reads `window.location.pathname` and its HTML links
+`/assets/…` root-absolute), so both edges serve it at the root of the public host. Under
+`/auth/*` its assets fell through to the authenticated web route and were 302'd to the login
+page — a blank login page with "MIME type text/html" console errors, observed on the Caddy
+VPS edge on 2026-12-05.
 
 ### 3.5 Access log — a GDPR P0 gate, not a preference
 
@@ -341,7 +345,8 @@ reachable only from `docagent-internal`. Scrape targets: Caddy `:9113/metrics`
 
 | Route | Limit (starting point) | Rejection |
 | --- | --- | --- |
-| `/auth/*` (login) | 10 per 5 min per IP (Caddy) / `2r/m burst=5 nodelay` (Nginx) | `429` + `problem+json` + `Retry-After` |
+| `/api/login`, `/api/logout`, `/api/totp` (credentials) | 10 per 5 min per IP (Caddy) / `edge_login` `burst=5 nodelay` (Nginx) | `429` + `problem+json` + `Retry-After` |
+| Tinyauth pages, `/assets/*`, icons, `/api/app`, `/api/user` | the web zone below | `429` + `problem+json` |
 | `/api/v1/*` | 120/min per IP / `2r/s burst=40 nodelay` | `429` + `problem+json` |
 | `/ws/*` | shares the API zone, `burst=10` | `429` + `problem+json` |
 | `/` (web) | 300/min per IP / `20r/s burst=60 nodelay` | `429` + `problem+json` |
@@ -400,7 +405,8 @@ every upstream and returned to the client.
       no "remember me".
 - [x] Writable-path inventory published for the compose worker (3.6).
 - [x] Post-login landing is a **fixed** route in both implementations.
-      `/auth/login?redirect_uri=https://<EDGE_PUBLIC_HOSTNAME>/workspace`, built from the served
+      `/login?redirect_uri=https://<EDGE_PUBLIC_HOSTNAME>/workspace` (was `/auth/login…` until
+      Tinyauth moved to root paths, 2026-12-05), built from the served
       hostname and never from the request. Caddy: `(forward_auth_browser)`; Nginx:
       `@login_redirect` reading `$post_login_url` from the rendered site file, with
       `absolute_redirect off` so the Location stays relative and `$host` cannot enter it.
@@ -465,10 +471,10 @@ every upstream and returned to the client.
       not-found page; its own HTTP API (`/api/app`, `/api/login`, `/api/auth/*`) also lives at the
       root. The dev edge therefore routes it at top level (`/login`, `/logout`, `/continue`,
       `/totp`, `/forgot-password`, `/unauthorized`, `/error`, `/assets/*`) and works.
-      **Consequences not yet applied to this unit:** `caddy/Caddyfile`'s `/auth/*` routing,
-      `tinyauth/config.yml`'s base-path assumption, and section 1's "`/auth/*` → Tinyauth UI"
-      are all contradicted. Pick the own-hostname branch, or adopt the dev layout and accept
-      Tinyauth paths at the root. Not changed here — this pass alters no config.
+      **Resolved by adopting root paths.** The nginx edge was converted first; `caddy/Caddyfile`
+      followed on 2026-12-05 with the same path list and a `/auth/*` → root 301. Still
+      outstanding: `tinyauth/config.yml`'s base-path assumption. The Caddy change has **not**
+      been run through `caddy adapt` yet. [NEEDS-HOST]
 - [ ] **MFA enforcement verified** for `platform_admin` / `tenant_admin` against the pinned
       version, with evidence in `policy/mfa-requirements.md`. Until then the admin surface
       stays closed.

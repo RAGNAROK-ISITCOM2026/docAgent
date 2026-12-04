@@ -104,10 +104,9 @@
 # {host}, which is client-supplied. The parameter value is NOT percent-encoded, matching
 # the form verified against the pinned Tinyauth version on the dev edge.
 #
-# TODO(verify): the /auth/login path assumes Tinyauth is served under the /auth base path,
-# as the site block in caddy/Caddyfile does. Tinyauth v3 cannot do this - its login SPA
-# reads window.location.pathname - so when that routing is corrected to root paths (see
-# caddy-dev/Caddyfile), this path becomes /login. Both must change together.
+# /login, not /auth/login: Tinyauth is served at the root of the public host (see the
+# Tinyauth block in caddy/Caddyfile). The path and that routing must change together, and
+# must match @login_redirect in nginx/snippets/errors.conf.
 (forward_auth_browser) {
 	forward_auth {$TINYAUTH_FORWARD_AUTH_URL} {
 		uri /api/auth/nginx
@@ -125,7 +124,7 @@
 			# request still reaches the upstream - an authentication bypass. Observed on the
 			# dev edge; header + respond is the form that terminates. The API branch below
 			# already uses that shape, for the same reason.
-			header Location "/auth/login?redirect_uri=https://{$EDGE_PUBLIC_HOSTNAME}/workspace"
+			header Location "/login?redirect_uri=https://{$EDGE_PUBLIC_HOSTNAME}/workspace"
 			respond 302
 		}
 	}

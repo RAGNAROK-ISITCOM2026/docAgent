@@ -134,29 +134,33 @@ http://:8080 {
 	import typed_errors
 
 	# -----------------------------------------------------------------------------------
-	# Tinyauth login UI and session endpoints. Unauthenticated BY NECESSITY - this is
-	# where a user without a session lands - therefore the strictest rate limit.
+	# Tinyauth's public surface, served at the ROOT of this hostname. Unauthenticated BY
+	# NECESSITY - this is where a user without a session lands.
 	#
-	# RESOLVED 2026-12-04, AND THIS BLOCK IS STILL WRONG. Both halves of the TODO that
-	# stood here were tested against the pinned image and both fail:
+	# Why root and not /auth/*: Tinyauth v3 has no base-path option (`tinyauth --help` is its
+	# whole configuration surface), its SPA router reads window.location.pathname, and its
+	# HTML hard-codes root-absolute links (<script src="/assets/index-*.js">). Behind /auth/*
+	# every asset fell through to the web catch-all below, forward_auth 302'd it to the login
+	# page, and the browser refused the HTML as a stylesheet/module: a blank login page on the
+	# VPS, observed 2026-12-05. A dedicated hostname does not work either - there is no
+	# cookie-domain flag, so a session set on auth.<host> is never sent to <host>.
 	#
-	#   - APP_URL cannot carry a base path. Tinyauth v3's flag set is its entire
-	#     configuration surface (`tinyauth --help`) and has no base-path option; the HTML it
-	#     serves hard-codes <script src="/assets/index-*.js">. Behind /auth/* that resolves
-	#     to the web unit's authenticated root, so the browser was 302'd to the login page
-	#     instead of the bundle and rendered a blank page.
-	#   - A dedicated hostname cannot work either: there is no cookie-domain flag, so the
-	#     session cookie is host-only. A login on auth.<host> sets a cookie that is never
-	#     sent to <host>, and forward_auth would keep failing.
+	# Ported from the nginx edge, which is the reference for the path list and its reasoning:
+	# nginx/conf.d/docagent.conf ("Tinyauth's public surface") and
+	# nginx/snippets/tinyauth-public.conf. Keep the two lists identical.
 	#
-	# The arrangement that does work is Tinyauth at the ROOT of the same hostname, which is
-	# what the nginx edge now does (conf.d/docagent.conf, snippets/tinyauth-public.conf) and
-	# what caddy-dev has always done (caddy-dev/README.md section 3 route table). This file
-	# has NOT been converted, so EDGE_PROXY=caddy is currently a blank login page while
-	# EDGE_PROXY=nginx works - exactly the hidden behaviour toggle the header of
-	# conf.d/docagent.conf warns about. Port the root-path routes here before using Caddy.
+	# Exact paths only, never a /api/* prefix: the web BFF owns eight other /api/ route trees
+	# (apps/web/app/api/**), and a prefix would hand all of them to Tinyauth. Re-read the
+	# pinned bundle's fetch targets on every Tinyauth version bump.
+	#
+	# RATE LIMITS. One login page load is ~10 requests (shell, bundles, icons, manifest,
+	# /api/app), so rate_limit_login (10 per 5 min) on the whole surface 429s the first page
+	# load - which is what the previous /auth/* block did. The strict limiter therefore sits
+	# only on the endpoints that act on a credential; a password cannot be guessed through
+	# /assets/.
 	# -----------------------------------------------------------------------------------
-	handle /auth/* {
+	@tinyauth_credentials path /api/login /api/logout /api/totp
+	handle @tinyauth_credentials {
 		route {
 			import strip_client_identity
 			import seed_correlation_id
@@ -166,6 +170,39 @@ http://:8080 {
 			reverse_proxy {$TINYAUTH_UPSTREAM_URL} {
 				import proxy_request
 			}
+		}
+	}
+
+	# SPA pages, the read-only API calls the SPA makes on every page, its bundle, and the
+	# icon/manifest files its <head> links. no_store on the bundle too: the hash changes with
+	# the pinned image, and a stale bundle against a new API is an unrecoverable blank page.
+	@tinyauth_public path /login /logout /continue /unauthorized /totp /forgot-password /error /api/app /api/user /assets/* /favicon-16x16.png /favicon-32x32.png /apple-touch-icon.png /site.webmanifest
+	handle @tinyauth_public {
+		route {
+			import strip_client_identity
+			import seed_correlation_id
+			import rate_limit_web
+			import no_store
+
+			reverse_proxy {$TINYAUTH_UPSTREAM_URL} {
+				import proxy_request
+			}
+		}
+	}
+
+	# Compatibility: /auth/* was the previous location of the above. A redirect, not a second
+	# proxy, so there is one canonical URL per page. The page name is matched against a closed
+	# list, never reflected: echoing an arbitrary suffix would let /auth//evil.example become
+	# Location: //evil.example, an open redirect. The query string is carried so an old
+	# bookmark keeps its ?redirect_uri. Relative Location, so the client's Host never reaches it.
+	@auth_legacy path /auth /auth/*
+	@auth_legacy_page path_regexp auth_legacy_page ^/auth/(login|logout|continue|unauthorized|totp|forgot-password|error)$
+	handle @auth_legacy {
+		route {
+			redir @auth_legacy_page /{re.auth_legacy_page.1}{?query} 301
+			# `*` is load-bearing: a first argument starting with / is parsed as a path
+			# matcher, so without it this line never fires and /auth answers an empty 200.
+			redir * /login{?query} 301
 		}
 	}
 

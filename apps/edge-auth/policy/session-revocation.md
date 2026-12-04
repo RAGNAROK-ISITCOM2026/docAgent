@@ -28,7 +28,7 @@ it there is no proof, and this project does not report "revoked" without proof.
      available action is step 5 (rotate the signing key, logging everyone out), and that
      limitation must be recorded here rather than worked around.
 4. **Verify.** From a browser that was logged in as that account, request `/` and confirm
-   a `302` to `/auth/login`. Then request `/api/v1/` and confirm a `401`. Record both
+   a `302` to `/login`. Then request `/api/v1/` and confirm a `401`. Record both
    observed statuses and the time.
 5. **Escalation — rotate `TINYAUTH_SESSION_SECRET`.** Invalidates **every** session on the
    platform. Reserved for a suspected session-theft incident or when step 3 is impossible.
