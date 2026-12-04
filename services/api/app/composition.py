@@ -125,7 +125,7 @@ from .core.settings import Settings
 from .documents.antivirus import ClamdScanner
 from .documents.schemas import Document, DocumentState
 from .documents.service import DocumentRow, NewDocument
-from .documents.versions import VersionRecord
+from .documents.versions import HASH_PREFIX as _HASH_PREFIX, VersionRecord
 from .errors import Conflict, InternalError, NotFound, ValidationFailed
 from .jobs.idempotency import IdempotencyRecord
 from .jobs.routing import JobKind, JobState
@@ -1543,7 +1543,11 @@ _DOCUMENT_READ_COLUMNS: Final = """
            d.lifecycle_state                         AS lifecycle_state,
            d.sensitivity                             AS sensitivity,
            d.page_count                              AS page_count,
-           encode(d.content_sha256, 'hex')           AS content_hash,
+           -- Re-prefixed on the way out. The column is 32 raw octets; the application's
+           -- representation is `sha256:<64 hex>` (documents/versions.py:HASH_PREFIX), and
+           -- `is_content_hash` rejects a bare digest. Bare hex here would make a round trip
+           -- through the database silently change the value's shape.
+           'sha256:' || encode(d.content_sha256, 'hex')  AS content_hash,
            d.rag_enabled                             AS rag_enabled,
            d.created_at                              AS created_at,
            d.quarantine_state                        AS quarantine_state,
@@ -1554,6 +1558,31 @@ _DOCUMENT_READ_COLUMNS: Final = """
            a.roles_allowed                           AS roles_allowed,
            a.rag_enabled                             AS acl_rag_enabled
 """
+
+# `documents.content_sha256` and `document_versions.content_sha256` are bytea, and both INSERTs
+# wrap their parameter in `decode($n, 'hex')`. The application's representation is NOT bare hex:
+# `documents/versions.py:content_hash` returns `sha256:<64 hex>`, a self-describing value that
+# names its own algorithm. Feeding that straight to decode() fails on the first character -
+#   asyncpg.exceptions.InvalidParameterValueError: invalid hexadecimal digit: "s"
+# - which is a 500 on every upload that reaches storage. Nothing had reached storage before: the
+# corpus gate refused each one earlier, so this sat behind a closed door until 0016 opened it.
+#
+# Validated rather than sliced. A silent `value[7:]` would turn a differently-prefixed or
+# truncated hash into a short bytea, and `documents_sha256_length` would then reject the row with
+# a constraint error that names the column but not the cause. This names the cause.
+def _sha256_hex(value: str, *, document_id: str) -> str:
+    """The bare 64-character hex of a `sha256:`-prefixed content hash."""
+    bare = value[len(_HASH_PREFIX) :] if value.startswith(_HASH_PREFIX) else ""
+    if len(bare) != 64 or not all(c in "0123456789abcdef" for c in bare):
+        # The value itself is never logged: a content hash identifies a document.
+        raise InternalError(
+            "content hash is not a sha256 digest in the expected form",
+            reason_code="content_hash_malformed",
+            document_id=document_id,
+        )
+    return bare
+
+
 
 _INSERT_DOCUMENT: Final = f"""
     INSERT INTO documents (
@@ -1573,6 +1602,27 @@ _INSERT_DOCUMENT: Final = f"""
             CASE WHEN $11 = 'clean' THEN $12::timestamptz ELSE NULL END, $13, $14,
             false, 1, $15, $16, $12::timestamptz, $12::timestamptz)
 """
+
+# `roles_allowed` is left EMPTY, and that is the security content of this statement.
+# `policy/acl.py:evaluate` step 6 allows on `user_id in principals` OR `roles_allowed & roles`,
+# so naming the depositor's role here would grant every editor in the tenant read access to
+# every document anyone uploads. The depositor's own id is the narrowest grant that works, and
+# widening it is the sharing surface's decision, not the upload's.
+#
+# `acl_version` is read from `acl_versions` in the same statement, never defaulted: step 4
+# denies when the record's version differs from the caller's context, so a sentinel or an
+# invented "1" would produce a row that is unreadable by the person who just uploaded it. A
+# tenant with no `acl_versions` row makes this fail on the NOT NULL - loudly, which is correct:
+# that tenant is not configured and its documents must not be silently unreadable instead.
+_INSERT_DOCUMENT_ACL: Final = """
+    INSERT INTO document_acl (tenant_id, document_id, corpus_id, acl_version,
+                              principals, roles_allowed, rag_enabled, updated_by_user_id)
+         SELECT $1::uuid, $2, $3,
+                (SELECT version::text FROM acl_versions WHERE tenant_id = $1::uuid),
+                ARRAY[$4]::text[], ARRAY[]::text[], false, NULL
+    ON CONFLICT (tenant_id, document_id) DO NOTHING
+"""
+
 
 _INSERT_VERSION: Final = f"""
     INSERT INTO document_versions (
@@ -1611,7 +1661,11 @@ _LIST_VERSIONS: Final = """
     SELECT v.tenant_id::text                         AS tenant_id,
            v.document_id                             AS document_id,
            v.version_id                              AS version_id,
-           encode(v.content_sha256, 'hex')           AS content_hash,
+           -- Re-prefixed on the way out. The column is 32 raw octets; the application's
+           -- representation is `sha256:<64 hex>` (documents/versions.py:HASH_PREFIX), and
+           -- `is_content_hash` rejects a bare digest. Bare hex here would make a round trip
+           -- through the database silently change the value's shape.
+           'sha256:' || encode(v.content_sha256, 'hex')  AS content_hash,
            v.created_at                              AS created_at,
            (SELECT p.version_id FROM document_versions p
              WHERE p.tenant_id = v.tenant_id
@@ -1740,7 +1794,7 @@ class PostgresDocumentRepository:
                 record.corpus_id,
                 record.mime_type,
                 record.byte_size,
-                metadata.content_hash,
+                _sha256_hex(metadata.content_hash, document_id=metadata.document_id),
                 metadata.page_count,
                 metadata.sensitivity.value,
                 state.value,
@@ -1751,6 +1805,28 @@ class PostgresDocumentRepository:
                 bucket,
                 record.object_key,
             )
+            # The depositor's grant, in the SAME transaction as the document and its version.
+            #
+            # Nothing wrote this table. `_LIST_DOCUMENTS` LEFT JOINs it, so a document with no
+            # row came back with empty `principals` and `roles_allowed`, and
+            # `documents/service.py:list_documents` then dropped it in `filter_results` - the
+            # deposit returned 202, the row was in PostgreSQL, and the workspace showed "No
+            # documents" with `documents.listed result_count=0 dropped_count=5`. A user could
+            # not see the file they had just uploaded. Reproduced live 2026-12-04.
+            #
+            # In the transaction, not after it, for the same reason the version is: a committed
+            # document nobody can read is worse than no document, because it is invisible to its
+            # owner and still occupies their quota.
+            #
+            # The grant names the depositor and nobody else; see the statement's own comment
+            # for why `roles_allowed` stays empty and where `acl_version` comes from.
+            await connection.execute(
+                _INSERT_DOCUMENT_ACL,
+                record.tenant_id,
+                metadata.document_id,
+                record.corpus_id,
+                record.owner_principal,
+            )
             await connection.execute(
                 _INSERT_VERSION,
                 record.tenant_id,
@@ -1758,7 +1834,7 @@ class PostgresDocumentRepository:
                 record.version.document_id,
                 record.version.version_id,
                 "ocr_pending" if quarantine == "clean" else "draft",
-                record.version.content_hash,
+                _sha256_hex(record.version.content_hash, document_id=metadata.document_id),
                 record.byte_size,
                 metadata.page_count,
                 record.version.created_at,
@@ -1899,19 +1975,34 @@ _LIST_JOBS: Final = f"""
 """
 
 
-# The application enum and the table's CHECK constraints are NOT the same vocabulary, and
-# execution is what exposed it. Only the spellings below are the same fact under two names, so
-# only these are translated; everything absent from the map is refused by name rather than
-# bent into the nearest value.
+# The enum and `jobs_state_known` now use the SAME vocabulary, so this is an identity map.
 #
-#   JobState.DEAD_LETTERED ("dead_lettered")  <->  jobs_state_known ("dead_letter")
+# It used to be a translation, and it was stale in both directions after
+# `0015_state_vocabulary` moved the database onto the contract's words:
+#
+#   * `JobState.HELD` was absent entirely. `held` is the state a job takes when the quarantine
+#     gate withheld the publish, which is every upload on a stack with no antivirus - so
+#     `insert` refused with `job_state_not_representable` and the POST answered 500 AFTER the
+#     document row had already been committed. The deposit left a document with no job behind
+#     it and the user saw "Erreur interne". Reproduced live 2026-12-04.
+#   * `DEAD_LETTERED` still mapped to the pre-0015 spelling `dead_letter`, which the current
+#     CHECK rejects - so the one path that was translated would now fail too.
+#
+# 0015's own docstring said this entry "can go" once the database moved. It did move; this is
+# the other half of that change.
+#
+# Kept as an explicit map rather than `state.value`: `insert` refuses a state that is absent
+# here by name, and that guard is the thing that turned a silent constraint violation into a
+# typed error in the first place. Listing all seven keeps the guard meaningful while making the
+# two vocabularies verifiably identical.
 _JOB_STATE_TO_DB: Final = {
     JobState.QUEUED: "queued",
+    JobState.HELD: "held",
     JobState.RUNNING: "running",
     JobState.SUCCEEDED: "succeeded",
     JobState.FAILED: "failed",
     JobState.CANCELLED: "cancelled",
-    JobState.DEAD_LETTERED: "dead_letter",
+    JobState.DEAD_LETTERED: "dead_lettered",
 }
 _JOB_STATE_FROM_DB: Final = {value: key for key, value in _JOB_STATE_TO_DB.items()}
 

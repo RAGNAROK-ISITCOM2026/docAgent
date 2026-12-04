@@ -509,7 +509,7 @@
   "public.aiDisclosure.body": "تُولَّد التحليلات والملاحظات والأجوبة آليًا ثم تُعرَض على مراجعة بشرية. وكل قول بلا إحالة إلى صفحة وكتلة يُعرَض باعتباره غير مدعوم.",
   "public.aiDisclosure.noFallback": "لا يوجد أي تحويل آلي إلى مزوّد آخر.",
   "public.aiDisclosure.provider.title": "المزوّد المُفعَّل",
-  "public.aiDisclosure.provider.unverified": "non vérifiée",
+  "public.aiDisclosure.provider.unverified": "غير مُتحقَّق منه",
   "public.aiDisclosure.title": "نتيجة أنتجها الذكاء الاصطناعي",
   "public.privacyNotice.basis.body": "يبقى كل متن محجوبًا حتى يُسجَّل أساسه القانوني وغايته.",
   "public.privacyNotice.basis.title": "الأساس القانوني",
