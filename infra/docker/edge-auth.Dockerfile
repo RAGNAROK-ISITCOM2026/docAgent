@@ -98,8 +98,14 @@ ARG CADDY_VERSION=v2.11.9
 ENV CGO_ENABLED=0 \
     GOTOOLCHAIN=local
 
+# Caddy v2.11.9 requires golang.org/x/net v0.60.0, which carries CVE-2026-78661 (HIGH, fixed in
+# v0.62.0; trivy, 2026-12-04). scan/policy.md §2 fails any fixable HIGH, so the dependency is
+# raised here. Drop the replace once a Caddy release requires >= v0.62.0 itself.
+ARG X_NET_VERSION=v0.62.0
+
 RUN xcaddy build "${CADDY_VERSION}" \
       --with github.com/mholt/caddy-ratelimit@${CADDY_RATELIMIT_VERSION} \
+      --replace golang.org/x/net=golang.org/x/net@${X_NET_VERSION} \
       --output /usr/bin/caddy
 
 # ------------------------------------------------------------------ caddy ----
