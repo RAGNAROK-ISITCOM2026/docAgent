@@ -105,7 +105,7 @@ repository settings:
 5. `GITHUB_TOKEN` default permissions: read-only.
 
 **Verify:** the grep is empty, the `production` environment lists a reviewer, and
-`build.yml`/`deploy.yml` both target `[self-hosted, linux, x64, docagent-vps]`.
+the `build` and `deploy` jobs in `ci-cd.yml` both target `[self-hosted, linux, x64]`.
 
 ### Step 3 — Install, with a verified checksum
 

@@ -81,7 +81,7 @@ Smallest reversible step first.
    pushes **by digest**; `deploy.yml` waits on the `production` environment.
 2. **Approve the `production` environment** in the GitHub UI. This is the human gate — the only
    thing between a green build and a changed production stack. Expected observation: the deploy
-   job starts on the `docagent-vps` self-hosted runner.
+   job starts on the self-hosted runner (labels `self-hosted, linux, x64`).
 3. The deploy job records the current digest set, pulls the new digests, and runs:
    ```
    docker compose -p docagent \

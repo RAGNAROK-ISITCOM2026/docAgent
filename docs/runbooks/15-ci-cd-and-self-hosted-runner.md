@@ -139,8 +139,8 @@ Before registration, in the GitHub repository settings:
    deployment branch rule limiting it to `main`. This is the human gate in front of production.
 5. Confirm `GITHUB_TOKEN` default permissions are read-only.
 
-**Verify:** `.github/workflows/build.yml` and `deploy.yml` target
-`[self-hosted, linux, x64, docagent-vps]`, `deploy.yml` has no `pull_request` trigger, and the
+**Verify:** the `build` and `deploy` jobs in `.github/workflows/ci-cd.yml` target
+`[self-hosted, linux, x64]`, neither job runs on a `pull_request` event, and the
 `production` environment lists a reviewer.
 
 ### Step 5 - Install and register the runner

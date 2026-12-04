@@ -369,7 +369,7 @@ jobs:
     name: build and scan locally on the VPS
     needs: tests
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    runs-on: [self-hosted, linux, x64, docagent-vps]
+    runs-on: [self-hosted, linux, x64]
     timeout-minutes: 45
     permissions:
       contents: read # no `packages: write`: nothing is pushed to a registry
@@ -464,7 +464,7 @@ jobs:
   deploy:
     name: deploy to production
     needs: build
-    runs-on: [self-hosted, linux, x64, docagent-vps]
+    runs-on: [self-hosted, linux, x64]
     timeout-minutes: 30
     environment:
       name: production
@@ -512,7 +512,7 @@ jobs:
             # Fail closed. Without a registry there is nowhere to pull from, and compose would
             # otherwise try the Docker Hub namespace `docagent/...`, which is not ours.
             echo "::error::image(s) absent from this runner's local daemon: ${missing[*]}"
-            echo "::error::build and deploy must execute on the same docagent-vps runner"
+            echo "::error::build and deploy must execute on the same self-hosted runner"
             exit 1
           fi
 
