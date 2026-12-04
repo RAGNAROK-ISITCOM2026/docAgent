@@ -284,6 +284,25 @@ services:
   # NO EGRESS AT ALL: models are baked into the image, so it joins docagent-internal only.
   # ---------------------------------------------------------------------------------------------
   worker-ocr:
+    # NOT in the default `up` set. Both workers refuse to start today, and neither refusal is a
+    # misconfiguration that an operator can correct:
+    #
+    #   worker-agent  orchestrator/entrypoint.py:build_dependencies() is `del logger, env;
+    #                 return Refusal("retrieval_stack_not_wired")` - an UNCONDITIONAL refusal.
+    #                 It ignores its arguments, so no environment makes it succeed. It needs the
+    #                 P2 EmbeddingPort/VectorStorePort adapters, which this unit does not declare
+    #                 (and must not stub: the docstring is right that a stub embedder returning
+    #                 plausible vectors would cite the wrong passages).
+    #   worker-ocr    infra/docker/worker-ocr.Dockerfile copies vendor/models/ocria-nano-1/,
+    #                 which does not exist, so the image cannot even be built. ADR 0003 (stage
+    #                 the OCRia artefact, or supersede it for Tesseract) is still open.
+    #
+    # The *&hardening* anchor sets `restart: unless-stopped`, and these exit EX_CONFIG (78) -
+    # a code that can never succeed on retry - so leaving them in the default set turned every
+    # `up` into a permanent restart loop burning CPU on a 4-vCPU budget. A profile keeps them
+    # declared, reviewable, and startable on purpose (`--profile workers up`) for whoever is
+    # fixing them. REMOVE the profile once both can start.
+    profiles: ["workers"]
     <<: *hardening
     image: docagent/worker-ocr:${GIT_SHA:-dev}
     build:
@@ -337,6 +356,25 @@ services:
   # Holds no general storage credential; tool calls go through the Tool Broker allowlist.
   # ---------------------------------------------------------------------------------------------
   worker-agent:
+    # NOT in the default `up` set. Both workers refuse to start today, and neither refusal is a
+    # misconfiguration that an operator can correct:
+    #
+    #   worker-agent  orchestrator/entrypoint.py:build_dependencies() is `del logger, env;
+    #                 return Refusal("retrieval_stack_not_wired")` - an UNCONDITIONAL refusal.
+    #                 It ignores its arguments, so no environment makes it succeed. It needs the
+    #                 P2 EmbeddingPort/VectorStorePort adapters, which this unit does not declare
+    #                 (and must not stub: the docstring is right that a stub embedder returning
+    #                 plausible vectors would cite the wrong passages).
+    #   worker-ocr    infra/docker/worker-ocr.Dockerfile copies vendor/models/ocria-nano-1/,
+    #                 which does not exist, so the image cannot even be built. ADR 0003 (stage
+    #                 the OCRia artefact, or supersede it for Tesseract) is still open.
+    #
+    # The *&hardening* anchor sets `restart: unless-stopped`, and these exit EX_CONFIG (78) -
+    # a code that can never succeed on retry - so leaving them in the default set turned every
+    # `up` into a permanent restart loop burning CPU on a 4-vCPU budget. A profile keeps them
+    # declared, reviewable, and startable on purpose (`--profile workers up`) for whoever is
+    # fixing them. REMOVE the profile once both can start.
+    profiles: ["workers"]
     <<: *hardening
     image: docagent/worker-agent:${GIT_SHA:-dev}
     build:
