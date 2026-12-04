@@ -60,17 +60,21 @@ jobs/
 | `GET /runs/{run_id}/analysis` | `ANALYSIS_READ` + run ACL | `Analysis` — claims with `support`, plus coverage | `analysis_repository` |
 | `GET /documents/{document_id}/runs` | `ANALYSIS_READ` + document ACL | `run_id[]` | `run_documents` |
 
+`GET /jobs?document_id=` takes the same document read gate (`findings._assert_document_readable`)
+before it reads a job: with `JOB_READ` alone it told any reader or auditor whether a document they
+could not read existed, quarantined ones included. Unreadable, quarantined, foreign and missing
+documents all answer the same `not_found`.
+
 `FINDING_READ` and `ANALYSIS_READ` are separate from `REPORT_READ` deliberately. The report is the
 deliverable and is gated behind a recorded review (`assert_review_satisfied`); findings and the
 claim-level analysis are the **input** to that review, so a role that may decide has to read them
 before any review exists. Folding them into `REPORT_READ` would have made the gate on the report
 also gate the evidence for it, and a required review would have been impossible to discharge.
 
-**There is no `GET /documents/{document_id}/analysis`, and that is a measurement rather than an
-omission.** `AnalyzerOutput` is produced inside a run (`AnalyzerInput.invocation`) and stored
-against it; no per-document analysis exists anywhere, so that route would have to synthesise one —
-a second path that becomes a second source of truth. A document-scoped surface walks
-`document -> runs -> analysis` in two separately authorized reads instead. `Analysis` carries no
+**`GET /documents/{document_id}/analysis` (added with `new-mod`) synthesises nothing.** It lives in
+`documents/router.py`, gates on `ANALYSIS_READ` and the document read path, and returns the stored
+analysis of that document's most recent run — the same `run_analyses` row `GET /runs/{id}/analysis`
+reads, so there is still one source of truth. `Analysis` carries no
 `summary` and no `entities` field for the same reason: the Analyzer produces neither, a summary
 would be prose this plane invented, and an entity list would be a second uncited view of the same
 claims. Group by `field_key` — that keeps every line traceable to a block.

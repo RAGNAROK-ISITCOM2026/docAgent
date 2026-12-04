@@ -137,10 +137,33 @@ def test_every_refusal_field_is_loggable(tmp_path: Path) -> None:
 # ----------------------------------------------------------------------- the engine choice
 
 
-def test_the_default_engine_is_the_one_adr_0003_decided() -> None:
-    """This module never quietly substitutes another recogniser for OCRia-nano-1."""
+def test_the_default_engine_is_the_one_the_current_adr_decided() -> None:
+    """This module never quietly substitutes another recogniser for the decided one.
+
+    The assertion moved from OCRIA_NANO_1 to TESSERACT when ADR 0021 superseded 0003 - the
+    property under test is unchanged and is the point of the test: an unset `OCR_ENGINE_KIND`
+    resolves to the engine the repository has decided on, and a missing binary is reported
+    against THAT engine's id rather than falling through to whatever happens to be installed.
+    """
     with pytest.raises(AdaptersUnavailableError) as caught:
         build_ocr_engine({OCR_BINARY_ENV: "/nonexistent/recogniser"})
+    assert caught.value.details["engine_id"] == EngineKind.TESSERACT.value
+
+
+def test_the_superseded_engine_is_still_selectable_by_name() -> None:
+    """ADR 0021 is reversible: naming OCRia-nano-1 explicitly still resolves to it.
+
+    0021's claim that it can be undone "with no change to pipeline.py, ir.py, review.py or any
+    caller" is only true while the enum member and its branch survive. This fails the moment
+    someone deletes them as dead code.
+    """
+    with pytest.raises(AdaptersUnavailableError) as caught:
+        build_ocr_engine(
+            {
+                ENGINE_KIND_ENV: EngineKind.OCRIA_NANO_1.value,
+                OCR_BINARY_ENV: "/nonexistent/recogniser",
+            }
+        )
     assert caught.value.details["engine_id"] == EngineKind.OCRIA_NANO_1.value
 
 

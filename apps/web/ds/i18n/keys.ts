@@ -60,6 +60,7 @@ export const uiMessageKeys = {
     bodyInfected: "ui.quarantine.body.infected",
     bodyUnknownSensitivity: "ui.quarantine.body.unknown_sensitivity",
     bodyEncryptionUnverified: "ui.quarantine.body.encryption_unverified",
+    bodyReasonUndisclosed: "ui.quarantine.body.reason_undisclosed",
     documentRef: "ui.quarantine.document_ref",
   },
   sensitivity: {

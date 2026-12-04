@@ -159,7 +159,15 @@ class _WorkerIdentity(_Model):
 
     tenant_id: Identifier
     correlation_id: StreamCorrelationId
-    run_id: StreamIdentifier
+    # OPTIONAL on the base, because an OCR job created by a deposit belongs to no run:
+    # `documents/router.py` passes `run_id=None` to `jobs.create_job`, the broker message carries
+    # null, and the worker echoes back what it was given. Required here, this field refused EVERY
+    # callback from a successful extraction with `422 run_id: Field required` -- the document
+    # stayed `accepted` for good and `ocr.callback_failed` was the only trace of it.
+    #
+    # `RunCallback` re-declares it as required below: a run callback without its run is
+    # meaningless, and only the OCR surface has a legitimate no-run case.
+    run_id: StreamIdentifier | None = None
     job_id: StreamIdentifier
     caller_kind: Literal["user", "service"]
 
@@ -186,6 +194,9 @@ class RunCommandEnvelope(_Model):
 class RunCallback(_WorkerIdentity):
     """`PATCH /runs/{run_id}` — `orchestrator.consumer._report`'s payload, field for field."""
 
+    # Required again on this surface: a run callback with no run has nothing to settle, and
+    # `_assert_run_matches` compares it against the path. The base is optional only for OCR.
+    run_id: StreamIdentifier
     status: Literal["succeeded", "failed", "cancelled", "awaiting_review", "timed_out"]
     # Both are re-published on the stream, so both carry the envelope's types. See
     # `_WorkerIdentity`.
@@ -205,6 +216,17 @@ class OcrResult(_Model):
     ir_object_ref: ObjectRef | None = None
     ir_version: Identifier | None = None
     source_hash: ContentHash | None = None
+    # The digest of the IR bytes AS STORED, reported by the worker that wrote them.
+    # `document_versions_ready_needs_ir` requires `ir_storage_key` AND `ir_sha256` for 'ready',
+    # so without this a version could never become readable -- and because `_Model` forbids
+    # extras, the worker's `PipelineResult.callback_payload()` already sent it and was refused
+    # with `422 payload.ir_sha256: Extra inputs are not permitted`. Two halves of one defect:
+    # the hash the schema demands was being sent and thrown away.
+    #
+    # It is `sha256:<hex>` on the wire and `bytea` in the column; the adapter decodes. Only the
+    # writer can produce it honestly, which is why it travels with the result rather than being
+    # recomputed from a re-read of the object.
+    ir_sha256: ContentHash | None = None
     validation: dict[str, Any] | None = None
     pages_needing_review_list: tuple[int, ...] = ()
     # `PipelineMetrics.log_fields()`: counts and durations. `stage_durations` is stage name -> ms.
@@ -471,12 +493,33 @@ async def report_ocr(
         state=target,
         page_count=body.payload.page_count,
         ir_object_ref=body.payload.ir_object_ref,
+        ir_sha256=body.payload.ir_sha256,
         error_code=body.payload.error_code,
     )
 
     event_type = (
         EventType.STEP_FAILED if body.payload.status == "failed" else EventType.STEP_FINISHED
     )
+    if body.run_id is None:
+        # A deposit's OCR job belongs to no run, so there is no stream to publish to and no
+        # journal cursor to report. `AguiEvent.run_id` is non-null in the contract, so the
+        # alternative is to invent one -- putting a frame on a stream no client can subscribe
+        # to, and writing a journal row under a run that does not exist. The outcome is already
+        # recorded above, and the workspace reads document state, not this stream.
+        _log.info(
+            "internal.ocr.reported",
+            document_id=document_id,
+            version_id=version_id,
+            job_id=body.job_id,
+            service_id=principal.service_id,
+            state=target.value,
+            page_count=body.payload.page_count,
+            duration_ms=body.payload.duration_ms,
+            error_code=body.payload.error_code,
+            reason_code="no_run_no_stream",
+        )
+        return CallbackAccepted(sequence=0)
+
     sequence = await realtime.emit(
         _service_context(principal, scoped["tenant_id"], body.run_id, body.correlation_id),
         AguiEvent(

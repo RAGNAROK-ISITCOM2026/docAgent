@@ -1,5 +1,5 @@
 # 0020 - OCRia-nano-1 artefact provenance
-Status: accepted
+Status: superseded by [0021 - Tesseract + pdftoppm](0021-tesseract-supersedes-ocria-nano-1.md)
 Date: 2026-12-04
 Deciders: maintainer, infra-ops, OCR engineer
 Spec sections: 03, 11, 14

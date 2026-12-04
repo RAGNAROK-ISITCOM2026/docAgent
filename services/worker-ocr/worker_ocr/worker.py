@@ -48,7 +48,17 @@ MAX_HEARTBEAT_INTERVAL_SECONDS = 30.0
 
 # Failures worth another attempt: transient infrastructure, not a verdict about the document.
 RETRYABLE_ERROR_CODES = frozenset(
-    {"source_unreadable", "ocr_page_failed", "ocr_engine_unavailable", "storage_unavailable"}
+    {
+        "source_unreadable",
+        "ocr_page_failed",
+        "ocr_engine_unavailable",
+        "storage_unavailable",
+        # A 403 from the gateway. Retryable not because a retry re-signs correctly, but because
+        # the fault is this deployment's credential or region and an operator corrects it -- the
+        # alternative is dropping a deposit that was never the problem. See
+        # `objectstore.StorageAccessDeniedError`.
+        "storage_access_denied",
+    }
 )
 
 

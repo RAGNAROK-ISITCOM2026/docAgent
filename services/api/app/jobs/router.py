@@ -11,7 +11,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Request, status
 
 from ..core.context import DEFAULT_CORPUS
 from ..core.deps import (
@@ -22,6 +22,7 @@ from ..core.deps import (
     get_job_repository,
     get_publisher,
     get_queue_depth,
+    get_run_repository,
     get_settings,
     get_usage_counter,
 )
@@ -29,9 +30,10 @@ from ..core.settings import Settings
 from ..errors import NotFound
 from ..policy import Action, QuotaKind, consume_usage_quota, require_permission
 from . import service
+from .findings import _assert_document_readable
 from .idempotency import remember, replay_or_reserve
 from .routing import JobKind
-from .schemas import ExportRequest, Job, JobPage, JobRequest
+from .schemas import ExportRequest, Job, JobPage, JobRequest, RunState
 
 # `POST /jobs` creates agent runs only, so this route spends one quota. Kept as a mapping rather
 # than inlined because `service.create_job` meters by kind and the route is where the counter is
@@ -59,6 +61,7 @@ async def create_job(
     store: Annotated[object, Depends(get_idempotency_store)],
     queue_depth: Annotated[int, Depends(get_queue_depth)],
     counter: Annotated[object, Depends(get_usage_counter)],
+    runs: Annotated[object, Depends(get_run_repository)],
 ) -> Job:
     # `subject` is the user's question: it is part of the idempotency hash but never of a log line.
     payload = body.model_dump(exclude_none=True)
@@ -87,10 +90,11 @@ async def create_job(
         counter=counter,  # type: ignore[arg-type]
         now_epoch_seconds=int(time.time()),
     )
+    job_id = f"job-{uuid.uuid4().hex}"
     record = await service.create_job(
         context,
         kind=body.kind,
-        job_id=f"job-{uuid.uuid4().hex}",
+        job_id=job_id,
         run_id=run_id,
         references=_references_for(body, run_id=run_id),
         policy=quota_policy,
@@ -101,6 +105,21 @@ async def create_job(
         publisher=publisher,  # type: ignore[arg-type]
         now=now,
     )
+    # The run row, AFTER the job. The schema decides this order, not a preference:
+    # `runs_job_fk` references (tenant_id, job_id), so a run cannot exist before its job does.
+    #
+    # Until this existed the API minted a run id, published a job and stored no run at all, so
+    # `GET /runs/{run_id}` answered 404 for a run the caller had just been handed. The run page,
+    # the review queue and the decision journal were all blocked behind that one absence.
+    insert_run = getattr(runs, "insert", None)
+    if callable(insert_run):
+        await insert_run(
+            tenant_id=str(context.tenant_id),
+            run_id=run_id,
+            job_id=record.job_id,
+            attempt=record.attempt,
+            state=RunState.ACCEPTED,
+        )
     job = Job(
         job_id=record.job_id,
         kind=record.kind,
@@ -141,14 +160,29 @@ def _references_for(body: JobRequest, *, run_id: str | None) -> dict[str, object
 
 @router.get("/jobs", response_model=JobPage, summary="List jobs")
 async def list_jobs(
+    request: Request,
     context: ContextDep,
     repository: Annotated[object, Depends(get_job_repository)],
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
     cursor: Annotated[str | None, Query(max_length=512)] = None,
+    document_id: Annotated[str | None, Query(max_length=64)] = None,
 ) -> JobPage:
     require_permission(context, Action.JOB_READ)
+    # The tenant clause is unconditional and `document_id` only narrows inside it: a filter is
+    # never allowed to be the thing that scopes a read. Added because `jobs.document_id` has been
+    # written on every create since 0003_jobs_runs while no parameter could read it back, so a
+    # surface holding a document could not reach its runs.
+    filters: dict[str, str] = {"tenant_id": str(context.tenant_id)}
+    if document_id:
+        # The document read gate BEFORE the job read, the one `GET /documents/{id}/runs` takes.
+        # `JOB_READ` alone let any reader or auditor in the tenant probe a document they cannot
+        # read -- a quarantined one included -- and learn that it exists, with its jobs, runs and
+        # error codes. Unreadable, quarantined, foreign and missing all raise the same
+        # `not_found`, so the filter is no longer an existence oracle.
+        await _assert_document_readable(request, context, document_id)
+        filters["document_id"] = document_id
     items, next_cursor = await repository.list(  # type: ignore[attr-defined]
-        filters={"tenant_id": str(context.tenant_id)}, limit=limit, cursor=cursor
+        filters=filters, limit=limit, cursor=cursor
     )
     return JobPage(items=tuple(items), next_cursor=next_cursor)
 

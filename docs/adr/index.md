@@ -19,7 +19,7 @@ measurement, contract or control that would settle it. "Not decided yet" is a re
 |---|---|---|---|---|---|
 | [0001](0001-tinyauth-over-keycloak.md) | Tinyauth over Keycloak | accepted | 2026-12-03 | 08, 11 | — |
 | [0002](0002-versitygw-over-minio-aistor.md) | VersityGW over MinIO/AIStor | accepted | 2026-12-03 | 09, 11 | — |
-| [0003](0003-ocria-nano-1-via-liteparse-for-cpu-ocr.md) | OCRia-nano-1 via LiteParse for CPU OCR, native PDF text first | accepted | 2026-12-03 | 03, 11 | — |
+| [0003](0003-ocria-nano-1-via-liteparse-for-cpu-ocr.md) | OCRia-nano-1 via LiteParse for CPU OCR, native PDF text first | **superseded by [0021](0021-tesseract-supersedes-ocria-nano-1.md)** | 2026-12-03 | 03, 11 | — |
 | [0004](0004-no-generative-llm-weights-on-the-vps.md) | No generative LLM weights on the VPS by default | accepted | 2026-12-03 | 04, 11 | — |
 | [0005](0005-qdrant-optional.md) | Qdrant stays optional and separately activatable | accepted | 2026-12-03 | 05, 09, 11 | — |
 | [0006](0006-redis-is-cache-only.md) | Redis is cache-only, mandatory TTL, ACL-scoped key | accepted | 2026-12-03 | 09 | — |
@@ -51,7 +51,8 @@ measurement, contract or control that would settle it. "Not decided yet" is a re
 | [0017](0017-github-docs-subgraph-disabled-by-default.md) | GitHub documentation subgraph disabled by default, read-only, isolated | accepted | 2026-12-03 | 02A, 06 | — |
 | [0018](0018-externalise-observability-stack-deferred.md) | Externalising the Grafana/Loki stack deferred behind a measurement and a transfer gate | **proposed — deferred** | 2026-12-03 | 10, 11 | — |
 | [0019](0019-opaque-prefixed-resource-ids.md) | Job, run and rights-request ids are opaque prefixed strings, not UUIDs | accepted | 2026-12-03 | 03, 09, 12 | — |
-| [0020](0020-ocria-nano-1-artefact-provenance.md) | OCRia-nano-1 artefact pinned to one verified revision, Research Purposes use only | accepted | 2026-12-04 | 03, 11, 14 | — |
+| [0020](0020-ocria-nano-1-artefact-provenance.md) | OCRia-nano-1 artefact pinned to one verified revision, Research Purposes use only | superseded by [0021](0021-tesseract-supersedes-ocria-nano-1.md) | 2026-12-04 | 03, 11, 14 | — |
+| [0021](0021-tesseract-supersedes-ocria-nano-1.md) | Tesseract + pdftoppm supersede OCRia-nano-1 + LiteParse; the recogniser is a package, not a staged artefact | accepted | 2026-12-04 | 03, 11 | supersedes [0003](0003-ocria-nano-1-via-liteparse-for-cpu-ocr.md), [0020](0020-ocria-nano-1-artefact-provenance.md) |
 
 ## Deferred decisions and their gates
 
@@ -77,7 +78,7 @@ section as something not yet verifiable.
 | From | Obligation |
 |---|---|
 | [0001](0001-tinyauth-over-keycloak.md) | MFA support for `platform_admin` and `tenant_admin` in the retained Tinyauth version is **unverified**, while section 08 makes MFA mandatory |
-| [0003](0003-ocria-nano-1-via-liteparse-for-cpu-ocr.md) | The licences of OCRia-nano-1 and LiteParse must be validated separately for the intended use; throughput on this VPS must be measured on French, Arabic and bilingual corpora |
+| [0021](0021-tesseract-supersedes-ocria-nano-1.md) | Supersedes 0003. The licence obligation is **discharged** — Tesseract is Apache-2.0 and poppler-utils GPL-2.0-or-later, both driven as separate CLI processes. The measurement obligation is **inherited and enlarged**: character error, word error, page confidence and needs-review rate are all still `non mesurée`, and Tesseract's Arabic accuracy on scanned diacritic-bearing documents is weaker than its Latin-script accuracy and unmeasured here |
 | [0002](0002-versitygw-over-minio-aistor.md) | The object volume is a single point of failure until a restore has actually been performed and dated |
 | [0020](0020-ocria-nano-1-artefact-provenance.md) | The model is licensed for Research Purposes only; serving real tenants needs a commercial licence or a replacement engine |
 

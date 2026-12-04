@@ -19,13 +19,14 @@ from typing import Any
 
 from docagent_shared import Sensitivity
 from factories import make_record
-from transport_harness import TENANT_A, build_app, edge_headers, make_client, run
+from transport_harness import TENANT_A, TENANT_B, build_app, edge_headers, make_client, run
 
 from app.core.context import DEFAULT_CORPUS
 from app.core.identity import INITIAL_ACL_VERSION
 from app.documents.schemas import Document, DocumentState
 from app.documents.service import DocumentRow
 from app.jobs.patches import initial_version
+from app.jobs.routing import JobKind, JobState
 from app.jobs.schemas import (
     Analysis,
     AnalysisCoverage,
@@ -43,7 +44,9 @@ from app.jobs.schemas import (
     SectionStatus,
     Severity,
 )
+from app.jobs.service import JobRecord
 from app.llm.modes import Activation, ProviderMode
+from app.policy.acl import ResourceState
 from app.realtime.authorization import RunAccess
 
 RUN_ID = "run-af-1"
@@ -323,18 +326,26 @@ def test_an_unreadable_document_yields_no_run_list() -> None:
     assert response.status_code == 404, response.text[:200]
 
 
-def seed_document(app: Any) -> None:
-    """One readable document, so the document -> runs -> analysis walk can be exercised."""
+def seed_document(app: Any, *, tenant_id: str = TENANT_A, **acl_overrides: Any) -> None:
+    """One readable document, so the document -> runs -> analysis walk can be exercised.
+
+    `tenant_id` and `acl_overrides` let a test seed the same row in another tenant, quarantined
+    or ungranted, and compare its answer with a missing one.
+    """
     app.state.document_repository.add(
         {
-            "tenant_id": TENANT_A,
+            "tenant_id": tenant_id,
             "document_id": DOC_ID,
             "corpus_id": DEFAULT_CORPUS,
             "state": DocumentState.READY.value,
         },
         DocumentRow(
             acl=make_record(
-                resource_id=DOC_ID, corpus_id=DEFAULT_CORPUS, acl_version=INITIAL_ACL_VERSION
+                resource_id=DOC_ID,
+                tenant_id=tenant_id,
+                corpus_id=DEFAULT_CORPUS,
+                acl_version=INITIAL_ACL_VERSION,
+                **acl_overrides,
             ),
             metadata=Document(
                 document_id=DOC_ID,
@@ -394,6 +405,96 @@ def test_a_document_with_no_run_lists_nothing_rather_than_failing() -> None:
 
     assert response.status_code == 200
     assert response.json() == []
+
+
+# --- GET /jobs?document_id= : the document read gate comes first --------------------------------
+
+
+def seed_job(app: Any, job_id: str = "job-af-1") -> None:
+    run(
+        app.state.job_repository.insert(
+            JobRecord(
+                job_id=job_id,
+                tenant_id=TENANT_A,
+                kind=JobKind.AGENT,
+                state=JobState.FAILED,
+                run_id=RUN_ID,
+                attempt=1,
+                created_at=NOW,
+                document_id=DOC_ID,
+                document_count=1,
+            )
+        )
+    )
+
+
+def _jobs_for_document(app: Any, document_id: str = DOC_ID, **headers: str) -> Any:
+    return make_client(app).get(
+        "/api/v1/jobs", params={"document_id": document_id}, headers=edge_headers(**headers)
+    )
+
+
+def test_listing_jobs_by_a_readable_document_still_lists_them() -> None:
+    app = seeded_app()
+    seed_document(app)
+    seed_job(app)
+
+    response = _jobs_for_document(app, groups="reader")
+
+    assert response.status_code == 200, response.text[:300]
+    assert [item["job_id"] for item in response.json()["items"]] == ["job-af-1"]
+
+
+def test_listing_jobs_by_an_unreadable_document_is_the_same_404_as_a_missing_one() -> None:
+    """`JOB_READ` alone let a reader probe a document it cannot read: existence, jobs, error codes.
+
+    Quarantined, ungranted and missing must be indistinguishable, and no job may come back.
+    """
+    missing = _jobs_for_document(seeded_app(), document_id="doc-never-uploaded", groups="reader")
+    assert missing.status_code == 404, missing.text[:200]
+
+    for overrides in (
+        {"state": ResourceState.QUARANTINED},
+        {"principals": {"someone-else"}},
+    ):
+        app = seeded_app()
+        seed_document(app, **overrides)
+        seed_job(app)
+
+        response = _jobs_for_document(app, groups="reader")
+
+        assert response.status_code == 404, (overrides, response.text[:200])
+        assert response.json()["code"] == missing.json()["code"] == "not_found"
+        assert response.json()["message"] == missing.json()["message"]
+        assert "job-af-1" not in response.text
+
+
+def test_listing_jobs_by_another_tenants_document_is_not_found() -> None:
+    app = seeded_app()
+    seed_document(app, tenant_id=TENANT_B)
+    seed_job(app)
+
+    response = _jobs_for_document(app, groups="reader")
+
+    assert response.status_code == 404, response.text[:200]
+    assert "job-af-1" not in response.text
+
+
+# --- POST /runs/{run_id}/review : the decision is the caller's ----------------------------------
+
+
+def test_a_review_is_attributed_to_the_authenticated_caller() -> None:
+    """It was attributed to `"unknown"`: no caller passed `reviewed_by` and the fallback hid it."""
+    app = seeded_app(review_required=True)
+
+    response = make_client(app).post(
+        f"/api/v1/runs/{RUN_ID}/review",
+        json={"decision": "approve", "reason_key": "review.ok"},
+        headers=edge_headers(user="user-1", groups="reviewer"),
+    )
+
+    assert response.status_code == 200, response.text[:300]
+    assert app.state.run_repository.reviewer_of(TENANT_A, RUN_ID) == "user-1"
 
 
 # --- the report patch surface -------------------------------------------------------------------

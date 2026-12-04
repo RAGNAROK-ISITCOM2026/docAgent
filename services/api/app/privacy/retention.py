@@ -25,6 +25,15 @@ _DAY: Final = 86_400
 RETENTION_TABLE: Final[tuple[RetentionRule, ...]] = (
     RetentionRule("postgres.documents", 30 * _DAY, StoreAction.DELETE),
     RetentionRule("postgres.document_versions", 30 * _DAY, StoreAction.DELETE),
+    # What a run produced, on the SAME 30 days as the document it describes, and deleted rather
+    # than pseudonymised. A report, a finding and a claim each quote the document, so outliving
+    # it would leave the quote standing after the source was erased -- the one outcome an
+    # erasure must not produce. Three rules rather than one because they are three tables with
+    # three sets of grants, and a single rule covering all of them would hide which an erasure
+    # actually reached.
+    RetentionRule("postgres.report_versions", 30 * _DAY, StoreAction.DELETE),
+    RetentionRule("postgres.findings", 30 * _DAY, StoreAction.DELETE),
+    RetentionRule("postgres.run_analyses", 30 * _DAY, StoreAction.DELETE),
     RetentionRule("postgres.upload_sessions", 7 * _DAY, StoreAction.DELETE),
     RetentionRule("postgres.run_events", 30 * _DAY, StoreAction.DELETE),
     RetentionRule("postgres.audit_journal", 365 * _DAY, StoreAction.PSEUDONYMISE),

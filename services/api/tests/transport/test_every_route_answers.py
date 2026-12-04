@@ -73,6 +73,20 @@ PUBLIC_CALLS: tuple[Call, ...] = (
         "/api/v1/documents/doc-missing/versions",
         {},
     ),
+    # The reader's text route. A missing document answers 404 here exactly as the others do --
+    # `read_document` is the gate and it runs before any object is fetched.
+    Call(
+        "GET",
+        "/api/v1/documents/{document_id}/analysis",
+        "/api/v1/documents/doc-missing/analysis",
+        {},
+    ),
+    Call(
+        "GET",
+        "/api/v1/documents/{document_id}/versions/{version_id}/text",
+        "/api/v1/documents/doc-missing/versions/v-missing/text",
+        {},
+    ),
     Call("GET", "/api/v1/jobs", "/api/v1/jobs", {}),
     Call(
         "POST",

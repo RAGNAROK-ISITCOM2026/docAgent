@@ -117,12 +117,15 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final, cast
 
-from docagent_shared import Role, Sensitivity, TenantIsolationError
+from docagent_shared import AuthorizationError, Role, Sensitivity, TenantIsolationError
+from docagent_shared.objectstore import S3Config, missing_storage_env
+from pydantic import BaseModel
 
 from .core.identity import TrustedProxies
 from .core.logging import StructuredLogger
 from .core.settings import Settings
 from .documents.antivirus import ClamdScanner
+from .documents.objectstore import S3QuarantineWriter
 from .documents.schemas import Document, DocumentState
 from .documents.service import DocumentRow, NewDocument
 from .documents.versions import HASH_PREFIX as _HASH_PREFIX
@@ -591,8 +594,12 @@ class InMemoryDocumentRepository:
         state: DocumentState,
         page_count: int | None,
         ir_object_ref: str | None,
+        ir_sha256: str | None = None,
         error_code: str | None,
     ) -> None:
+        # `ir_sha256` is accepted and ignored: this stand-in holds no version rows, so it has no
+        # `document_versions_ready_needs_ir` to satisfy. Present so the port is one shape.
+        del ir_sha256
         # `version_id` scopes the version row, not the document row, so it is dropped here.
         document_filters = {k: v for k, v in filters.items() if k != "version_id"}
         for index, (keys, row) in enumerate(self._rows):
@@ -691,11 +698,12 @@ class InMemoryRunRepository:
     honest about being one is better than a surface nobody can exercise.
     """
 
-    __slots__ = ("_reviews", "_runs")
+    __slots__ = ("_reviewers", "_reviews", "_runs")
 
     def __init__(self) -> None:
         self._runs: dict[tuple[str, str], Run] = {}
         self._reviews: dict[tuple[str, str], str] = {}
+        self._reviewers: dict[tuple[str, str], str] = {}
 
     def add(self, tenant_id: str, run: Run) -> None:
         self._runs[(tenant_id, run.run_id)] = run
@@ -710,7 +718,9 @@ class InMemoryRunRepository:
         decision: str,
         reason_key: str | None,
         note: str | None,
+        reviewed_by: str,
     ) -> Run | None:
+        _require_reviewer(reviewed_by, filters)
         key = _run_key(filters)
         run = self._runs.get(key)
         if run is None:
@@ -718,6 +728,7 @@ class InMemoryRunRepository:
         # `note` is accepted and dropped rather than logged: it is free text a reviewer typed and
         # it belongs in PostgreSQL, which this adapter is not.
         self._reviews[key] = decision
+        self._reviewers[key] = reviewed_by
         updated = run.model_copy(
             update={
                 "state": RunState.COMPLETED if decision == "approve" else RunState.FAILED,
@@ -738,6 +749,25 @@ class InMemoryRunRepository:
 
     def review_of(self, tenant_id: str, run_id: str) -> str | None:
         return self._reviews.get((tenant_id, run_id))
+
+    def reviewer_of(self, tenant_id: str, run_id: str) -> str | None:
+        return self._reviewers.get((tenant_id, run_id))
+
+
+def _require_reviewer(reviewed_by: str, filters: Mapping[str, Any]) -> None:
+    """Fail CLOSED on a decision nobody can be held to.
+
+    `reviewed_by` used to fall back to `"unknown"`, and since no caller passed it, every recorded
+    review was attributed to nobody. An audit record with an invented reviewer is worse than a
+    refused decision: it satisfies `runs_review_is_complete` while proving nothing. The identity
+    itself is never put in the error -- in some deployments `user_id` is an email.
+    """
+    if not reviewed_by or not reviewed_by.strip():
+        raise AuthorizationError(
+            "a review decision requires an attributable reviewer",
+            tenant_id=str(filters.get("tenant_id") or ""),
+            reason_code="reviewer_missing",
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -1270,6 +1300,456 @@ def resource_state_of(row: Mapping[str, Any]) -> ResourceState:
     return ResourceState.ACCEPTED
 
 
+_INSERT_RUN: Final = """
+    INSERT INTO runs (tenant_id, run_id, job_id, attempt, state, worker_kind, review_required)
+         VALUES ($1::uuid, $2, $3, $4, $5, $6, $7)
+    ON CONFLICT (tenant_id, job_id, attempt) DO NOTHING
+      RETURNING tenant_id::text AS tenant_id
+"""
+
+_GET_RUN: Final = """
+    SELECT tenant_id::text AS tenant_id,
+           run_id, state, structure_id, template_id, tool_calls_used, review_required
+      FROM runs
+     WHERE tenant_id = $1::uuid AND run_id = $2
+"""
+
+_RECORD_RUN_STATE: Final = """
+    UPDATE runs
+       SET state = $3,
+           -- A terminal state ends the run, so the clock stops with it rather than in a second
+           -- statement that could be skipped. `completed`/`failed`/`cancelled` are terminal;
+           -- `awaiting_review` is NOT -- the run is still open, waiting on a person.
+           finished_at = CASE WHEN $3 IN ('completed', 'failed', 'cancelled')
+                              THEN now() ELSE finished_at END,
+           -- `runs_failure_has_code` requires a code on a failure. The API records the state
+           -- transition and does not invent a cause, so a bare failure carries the one honest
+           -- code available: that the run failed without the worker saying why.
+           error_code = CASE WHEN $3 = 'failed' AND error_code IS NULL
+                             THEN 'run_failed_without_report' ELSE error_code END
+     WHERE tenant_id = $1::uuid AND run_id = $2
+ RETURNING tenant_id::text AS tenant_id,
+           run_id, state, structure_id, template_id, tool_calls_used, review_required
+"""
+
+_RECORD_RUN_REVIEW: Final = """
+    UPDATE runs
+       SET review_decision = $3,
+           review_reason_key = $4,
+           review_note = $5,
+           reviewed_at = now(),
+           reviewed_by = $6,
+           -- The decision closes the gate: `runs_awaiting_review_has_no_verdict` forbids a
+           -- verdict while the run still reads `awaiting_review`, so the two move together.
+           review_required = false,
+           state = CASE WHEN $3 = 'approve' THEN 'completed' ELSE 'failed' END,
+           finished_at = now(),
+           error_code = CASE WHEN $3 = 'approve' THEN error_code
+                             ELSE COALESCE(error_code, 'review_rejected') END
+     WHERE tenant_id = $1::uuid AND run_id = $2
+ RETURNING tenant_id::text AS tenant_id,
+           run_id, state, structure_id, template_id, tool_calls_used, review_required
+"""
+
+
+def _as_run(row: Mapping[str, Any]) -> Run:
+    return Run(
+        run_id=row["run_id"],
+        state=RunState(row["state"]),
+        structure_id=row["structure_id"],
+        template_id=row["template_id"],
+        tool_calls_used=int(row["tool_calls_used"] or 0),
+        review_required=bool(row["review_required"]),
+    )
+
+
+class PostgresRunRepository:
+    """`realtime.execution.RunRepository` against the `runs` table.
+
+    Replaces `InMemoryRunRepository`, which was provisional because "`runs` has no column for a
+    review". Migration `0017` added them, and the consequence of the gap is what makes this
+    worth stating plainly: **no run row was ever written**, so `GET /api/v1/runs/{run_id}`
+    answered 404 for a run id the API had minted one request earlier. The run page, the review
+    queue and the decision journal were all blocked behind that single absence.
+
+    Every statement binds `tenant_id` and every result is re-checked through `_recheck`, like
+    the other repositories here: a run is readable only inside the tenant that owns it.
+    """
+
+    __slots__ = ("_pool",)
+
+    def __init__(self, pool: Any) -> None:
+        self._pool = pool
+
+    async def insert(
+        self,
+        *,
+        tenant_id: str,
+        run_id: str,
+        job_id: str,
+        attempt: int = 1,
+        state: RunState = RunState.ACCEPTED,
+        # `runs_worker_kind_known` vocabulary, NOT the job kind: the column names the unit
+        # that executes the run, and "agent" (a JobKind) is refused by the constraint.
+        worker_kind: str = "worker_agent",
+        review_required: bool = False,
+    ) -> None:
+        """Record the run at creation, before its job is published.
+
+        `ON CONFLICT DO NOTHING` on `(tenant_id, job_id, attempt)`: a retried create must not
+        mint a second run for one job. The insert is deliberately first -- an accepted run with
+        no job is visible and honest, while a published job with no run is the defect above.
+        """
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            rows = await connection.fetch(
+                _INSERT_RUN,
+                tenant_id,
+                run_id,
+                job_id,
+                attempt,
+                state.value,
+                worker_kind,
+                review_required,
+            )
+        _recheck(tenant_id, rows)
+
+    async def get(self, *, filters: Mapping[str, Any]) -> Run | None:
+        tenant_id = _scoped_tenant(filters)
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            rows = await connection.fetch(_GET_RUN, tenant_id, str(filters.get("run_id", "")))
+        _recheck(tenant_id, rows)
+        return _as_run(rows[0]) if rows else None
+
+    async def record_state(self, *, filters: Mapping[str, Any], state: RunState) -> Run | None:
+        tenant_id = _scoped_tenant(filters)
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            rows = await connection.fetch(
+                _RECORD_RUN_STATE, tenant_id, str(filters.get("run_id", "")), state.value
+            )
+        _recheck(tenant_id, rows)
+        return _as_run(rows[0]) if rows else None
+
+    async def record_review(
+        self,
+        *,
+        filters: Mapping[str, Any],
+        decision: str,
+        reason_key: str | None,
+        note: str | None,
+        reviewed_by: str,
+    ) -> Run | None:
+        """Record one human decision. The note is STORED and never logged.
+
+        `runs_review_is_complete` requires the key, the time and the reviewer together, so a
+        decision missing any of them is refused by the database rather than half-written. The
+        reviewer is checked here too, before a connection is taken: a placeholder would satisfy
+        the constraint, so the constraint alone cannot catch a missing identity.
+        """
+        tenant_id = _scoped_tenant(filters)
+        _require_reviewer(reviewed_by, filters)
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            rows = await connection.fetch(
+                _RECORD_RUN_REVIEW,
+                tenant_id,
+                str(filters.get("run_id", "")),
+                decision,
+                reason_key,
+                note,
+                reviewed_by,
+            )
+        _recheck(tenant_id, rows)
+        return _as_run(rows[0]) if rows else None
+
+
+_INSERT_REPORT_VERSION: Final = """
+    INSERT INTO report_versions
+           (tenant_id, run_id, version, origin, parent_version, report, decisions)
+         VALUES ($1::uuid, $2, $3, $4, $5, $6::jsonb, $7::jsonb)
+    ON CONFLICT (tenant_id, run_id, version) DO NOTHING
+      RETURNING tenant_id::text AS tenant_id
+"""
+
+# Newest version wins. A report is read as "the current one", and `report_versions` keeps the
+# history, so the surface that asks for a run's report is asking for its latest version.
+_GET_REPORT: Final = """
+    SELECT tenant_id::text AS tenant_id, report
+      FROM report_versions
+     WHERE tenant_id = $1::uuid AND run_id = $2
+     ORDER BY version DESC
+     LIMIT 1
+"""
+
+_INSERT_FINDING: Final = """
+    INSERT INTO findings
+           (tenant_id, finding_id, run_id, type, severity, status, summary_key, resolution_key,
+            summary, resolution_note, evidence, claim_ids, confidence, detected_by, detected_at,
+            requires_human_review, review_record_id, resolved_at)
+         VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12::jsonb, $13,
+                 $14, $15, $16, $17, $18)
+    ON CONFLICT (tenant_id, finding_id) DO NOTHING
+      RETURNING tenant_id::text AS tenant_id
+"""
+
+# Severity first so the Audit Center's first page is the part that matters, then detection time,
+# then the id -- a TOTAL order, which is what stops a cursor skipping or repeating a row.
+_LIST_FINDINGS: Final = """
+    SELECT tenant_id::text AS tenant_id, finding_id, run_id, type, severity, status,
+           summary_key, resolution_key, summary, resolution_note, evidence, claim_ids,
+           confidence, detected_by, detected_at, requires_human_review, review_record_id,
+           resolved_at
+      FROM findings
+     WHERE tenant_id = $1::uuid
+       AND run_id = $2
+       AND ($3::text IS NULL OR severity = $3)
+       AND ($4::text IS NULL OR status = $4)
+     ORDER BY CASE severity
+                WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2
+                WHEN 'low' THEN 3 ELSE 4 END,
+              detected_at, finding_id
+     LIMIT $5 OFFSET $6
+"""
+
+_INSERT_ANALYSIS: Final = """
+    INSERT INTO run_analyses (tenant_id, run_id, claims, coverage, language)
+         VALUES ($1::uuid, $2, $3::jsonb, $4::jsonb, $5)
+    ON CONFLICT (tenant_id, run_id) DO NOTHING
+      RETURNING tenant_id::text AS tenant_id
+"""
+
+# `generated_at` is `created_at` because the row is written once (`ON CONFLICT DO NOTHING`), so
+# the insert time IS when the Analyzer's output was recorded. `Analysis.generated_at` is required:
+# a query that omitted it made every analysis read a validation error, i.e. a 500.
+_GET_ANALYSIS: Final = """
+    SELECT tenant_id::text AS tenant_id, run_id, claims, coverage, language,
+           created_at AS generated_at
+      FROM run_analyses
+     WHERE tenant_id = $1::uuid AND run_id = $2
+"""
+
+# The document's most recently STARTED analysed run, through `runs -> jobs -> document_id` --
+# the same join the erasure specs and `PostgresRunAccess` take. Ordered by `started_at` rather
+# than by the analysis row, because the question is "what did the latest run conclude", and a
+# re-analysis of an older run must not outrank a newer run's answer.
+_GET_ANALYSIS_FOR_DOCUMENT: Final = """
+    SELECT a.tenant_id::text AS tenant_id, a.run_id, a.claims, a.coverage, a.language,
+           a.created_at AS generated_at
+      FROM run_analyses a
+      JOIN runs r ON r.tenant_id = a.tenant_id AND r.run_id = a.run_id
+      JOIN jobs j ON j.tenant_id = r.tenant_id AND j.job_id = r.job_id
+     WHERE a.tenant_id = $1::uuid AND j.document_id = $2
+     ORDER BY r.started_at DESC
+     LIMIT 1
+"""
+
+
+def _json_arg(value: Any) -> str:
+    """A model (or list of models) as the JSON string asyncpg binds to `jsonb`.
+
+    `mode="json"` matters: `datetime` and `Enum` have no JSON representation of their own, and
+    the default dump would hand asyncpg objects it cannot encode.
+    """
+    if isinstance(value, BaseModel):
+        return value.model_dump_json()
+    if isinstance(value, (list, tuple)):
+        return json.dumps(
+            [
+                item.model_dump(mode="json") if isinstance(item, BaseModel) else item
+                for item in value
+            ]
+        )
+    return json.dumps(value)
+
+
+def _loads(value: Any) -> Any:
+    """asyncpg returns `jsonb` as text unless a codec is installed. Accept either."""
+    return json.loads(value) if isinstance(value, (str, bytes)) else value
+
+
+class PostgresReportRepository:
+    """`report_versions` — the report a run produced, newest version wins.
+
+    Replaces `InMemoryReportRepository`, provisional because the table did not exist. Writes go
+    through `add_version`, which is append-only by grant: there is no UPDATE privilege, so a
+    correction is a new version rather than an edit of the record of what was said before.
+    """
+
+    __slots__ = ("_pool",)
+
+    def __init__(self, pool: Any) -> None:
+        self._pool = pool
+
+    async def add_version(
+        self,
+        *,
+        tenant_id: str,
+        run_id: str,
+        report: Report,
+        version: int = 1,
+        origin: str = "generated",
+        parent_version: int | None = None,
+        decisions: Sequence[Any] = (),
+    ) -> None:
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            rows = await connection.fetch(
+                _INSERT_REPORT_VERSION,
+                tenant_id,
+                run_id,
+                version,
+                origin,
+                parent_version,
+                _json_arg(report),
+                _json_arg(list(decisions)),
+            )
+        _recheck(tenant_id, rows)
+
+    async def get(self, *, filters: Mapping[str, Any]) -> Report | None:
+        tenant_id = _scoped_tenant(filters)
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            rows = await connection.fetch(_GET_REPORT, tenant_id, str(filters.get("run_id", "")))
+        _recheck(tenant_id, rows)
+        return Report.model_validate(_loads(rows[0]["report"])) if rows else None
+
+
+class PostgresFindingRepository:
+    """`findings` — the typed problems a run raised, severity-ordered for the Audit Center."""
+
+    __slots__ = ("_pool",)
+
+    def __init__(self, pool: Any) -> None:
+        self._pool = pool
+
+    async def add(self, tenant_id: str, run_id: str, *findings: Finding) -> None:
+        if not findings:
+            return
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            for finding in findings:
+                rows = await connection.fetch(
+                    _INSERT_FINDING,
+                    tenant_id,
+                    finding.finding_id,
+                    run_id,
+                    finding.type.value,
+                    finding.severity.value,
+                    finding.status.value,
+                    finding.summary_key,
+                    finding.resolution_key,
+                    finding.summary,
+                    finding.resolution_note,
+                    _json_arg(list(finding.evidence)),
+                    _json_arg(list(finding.claim_ids)),
+                    finding.confidence,
+                    finding.detected_by.value,
+                    finding.detected_at,
+                    finding.requires_human_review,
+                    finding.review_record_id,
+                    finding.resolved_at,
+                )
+                _recheck(tenant_id, rows)
+
+    async def list(
+        self,
+        *,
+        filters: Mapping[str, Any],
+        severity: str | None = None,
+        status: str | None = None,
+        limit: int = 50,
+        cursor: str | None = None,
+    ) -> dict[str, Any]:
+        tenant_id = _scoped_tenant(filters)
+        offset = _cursor_offset(cursor)
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            rows = await connection.fetch(
+                _LIST_FINDINGS,
+                tenant_id,
+                str(filters.get("run_id") or ""),
+                severity,
+                status,
+                # One row beyond the page, so "is there a next page" is answered by the query
+                # rather than by a second count that could disagree with it.
+                limit + 1,
+                offset,
+            )
+        _recheck(tenant_id, rows)
+        more = len(rows) > limit
+        page = [_as_finding(row) for row in rows[:limit]]
+        return {"items": page, "next_cursor": str(offset + limit) if more else None}
+
+
+class PostgresAnalysisRepository:
+    """`run_analyses` — the Analyzer's claims and coverage for one run, written once."""
+
+    __slots__ = ("_pool",)
+
+    def __init__(self, pool: Any) -> None:
+        self._pool = pool
+
+    async def add(self, tenant_id: str, analysis: Analysis) -> None:
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            rows = await connection.fetch(
+                _INSERT_ANALYSIS,
+                tenant_id,
+                analysis.run_id,
+                _json_arg(list(analysis.claims)),
+                _json_arg(analysis.coverage),
+                analysis.language,
+            )
+        _recheck(tenant_id, rows)
+
+    async def get(self, *, filters: Mapping[str, Any]) -> Analysis | None:
+        """By run, or -- when the caller names a document instead -- by its latest analysed run.
+
+        `/documents/{id}/analysis` has no run to name: no endpoint links a document to its most
+        recent run, and a client that guessed one would present the guess as the document's
+        state. The join is therefore made here, inside the tenant scope, where the ACL and the
+        RLS policy already apply.
+        """
+        tenant_id = _scoped_tenant(filters)
+        document_id = str(filters.get("document_id") or "")
+        run_id = str(filters.get("run_id") or "")
+        query = _GET_ANALYSIS if run_id else _GET_ANALYSIS_FOR_DOCUMENT
+        key = run_id or document_id
+        if not key:
+            return None
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            rows = await connection.fetch(query, tenant_id, key)
+        _recheck(tenant_id, rows)
+        if not rows:
+            return None
+        row = rows[0]
+        return Analysis.model_validate(
+            {
+                "run_id": row["run_id"],
+                "claims": _loads(row["claims"]),
+                "coverage": _loads(row["coverage"]),
+                "language": row["language"],
+                "generated_at": row["generated_at"],
+            }
+        )
+
+
+def _as_finding(row: Mapping[str, Any]) -> Finding:
+    return Finding.model_validate(
+        {
+            "finding_id": row["finding_id"],
+            "type": row["type"],
+            "severity": row["severity"],
+            "status": row["status"],
+            "summary_key": row["summary_key"],
+            "resolution_key": row["resolution_key"],
+            "summary": row["summary"],
+            "resolution_note": row["resolution_note"],
+            "evidence": _loads(row["evidence"]),
+            "claim_ids": _loads(row["claim_ids"]),
+            "confidence": row["confidence"],
+            "detected_by": row["detected_by"],
+            "detected_at": row["detected_at"],
+            "requires_human_review": row["requires_human_review"],
+            "review_record_id": row["review_record_id"],
+            "resolved_at": row["resolved_at"],
+        }
+    )
+
+
 class PostgresRunAccess:
     """`run_access_provider` over `runs -> jobs -> documents`, with `document_acl` alongside.
 
@@ -1605,23 +2085,24 @@ _INSERT_DOCUMENT: Final = f"""
             false, 1, $15, $16, $12::timestamptz, $12::timestamptz)
 """
 
-# `roles_allowed` is left EMPTY, and that is the security content of this statement.
-# `policy/acl.py:evaluate` step 6 allows on `user_id in principals` OR `roles_allowed & roles`,
-# so naming the depositor's role here would grant every editor in the tenant read access to
-# every document anyone uploads. The depositor's own id is the narrowest grant that works, and
-# widening it is the sharing surface's decision, not the upload's.
+# Every value comes from the `AclRecord` the caller already built; nothing is decided here.
+# `documents/service.py:store_upload` says the grant "is a policy fact" and constructs it -
+# depositor as the only principal, `roles_allowed` empty, rag off, `acl_version` taken from the
+# request context. This statement persists that record and must not re-derive any of it: two
+# places deciding one grant is how they drift.
 #
-# `acl_version` is read from `acl_versions` in the same statement, never defaulted: step 4
-# denies when the record's version differs from the caller's context, so a sentinel or an
-# invented "1" would produce a row that is unreadable by the person who just uploaded it. A
-# tenant with no `acl_versions` row makes this fail on the NOT NULL - loudly, which is correct:
-# that tenant is not configured and its documents must not be silently unreadable instead.
+# Why the record's values are the right ones, since this table had no writer at all before:
+#   principals   = the depositor alone. `policy/acl.py:evaluate` step 6 allows on
+#                  `user_id in principals` OR `roles_allowed & roles`, so putting the
+#                  depositor's ROLE in `roles_allowed` would hand every editor in the tenant
+#                  read access to every document anyone uploads.
+#   acl_version  = the caller's context version. Step 4 denies a record whose version differs
+#                  from the context, so any other value yields a row unreadable by the person
+#                  who just uploaded it.
 _INSERT_DOCUMENT_ACL: Final = """
     INSERT INTO document_acl (tenant_id, document_id, corpus_id, acl_version,
                               principals, roles_allowed, rag_enabled, updated_by_user_id)
-         SELECT $1::uuid, $2, $3,
-                (SELECT version::text FROM acl_versions WHERE tenant_id = $1::uuid),
-                ARRAY[$4]::text[], ARRAY[]::text[], false, NULL
+         VALUES ($1::uuid, $2, $3, $4, $5::text[], $6::text[], $7, NULL)
     ON CONFLICT (tenant_id, document_id) DO NOTHING
 """
 
@@ -1669,6 +2150,10 @@ _LIST_VERSIONS: Final = """
            -- through the database silently change the value's shape.
            'sha256:' || encode(v.content_sha256, 'hex')  AS content_hash,
            v.created_at                              AS created_at,
+           v.ir_storage_key                          AS ir_object_ref,
+           -- Re-prefixed exactly like content_hash above, and for the same reason.
+           CASE WHEN v.ir_sha256 IS NULL THEN NULL
+                ELSE 'sha256:' || encode(v.ir_sha256, 'hex') END AS ir_sha256,
            (SELECT p.version_id FROM document_versions p
              WHERE p.tenant_id = v.tenant_id
                AND p.document_id = v.document_id
@@ -1690,21 +2175,50 @@ _RECORD_OCR_DOCUMENT: Final = """
  RETURNING tenant_id::text AS tenant_id
 """
 
-# Only a failure moves `status`. A success cannot: `document_versions_ready_needs_ir` requires
-# `ir_storage_key` AND `ir_sha256` for 'ready', and `DocumentRepository.record_ocr` is handed the
-# IR's object reference but never its hash -- so there is no honest way to mark the version ready
-# from here. The IR reference is still recorded. Reported rather than worked around: writing a
-# zero hash, or relaxing the CHECK, would both turn a missing input into a false claim of
-# integrity. Reads drive off `documents.lifecycle_state`, which is updated above.
+# A success can now reach 'ready', because the missing input arrived: the worker always computed
+# the digest of the IR bytes it wrote, `OcrResult` simply forbade the field and the API threw it
+# away. `document_versions_ready_needs_ir` requires `ir_storage_key` AND `ir_sha256` for 'ready',
+# and both are bound here.
+#
+# The promotion is still CONDITIONAL on having them, which is the part that must not be lost: a
+# result with no digest leaves `status` alone rather than claiming readability, so the CHECK is
+# satisfied by evidence and never by a zero hash or a relaxed constraint. A failure still wins
+# over a success -- `error_code` is tested first -- and reads continue to drive off
+# `documents.lifecycle_state`.
 _RECORD_OCR_VERSION: Final = """
     UPDATE document_versions
-       SET status = CASE WHEN $5::text IS NOT NULL THEN 'ocr_failed' ELSE status END,
+       SET status = CASE
+                      WHEN $5::text IS NOT NULL THEN 'ocr_failed'
+                      WHEN COALESCE($6, ir_storage_key) IS NOT NULL
+                       AND COALESCE($7::bytea, ir_sha256) IS NOT NULL THEN 'ready'
+                      ELSE status
+                    END,
            page_count = COALESCE($4, page_count),
-           ir_storage_key = COALESCE($6, ir_storage_key)
+           ir_storage_key = COALESCE($6, ir_storage_key),
+           ir_sha256 = COALESCE($7::bytea, ir_sha256)
      WHERE tenant_id = $1::uuid
        AND document_id = $2
        AND ($3::text IS NULL OR version_id = $3)
 """
+
+
+def _ir_digest_bytes(ir_sha256: str | None) -> bytes | None:
+    """`sha256:<64 hex>` -> the 32 raw bytes the column holds, or None.
+
+    `document_versions_ir_sha256_length` requires exactly 32 octets, so a malformed value is
+    returned as None rather than padded or truncated: the version then stays un-promoted, which
+    is the fail-closed reading. `OcrResult.ir_sha256` already constrains the shape, so this is
+    the second check, not the first.
+    """
+    if not ir_sha256:
+        return None
+    _, _, hex_digest = ir_sha256.partition("sha256:")
+    if len(hex_digest) != 64:
+        return None
+    try:
+        return bytes.fromhex(hex_digest)
+    except ValueError:
+        return None
 
 
 def _as_document_row(row: Mapping[str, Any]) -> DocumentRow:
@@ -1820,14 +2334,16 @@ class PostgresDocumentRepository:
             # document nobody can read is worse than no document, because it is invisible to its
             # owner and still occupies their quota.
             #
-            # The grant names the depositor and nobody else; see the statement's own comment
-            # for why `roles_allowed` stays empty and where `acl_version` comes from.
+            # Persisted exactly as `store_upload` decided it; see the statement's comment.
             await connection.execute(
                 _INSERT_DOCUMENT_ACL,
                 record.tenant_id,
                 metadata.document_id,
                 record.corpus_id,
-                record.owner_principal,
+                record.row.acl.acl_version,
+                sorted(record.row.acl.principals),
+                sorted(record.row.acl.roles_allowed),
+                bool(record.row.acl.rag_enabled),
             )
             await connection.execute(
                 _INSERT_VERSION,
@@ -1849,6 +2365,7 @@ class PostgresDocumentRepository:
         state: DocumentState,
         page_count: int | None,
         ir_object_ref: str | None,
+        ir_sha256: str | None = None,
         error_code: str | None,
     ) -> None:
         tenant_id = _scoped_tenant(filters)
@@ -1867,6 +2384,7 @@ class PostgresDocumentRepository:
                 page_count,
                 error_code,
                 ir_object_ref,
+                _ir_digest_bytes(ir_sha256),
             )
 
     async def get(self, *, filters: Mapping[str, Any]) -> DocumentRow | None:
@@ -1922,6 +2440,8 @@ class PostgresDocumentRepository:
                 content_hash=row["content_hash"],
                 created_at=row["created_at"],
                 supersedes=row["supersedes"],
+                ir_object_ref=row["ir_object_ref"],
+                ir_sha256=row["ir_sha256"],
             )
             for row in rows
         ]
@@ -1969,9 +2489,13 @@ _GET_JOB: Final = f"""
      WHERE j.tenant_id = $1::uuid AND j.job_id = $2
 """
 
+# `$4 IS NULL OR ...` rather than two statements: one plan, and the tenant clause cannot be
+# detached from the optional one by a later edit. Ordered newest-first, so "the latest run for
+# this document" is the first row rather than something the caller has to compute.
 _LIST_JOBS: Final = f"""
     SELECT {_JOB_READ_COLUMNS} FROM jobs j
      WHERE j.tenant_id = $1::uuid
+       AND ($4::text IS NULL OR j.document_id = $4)
      ORDER BY j.queued_at DESC, j.job_id
      LIMIT $2 OFFSET $3
 """
@@ -2103,7 +2627,9 @@ class PostgresJobRepository:
         tenant_id = _scoped_tenant(filters)
         start = int(cursor) if cursor and cursor.isdigit() else 0
         async with _tenant_scope(self._pool, tenant_id) as connection:
-            rows = await connection.fetch(_LIST_JOBS, tenant_id, limit + 1, start)
+            rows = await connection.fetch(
+                _LIST_JOBS, tenant_id, limit + 1, start, filters.get("document_id")
+            )
         _recheck(tenant_id, rows)
         has_more = len(rows) > limit
         return [_job_from_row(row) for row in rows[:limit]], (
@@ -2164,7 +2690,8 @@ _EVENTS_SINCE: Final = """
            step_code              AS step_code,
            progress_ratio         AS progress_ratio,
            error_code             AS error_code,
-           correlation_id         AS correlation_id
+           correlation_id         AS correlation_id,
+           occurred_at            AS occurred_at
       FROM agui_event_journal
      WHERE tenant_id = $1::uuid
        AND run_id = $2
@@ -2195,15 +2722,32 @@ class PostgresEventJournal:
         self._pool = pool
 
     async def append(self, row: dict[str, object]) -> int:
+        """`journal_row`'s FIELD names onto this table's COLUMN names.
+
+        `realtime.events.journal_row` says plainly that it emits `AguiEvent` field names and that
+        "an adapter maps the names onto its columns (`step_id -> step_code`, `emitted_at ->
+        occurred_at`, `progress -> progress_ratio`)". This adapter never did the mapping: it read
+        `event_type`, `step_code` and `progress_ratio` straight out of a dict that has `event`,
+        `step_id` and `progress`.
+
+        Every key therefore missed, and `event_type` defaulted to the empty string, which
+        `agui_event_journal_type_known` refuses. So **no AG-UI event had ever been stored** --
+        the journal was empty not because nothing emitted, but because every insert failed.
+        Invisible until now for a second reason: the OCR path was the first emitter to run, and
+        until this session it had no run to emit against.
+
+        The three live-only field names are read with the column name as a fallback, so a caller
+        that already speaks columns keeps working.
+        """
         tenant_id = _scoped_tenant(row)
-        progress = row.get("progress_ratio")
+        progress = row.get("progress", row.get("progress_ratio"))
         async with _tenant_scope(self._pool, tenant_id) as connection:
             sequence = await connection.fetchval(
                 _APPEND_EVENT,
                 tenant_id,
                 str(row.get("run_id", "")),
-                str(row.get("event_type", "")),
-                row.get("step_code"),
+                str(row.get("event", row.get("event_type", ""))),
+                row.get("step_id", row.get("step_code")),
                 None if progress is None else str(progress),
                 row.get("error_code"),
                 row.get("correlation_id"),
@@ -2223,18 +2767,24 @@ class PostgresEventJournal:
         async with _tenant_scope(self._pool, tenant_id) as connection:
             rows = await connection.fetch(_EVENTS_SINCE, tenant_id, run_id, after, capped)
         _recheck(tenant_id, rows)
+        # Back to `AguiEvent` FIELD names, the mirror of `append` above. `ws_router` re-validates
+        # every replayed row as an `AguiEvent` before it reaches a client, so a row keyed by
+        # column names fails validation and takes the whole stream down with it -- which is what
+        # turned `GET /runs/{id}/events` into a 502 the moment the journal held its first row.
+        # `emitted_at` is required by the model and was not even selected.
         return [
             {
                 "tenant_id": row["tenant_id"],
                 "run_id": row["run_id"],
                 "sequence": int(row["sequence"]),
-                "event_type": row["event_type"],
-                "step_code": row["step_code"],
-                "progress_ratio": (
+                "event": row["event_type"],
+                "step_id": row["step_code"],
+                "progress": (
                     None if row["progress_ratio"] is None else float(row["progress_ratio"])
                 ),
                 "error_code": row["error_code"],
                 "correlation_id": row["correlation_id"],
+                "emitted_at": row["occurred_at"],
             }
             for row in rows
         ]
@@ -2606,6 +3156,24 @@ async def wire(app: Any, settings: Settings) -> None:
     )
     if settings.antivirus_host is None:
         _log.error("composition.no_scanner", reason_code="antivirus_unavailable")
+    # The deposit's write path. `None` is NOT a configuration here, unlike the scanner: an upload
+    # with nowhere to put the bytes is refused, because a document row whose object was never
+    # written is one every downstream reader trusts and nothing can satisfy. Registered
+    # `provisional` when absent so `refuse_if_provisional` names it at boot in production,
+    # instead of letting the first upload discover it.
+    storage_config = S3Config.from_env()
+    wiring.register(
+        "quarantine_writer",
+        S3QuarantineWriter(storage_config) if storage_config is not None else None,
+        provisional=storage_config is None,
+    )
+    if storage_config is None:
+        # Variable NAMES only -- never a value, never the endpoint, never a bucket.
+        _log.error(
+            "composition.no_object_storage",
+            reason_code="storage_unavailable",
+            env_var=list(missing_storage_env()),
+        )
     # The internal-surface peer set, read by `internal_v1._principal`. Absent when unconfigured,
     # which makes `internal_principal` refuse the whole surface.
     app.state.internal_proxies = (
@@ -2663,18 +3231,42 @@ async def wire(app: Any, settings: Settings) -> None:
         PostgresIdempotencyStore(pool) if sql else InMemoryIdempotencyStore(),
         provisional=not sql,
     )
-    wiring.register("run_repository", InMemoryRunRepository(), provisional=True)
+    # REAL as of `0017_run_projection_and_review`. The in-memory stand-in was provisional
+    # because `runs` had no review columns; it now has them, and the gap it left was not
+    # cosmetic: no run row was written at all, so every `GET /runs/{run_id}` answered 404 one
+    # request after the API minted that very id. The stand-in stays in the module for the
+    # suites that run without a server.
+    wiring.register(
+        "run_repository",
+        PostgresRunRepository(pool) if sql else InMemoryRunRepository(),
+        provisional=not sql,
+    )
     # REAL: the `runs -> jobs -> documents` join, with `document_acl` beside it. Its absence
     # refused every subscribe, so the whole realtime surface authorised through a tuple that was
     # always empty. `default_run_access` stays in the module for a stack with no database.
     wiring.register("run_access_provider", PostgresRunAccess(pool))
-    wiring.register("report_repository", InMemoryReportRepository(), provisional=True)
-    # The three stores the new run-scoped surfaces read. All provisional for the same reason as
-    # `report_repository`: no `findings`, `run_analyses` or `report_versions` table exists. They
-    # are registered rather than absent so the routes answer "nothing yet" (404 / an empty page)
-    # instead of 500 `missing_adapter`, and so `refuse_if_provisional` names them in production.
-    wiring.register("finding_repository", InMemoryFindingRepository(), provisional=True)
-    wiring.register("analysis_repository", InMemoryAnalysisRepository(), provisional=True)
+    # REAL as of `0018_run_outputs`. All three were provisional for one reason -- "no
+    # `findings`, `run_analyses` or `report_versions` table exists" -- and that absence reached
+    # further than the adapters: `/analysis/{document_id}` and `/audit/{run_id}` had nothing to
+    # render, an export had no report to render, and an agent's output would not have survived
+    # a restart. The tables exist now, with tenant RLS, retention rules and erasure specs.
+    #
+    # The in-memory versions stay in the module for the suites that run without a server.
+    wiring.register(
+        "report_repository",
+        PostgresReportRepository(pool) if sql else InMemoryReportRepository(),
+        provisional=not sql,
+    )
+    wiring.register(
+        "finding_repository",
+        PostgresFindingRepository(pool) if sql else InMemoryFindingRepository(),
+        provisional=not sql,
+    )
+    wiring.register(
+        "analysis_repository",
+        PostgresAnalysisRepository(pool) if sql else InMemoryAnalysisRepository(),
+        provisional=not sql,
+    )
     wiring.register(
         "report_version_repository", InMemoryReportVersionRepository(), provisional=True
     )
@@ -2713,9 +3305,13 @@ async def wire(app: Any, settings: Settings) -> None:
     custody = select_key_custody()
     wiring.register("provider_key_custody", custody.backend, provisional=True)
     app.state.provider_key_custody_reason = custody.reason_code
-    wiring.register(
-        "model_registry", load_model_registry(settings.model_catalogue_path), provisional=True
-    )
+    # Provisional only while the catalogue is absent. `load_model_registry` returns an empty
+    # registry for an unset path and says so (`llm.registry.empty`); an empty registry offers no
+    # model, so flagging it provisional is right. A catalogue that loaded is a real adapter and
+    # marking it provisional anyway would keep `/readyz` and the wiring report wrong about what
+    # this instance can do.
+    model_registry = load_model_registry(settings.model_catalogue_path)
+    wiring.register("model_registry", model_registry, provisional=not model_registry.entries)
 
     # --- erasure and retention (W5-1) ---------------------------------------------------------
     # `pool.acquire` is the `ConnectionSource`: the pool stays in the composition root and

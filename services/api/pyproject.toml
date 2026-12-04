@@ -30,7 +30,7 @@ http = ["fastapi>=0.115", "uvicorn[standard]>=0.30", "python-multipart>=0.0.9"]
 # these is imported inside the function that constructs its adapter, never at module scope, so
 # `app.factory.create_app()` builds and the domain suite runs with none of them installed — while
 # `wire()` fails closed (`missing_driver`) if a deployment forgets them. Install `.[http,adapters]`.
-adapters = ["asyncpg>=0.30", "aio-pika>=9.4", "redis>=5.0"]
+adapters = ["asyncpg>=0.30", "aio-pika>=9.4", "redis>=5.0", "httpx>=0.27"]
 # Requested by teammate G: `infra/compose/compose.yaml` runs the api image as a one-shot
 # `migrations` unit with `alembic upgrade head`, and alembic was declared nowhere, so that
 # container could never start. Its own extra rather than a main dependency because the running

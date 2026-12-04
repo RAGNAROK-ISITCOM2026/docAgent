@@ -7,7 +7,7 @@ import { read, serverSession } from "@/lib/bff/server";
 import { i18n } from "@/lib/i18n";
 import { directionOf } from "@/lib/i18n/config";
 import { CLAIM_GROUPS, auditCoverage, groupClaims, isClaim } from "@/lib/analysis/claims";
-import type { AnalyzerOutput, Document } from "@/lib/contracts";
+import type { Analysis, Document } from "@/lib/contracts";
 
 /**
  * Analysis Center.
@@ -52,7 +52,7 @@ export default async function AnalysisPage({
 
   const [document, analysis] = await Promise.all([
     read<Document>(session, `/documents/${encodeURIComponent(documentId)}`),
-    read<AnalyzerOutput>(session, `/documents/${encodeURIComponent(documentId)}/analysis`),
+    read<Analysis>(session, `/documents/${encodeURIComponent(documentId)}/analysis`),
   ]);
 
   const head = (
@@ -84,17 +84,21 @@ export default async function AnalysisPage({
   );
 
   if (!analysis.ok) {
-    const unpublished = analysis.error.status === 404;
+    // `GET /documents/{document_id}/analysis` is declared and served now, so a 404 no longer
+    // means "the endpoint does not exist" — it means no run has analysed this document yet.
+    // Those are different facts; the surface was right to distinguish them while only the first
+    // was true, and saying it now would be wrong in the same way, in the other direction.
+    const notAnalysed = analysis.error.status === 404;
     return (
       <div className="stack">
         {head}
-        {unpublished ? (
+        {notAnalysed ? (
           <div className="gap stack-tight">
             <div className="section-head">
-              <h3>{t("analysis.unpublished.title")}</h3>
+              <h3>{t("analysis.none.title")}</h3>
             </div>
-            <p>{t("analysis.unpublished.body")}</p>
-            <p className="muted">{t("analysis.unpublished.built")}</p>
+            <p>{t("analysis.none.body")}</p>
+            <p className="muted">{t("analysis.none.built")}</p>
           </div>
         ) : (
           <ErrorPanel error={analysis.error} t={t} />

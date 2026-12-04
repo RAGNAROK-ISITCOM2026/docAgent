@@ -1,4 +1,8 @@
-import type { AnalyzerOutput, Claim } from "../contracts";
+// The API plane's published shapes, not the agent's raw `AnalyzerOutput`:
+// `GET /documents/{id}/analysis` serves `Analysis`, whose `Claim` allows an explicit null
+// for `statement`, `value`, `unit` and `language` where the agent schema simply omits them.
+// Typing against what the route actually returns keeps `isClaim` a real guard.
+import type { AnalysisClaim as Claim, AnalysisCoverage } from "../contracts";
 
 /**
  * Turning `AnalyzerOutput.claims` into the Analysis Center's panels.
@@ -109,7 +113,7 @@ export type CoverageAudit = {
  * It is a subtraction of numbers the API supplied, not an estimate: if the counters disagree the
  * page says they disagree, and by how much.
  */
-export function auditCoverage(coverage: AnalyzerOutput["coverage"] | undefined): CoverageAudit {
+export function auditCoverage(coverage: Partial<AnalysisCoverage> | undefined): CoverageAudit {
   const n = (value: unknown): number =>
     typeof value === "number" && Number.isFinite(value) ? value : 0;
   const requested = n(coverage?.requested);

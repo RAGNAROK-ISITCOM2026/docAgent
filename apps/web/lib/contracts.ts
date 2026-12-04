@@ -22,6 +22,16 @@ export type DocumentState = Schemas["DocumentState"];
 export type DocumentAccepted = Schemas["DocumentAccepted"];
 export type Document = Schemas["Document"];
 export type DocumentVersion = Schemas["DocumentVersion"];
+// Extracted document content. UNTRUSTED: render only through `DocumentText`, which runs
+// `asDisplayText` and isolates direction. Never interpolate it into markup or a prompt.
+export type DocumentTextPayload = Schemas["DocumentText"];
+export type DocumentTextPage = Schemas["DocumentTextPage"];
+// The analysis envelope `GET /documents/{id}/analysis` returns: the API plane's shape,
+// not the agent's raw AnalyzerOutput. `claims[].statement` is document-derived and
+// UNTRUSTED — render it through DocumentText, never as markup.
+export type Analysis = Schemas["Analysis"];
+export type AnalysisClaim = Schemas["Claim"];
+export type AnalysisCoverage = Schemas["AnalysisCoverage"];
 export type DocumentPage = Schemas["DocumentPage"];
 
 export type JobRequest = Schemas["JobRequest"];
@@ -107,6 +117,16 @@ export const DOCUMENT_STATE_VALUES = [
 ] as const;
 
 export const JOB_KIND_VALUES = ["ocr", "agent", "export", "privacy"] as const;
+
+/**
+ * What `POST /jobs` may be ASKED for, which is not what a Job may BE.
+ *
+ * `JOB_KIND_VALUES` above is `Job.kind` — jobs of all four kinds exist and are reported, so it
+ * is correctly wide. Validating the request body against it let `kind: "ocr"` through the BFF
+ * to an API that answers 422, surfacing as "Données invalides." with no way for the user to
+ * know the route never accepted it. `JobRequest.kind` in the contract is `[agent]`.
+ */
+export const JOB_REQUEST_KIND_VALUES = ["agent"] as const;
 
 export const JOB_STATE_VALUES = [
   "queued",
@@ -275,6 +295,7 @@ export const ERROR_CODE_VALUES = [
   "conflict",
   "review_required",
   "erasure_incomplete",
+  "storage_unavailable",
   "internal_error",
 ] as const;
 

@@ -383,7 +383,12 @@ services:
     tmpfs:
       # tmpfs counts against mem_limit: 448m scratch + 64m tmp leaves ~1024m of process heap.
       - /tmp:size=64m,mode=1777,noexec,nosuid,nodev
-      - /scratch:size=448m,mode=0770,noexec,nosuid,nodev
+      # uid/gid, not just mode: a tmpfs mounts ROOT-owned whatever the mode says, and this
+      # container runs as 10003. The worker's first act is to touch WORKER_HEARTBEAT_PATH
+      # under here, so without these it logged `ocr.heartbeat_unavailable` and exited 78 on
+      # every start. `install -d -o 10003` in the Dockerfile cannot help: the mount lands on
+      # top of the directory it prepared.
+      - /scratch:size=448m,mode=0770,uid=10003,gid=10003,noexec,nosuid,nodev
     mem_limit: 1536m
     mem_reservation: 512m
     memswap_limit: 1536m
@@ -462,7 +467,8 @@ services:
       AGENT_RUNS_QUEUE: agent.run
     tmpfs:
       - /tmp:size=32m,mode=1777,noexec,nosuid,nodev
-      - /scratch:size=32m,mode=0770,noexec,nosuid,nodev
+      # Same as worker-ocr above; this unit runs as 10004.
+      - /scratch:size=32m,mode=0770,uid=10004,gid=10004,noexec,nosuid,nodev
     mem_limit: 768m
     mem_reservation: 256m
     memswap_limit: 768m

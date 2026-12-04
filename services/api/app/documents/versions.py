@@ -49,6 +49,12 @@ class VersionRecord:
     content_hash: str
     created_at: datetime
     supersedes: str | None = None
+    # Where this version's Document IR lives, and the digest of the bytes stored there. Both are
+    # written by `record_ocr` when the worker reports, and both are needed to *read* the text
+    # back: the ref addresses the object, and the digest is what lets the reader prove it got
+    # the bytes the worker hashed rather than whatever happens to sit at that key now.
+    ir_object_ref: str | None = None
+    ir_sha256: str | None = None
 
 
 def new_version(

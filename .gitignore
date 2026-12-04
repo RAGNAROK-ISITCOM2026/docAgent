@@ -67,6 +67,9 @@ scan-report*.json
 # Playwright E2E artifacts
 apps/web/test-results/
 apps/web/e2e-report/
+# Local Playwright upload fixtures and ad-hoc screenshots: never tracked (stray in new-mod)
+.cache/
+/screenshots/
 
 # Agent coordination notes. Written by parallel implementation agents to hand findings to one
 # another mid-wave; never part of the delivered tree. The repo path exists because agents reach

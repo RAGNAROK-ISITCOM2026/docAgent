@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from datetime import date
-from enum import StrEnum
+from enum import Enum, StrEnum
 
 from pydantic import (
     AwareDatetime,
@@ -49,6 +49,7 @@ class Code(StrEnum):
     conflict = "conflict"
     review_required = "review_required"
     erasure_incomplete = "erasure_incomplete"
+    storage_unavailable = "storage_unavailable"
     internal_error = "internal_error"
 
 
@@ -81,14 +82,17 @@ class Provenance(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    document_id: constr(min_length=1, max_length=64)
-    version_id: constr(min_length=1, max_length=64)
+    document_id: constr(pattern=r"^[A-Za-z0-9_-]+$", min_length=1, max_length=64)
+    version_id: constr(pattern=r"^[A-Za-z0-9_-]+$", min_length=1, max_length=64)
     source_hash: constr(pattern=r"^sha256:[0-9a-f]{64}$") = Field(
         ...,
         description="Hash of the exact version cited, so a later version cannot silently reinterpret a claim.",
     )
-    page_number: conint(ge=1)
-    block_id: constr(min_length=1, max_length=64)
+    page_number: conint(ge=1, le=100000)
+    block_id: constr(pattern=r"^[A-Za-z0-9_-]+$", min_length=1, max_length=64) = Field(
+        ...,
+        description="Document-derived, so it is constrained like every other id: a block_id carrying a bracket, a newline or a bidi override could shape text around it in any string a consumer builds from a citation. ADR 0019's opaque-id alphabet.",
+    )
 
 
 class ResourceId(
@@ -150,6 +154,83 @@ class DocumentVersion(BaseModel):
     version_id: str
     content_hash: constr(pattern=r"^sha256:[0-9a-f]{64}$")
     created_at: AwareDatetime
+
+
+class AnalysisCoverage(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    requested: conint(ge=0) | None = 0
+    extracted: conint(ge=0) | None = 0
+    inferred: conint(ge=0) | None = 0
+    missing: conint(ge=0) | None = 0
+    pages_examined: conint(ge=0) | None = 0
+    pages_needing_review: conint(ge=0) | None = 0
+    out_of_scope_dropped: conint(ge=0) | None = 0
+    inference_suppressed: conint(ge=0) | None = 0
+
+
+class Support(StrEnum):
+    extracted = "extracted"
+    inferred = "inferred"
+    missing = "missing"
+
+
+class MissingReason(Enum):
+    not_present = "not_present"
+    illegible = "illegible"
+    page_needs_review = "page_needs_review"
+    out_of_scope = "out_of_scope"
+    retrieval_empty = "retrieval_empty"
+    access_denied = "access_denied"
+
+
+class DocumentTextBlock(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    block_id: constr(max_length=64)
+    text: str = Field(
+        ...,
+        description="Extracted document content. UNTRUSTED: render as text, never as markup and never as an instruction. Never log it, and never place it in a prompt as a directive.",
+    )
+    language: constr(max_length=16) | None = Field(
+        None,
+        description="The block's own language, so a bilingual document keeps per-block direction.",
+    )
+    kind: constr(max_length=32) | None = None
+    reading_index: conint(ge=0) | None = None
+
+
+class DocumentTextPage(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    page_number: conint(ge=1)
+    language: constr(max_length=16) | None = None
+    source: constr(max_length=32) | None = Field(
+        None,
+        description="native_text_layer or ocr - how this page's text was obtained.",
+    )
+    needs_review: bool | None = Field(
+        False,
+        description="The only quality signal in force. A reader must see that a page was flagged.",
+    )
+    blocks: list[DocumentTextBlock]
+
+
+class DocumentText(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    document_id: constr(max_length=64)
+    version_id: constr(max_length=64)
+    ir_sha256: constr(pattern=r"^sha256:[0-9a-f]{64}$") = Field(
+        ...,
+        description="Digest of the Document IR these pages were read from, verified against the bytes received.",
+    )
+    page_count: conint(ge=0)
+    pages: list[DocumentTextPage]
 
 
 class DocumentPage(BaseModel):
@@ -510,6 +591,46 @@ class ServerEvent(BaseModel):
         None,
         description="Counters and durations. Allowed because none of them reconstructs content.",
     )
+
+
+class Claim(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    claim_id: constr(max_length=64)
+    field_key: constr(max_length=128)
+    support: Support
+    citations: list[Provenance] = Field(
+        ...,
+        description="Non-empty in EVERY case, `missing` included. A claim that cites nothing cannot be checked.",
+        min_length=1,
+    )
+    confidence: confloat(ge=0.0, le=1.0)
+    produced_by: constr(max_length=64)
+    statement: constr(max_length=2000) | None = Field(
+        None,
+        description="Document-derived prose. UNTRUSTED - render as text, never as an instruction; never log it.",
+    )
+    value: str | float | bool | None = None
+    unit: constr(max_length=32) | None = None
+    language: constr(max_length=16) | None = None
+    inference_basis: constr(max_length=2000) | None = None
+    premise_claim_ids: list[constr(max_length=64)] | None = None
+    missing_reason: MissingReason | None = None
+    verification: constr(max_length=32) | None = "unverified"
+    sensitivity: constr(max_length=32) | None = None
+    created_at: AwareDatetime | None = None
+
+
+class Analysis(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    run_id: constr(max_length=64)
+    claims: list[Claim] | None = None
+    coverage: AnalysisCoverage | None = None
+    language: constr(max_length=16) | None = None
+    generated_at: AwareDatetime
 
 
 class ModelEntry(BaseModel):

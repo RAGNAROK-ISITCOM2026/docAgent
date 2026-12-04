@@ -12,11 +12,14 @@ class Provenance(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    document_id: constr(min_length=1, max_length=64)
-    version_id: constr(min_length=1, max_length=64)
+    document_id: constr(pattern=r"^[A-Za-z0-9_-]+$", min_length=1, max_length=64)
+    version_id: constr(pattern=r"^[A-Za-z0-9_-]+$", min_length=1, max_length=64)
     source_hash: constr(pattern=r"^sha256:[0-9a-f]{64}$") = Field(
         ...,
         description="Hash of the exact version cited, so a later version cannot silently reinterpret a claim.",
     )
-    page_number: conint(ge=1)
-    block_id: constr(min_length=1, max_length=64)
+    page_number: conint(ge=1, le=100000)
+    block_id: constr(pattern=r"^[A-Za-z0-9_-]+$", min_length=1, max_length=64) = Field(
+        ...,
+        description="Document-derived, so it is constrained like every other id: a block_id carrying a bracket, a newline or a bidi override could shape text around it in any string a consumer builds from a citation. ADR 0019's opaque-id alphabet.",
+    )

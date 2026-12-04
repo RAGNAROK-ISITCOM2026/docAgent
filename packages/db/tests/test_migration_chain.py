@@ -65,6 +65,12 @@ class RecordingAlembicOp(RecordingOp):
     def drop_constraint(self, *args: object, **kwargs: object) -> None:
         pass
 
+    def add_column(self, *args: object, **kwargs: object) -> None:
+        pass
+
+    def drop_column(self, *args: object, **kwargs: object) -> None:
+        pass
+
 
 def load_migration(path: Path):  # type: ignore[no-untyped-def]
     """Import a revision module the way Alembic does: by path, with `migrations/` importable."""

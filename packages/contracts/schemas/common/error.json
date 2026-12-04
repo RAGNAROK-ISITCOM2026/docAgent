@@ -19,7 +19,7 @@
         "page_limit_exceeded", "duration_limit_exceeded",
         "provider_not_activated", "provider_unavailable", "provider_budget_exceeded",
         "endpoint_refused", "validation_failed", "not_found", "conflict",
-        "review_required", "erasure_incomplete", "internal_error"
+        "review_required", "erasure_incomplete", "storage_unavailable", "internal_error"
       ]
     },
     "message":       { "type": "string", "maxLength": 512, "description": "Client-safe summary. Never echoes submitted content." },

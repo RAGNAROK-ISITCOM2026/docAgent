@@ -80,6 +80,12 @@ _OUTCOME: Final[frozenset[str]] = frozenset(
         "window_seconds",
         "setting",  # the NAME of a setting, never its value
         "secret_name",  # the NAME of a secret reference, never its value
+        # The NAME(s) of an environment variable, never its value -- the same category as
+        # `setting` and `secret_name`, and the vocabulary `worker-ocr` already logs in. Added
+        # because a storage refusal is only actionable if it says which variable to check:
+        # `composition.no_object_storage` and `document.upload.storage_refused` were having that
+        # field dropped silently, which left a 403 indistinguishable from a missing object.
+        "env_var",
         "field",  # the NAME of an offending field, never the value
         "missing",
         "required_any_of",

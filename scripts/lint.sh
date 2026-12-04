@@ -252,6 +252,10 @@ else
         continue
       fi
       if RUNNER="$(resolve_tool bun)"; then
+        # `--cwd`, not `--dir`: bun has no `--dir` flag, so it read the value as an entry point
+        # and answered `Module not found "."` / `Script not found "apps/web"`. The gate therefore
+        # reported FAIL for every JS manifest on a clean tree and had never once run the linter.
+        # A gate that cannot pass teaches people to ignore it, which is worse than no gate.
         RUN_ARGS=(run --cwd "$dir" lint)
       elif RUNNER="$(resolve_tool npm)"; then
         RUN_ARGS=(--prefix "$dir" run lint)

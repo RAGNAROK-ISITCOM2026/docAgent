@@ -740,7 +740,9 @@ def test_no_phantom_store_is_declared_today() -> None:
     assert not_provisioned_stores() == ()
     assert "langgraph.checkpoints" not in ALL_STORES
     # The counts the three vocabularies settle on after the removal.
-    assert len(ALL_STORES) == 17
+    # 20 since `0018_run_outputs`: report_versions, findings and run_analyses each became a
+    # policy unit of their own when the tables they name were created.
+    assert len(ALL_STORES) == 20
 
 
 def test_is_provisioned_fails_closed_on_an_unknown_store() -> None:

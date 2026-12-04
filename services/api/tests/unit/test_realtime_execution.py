@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from docagent_shared import Role
+from docagent_shared import AuthorizationError, Role
 from factories import make_context, make_record
 
 from app.composition import (
@@ -18,6 +19,7 @@ from app.composition import (
     InMemoryJobRepository,
     InMemoryRunRepository,
     LoggingPublisher,
+    PostgresRunRepository,
 )
 from app.errors import InternalError
 from app.jobs.schemas import Run, RunState
@@ -260,3 +262,86 @@ def test_an_unwired_adapter_refuses_instead_of_acknowledging() -> None:
     with pytest.raises(InternalError) as caught:
         asyncio.run(build_executor(app)(_reviewer(), _access(), _frame(Command.APPROVE)))
     assert caught.value.details["reason_code"] == "missing_adapter"
+
+
+# --- who decided: the reviewer is the caller, or the decision is refused ----------------------
+
+
+def test_a_socket_decision_is_attributed_to_the_authenticated_reviewer() -> None:
+    """It was attributed to `"unknown"`: no caller passed `reviewed_by` and the fallback hid it."""
+    app = _app()
+    reviewer = make_context(user_id="reviewer-7", roles={Role.REVIEWER, Role.READER})
+    asyncio.run(build_executor(app)(reviewer, _access(), _frame(Command.APPROVE)))
+    tenant_id = str(reviewer.tenant_id)
+    assert app.state.run_repository.reviewer_of(tenant_id, RUN_ID) == "reviewer-7"
+
+
+class _ReviewConnection:
+    def __init__(self) -> None:
+        self.fetched: list[tuple[Any, ...]] = []
+
+    async def execute(self, _query: str, *_args: Any) -> None:
+        return None
+
+    @asynccontextmanager
+    async def transaction(self) -> Any:
+        yield
+
+    async def fetch(self, _query: str, *args: Any) -> list[dict[str, Any]]:
+        self.fetched.append(args)
+        return [
+            {
+                "tenant_id": args[0],
+                "run_id": args[1],
+                "state": "completed",
+                "structure_id": None,
+                "template_id": None,
+                "tool_calls_used": 0,
+                "review_required": False,
+            }
+        ]
+
+
+class _ReviewPool:
+    def __init__(self) -> None:
+        self.connection = _ReviewConnection()
+        self.acquired = 0
+
+    @asynccontextmanager
+    async def acquire(self) -> Any:
+        self.acquired += 1
+        yield self.connection
+
+
+def _record(repository: Any, reviewed_by: str) -> Any:
+    return asyncio.run(
+        repository.record_review(
+            filters={"tenant_id": str(make_context().tenant_id), "run_id": RUN_ID},
+            decision="approve",
+            reason_key=None,
+            note=None,
+            reviewed_by=reviewed_by,
+        )
+    )
+
+
+def test_the_stored_reviewer_is_the_one_passed_in() -> None:
+    pool = _ReviewPool()
+    _record(PostgresRunRepository(pool), "reviewer-7")
+    # $6 of `_RECORD_RUN_REVIEW` is `reviewed_by`.
+    assert pool.connection.fetched[0][5] == "reviewer-7"
+
+
+@pytest.mark.parametrize("reviewed_by", ["", "   "])
+def test_a_decision_with_no_reviewer_is_refused_before_any_write(reviewed_by: str) -> None:
+    """Fail closed: a placeholder reviewer satisfies the constraint and proves nothing."""
+    pool = _ReviewPool()
+    with pytest.raises(AuthorizationError) as caught:
+        _record(PostgresRunRepository(pool), reviewed_by)
+    assert caught.value.details["reason_code"] == "reviewer_missing"
+    assert pool.acquired == 0
+
+    app = _app()
+    with pytest.raises(AuthorizationError):
+        _record(app.state.run_repository, reviewed_by)
+    assert app.state.run_repository.review_of(str(make_context().tenant_id), RUN_ID) is None

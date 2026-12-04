@@ -13,7 +13,9 @@ one, and it would hide a store that answered outside its scope while still havin
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from typing import Any
 
 import pytest
 from docagent_shared import TenantIsolationError
@@ -24,6 +26,7 @@ from app.composition import (
     InMemoryAnalysisRepository,
     InMemoryFindingRepository,
     InMemoryRunDocuments,
+    PostgresAnalysisRepository,
 )
 from app.errors import ValidationFailed
 from app.jobs.findings import (
@@ -354,3 +357,62 @@ def test_the_run_index_is_tenant_scoped_and_refuses_an_unscoped_query() -> None:
     assert asyncio.run(index.runs_for_document(tenant_id="tenant-b", document_id="doc-1")) == []
     with pytest.raises(TenantIsolationError):
         asyncio.run(index.runs_for_document(tenant_id="  ", document_id="doc-1"))
+
+
+class _AnalysisConnection:
+    """One asyncpg connection's worth of surface: the GUC execute, a transaction, one fetch."""
+
+    def __init__(self, row: dict[str, Any]) -> None:
+        self.row = row
+        self.queries: list[str] = []
+
+    async def execute(self, _query: str, *_args: Any) -> None:
+        return None
+
+    @asynccontextmanager
+    async def transaction(self) -> Any:
+        yield
+
+    async def fetch(self, query: str, *_args: Any) -> list[dict[str, Any]]:
+        self.queries.append(query)
+        return [self.row]
+
+
+class _AnalysisPool:
+    def __init__(self, connection: _AnalysisConnection) -> None:
+        self.connection = connection
+
+    @asynccontextmanager
+    async def acquire(self) -> Any:
+        yield self.connection
+
+
+@pytest.mark.parametrize(
+    "filters",
+    [{"run_id": RUN}, {"document_id": "doc-1"}],
+    ids=["by_run", "by_document"],
+)
+def test_a_stored_analysis_row_builds_an_analysis_with_its_timestamp(
+    filters: dict[str, str],
+) -> None:
+    """Regression: neither read selected a timestamp, so `Analysis` (which requires
+    `generated_at`) failed validation and both analysis routes answered 500."""
+    connection = _AnalysisConnection(
+        {
+            "tenant_id": TENANT_A,
+            "run_id": RUN,
+            "claims": "[]",
+            "coverage": '{"requested": 0}',
+            "language": "fr",
+            "generated_at": NOW,
+        }
+    )
+    repository = PostgresAnalysisRepository(_AnalysisPool(connection))
+
+    analysis = asyncio.run(repository.get(filters={"tenant_id": TENANT_A, **filters}))
+
+    assert analysis is not None
+    assert analysis.run_id == RUN
+    assert analysis.generated_at == NOW
+    # `run_analyses` has no `generated_at` column; the row's write time is `created_at`.
+    assert "created_at AS generated_at" in connection.queries[0]

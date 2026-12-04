@@ -88,6 +88,8 @@ async def review_run(
         decision=body.decision.value,
         reason_key=body.reason_key,
         note=body.note,  # stored, never logged
+        # From the authenticated context, never the body: a decision is attributed to the caller.
+        reviewed_by=context.user_id,
     )
     if not isinstance(run, Run):
         raise NotFound("run not found", run_id=run_id)

@@ -89,10 +89,17 @@ class DocumentRepository(Protocol):
         state: DocumentState,
         page_count: int | None,
         ir_object_ref: str | None,
+        ir_sha256: str | None,
         error_code: str | None,
     ) -> None:
         """Apply an OCR outcome to one version. Called only from `/internal/v1`, and the state
-        transition is validated by the caller against `quarantine.may_transition` first."""
+        transition is validated by the caller against `quarantine.may_transition` first.
+
+        `ir_sha256` is `sha256:<hex>` and is what makes a version *readable*:
+        `document_versions_ready_needs_ir` requires it next to `ir_storage_key`, so a port handed
+        the IR's reference without its hash could record where the IR lives and never mark the
+        version ready. It was absent here, and that is exactly what happened.
+        """
         ...
 
     async def get(self, *, filters: Mapping[str, Any]) -> DocumentRow | None: ...
@@ -227,6 +234,61 @@ async def list_versions(
     return tuple(newest_first(list(await repository.versions(filters=filters))))
 
 
+async def read_document_text(
+    context: RequestContext,
+    document_id: str,
+    version_id: str | None,
+    *,
+    repository: DocumentRepository,
+    reader: Any,
+    rights_repository: Any | None = None,
+) -> tuple[VersionRecord, dict[str, Any]]:
+    """The extracted text of one version: the ACL-checked read of its stored Document IR.
+
+    The ordering is the rule, not a preference (`CLAUDE.md` section 2):
+
+      permission -> ACL'd document read -> tenant-scoped version read -> object read -> RE-CHECK
+
+    `read_document` is the gate and it runs first, so a quarantined document, another tenant's
+    document and a document that does not exist are all `not_found` before a single byte is
+    fetched. The re-check afterwards is what the rule's second half asks for: the object came
+    from outside PostgreSQL, so the IR's own `tenant_id` and `document_id` are compared against
+    the request's before the text is returned. An object that disagrees is refused rather than
+    rendered, which is the case a tenant-prefix bug would otherwise present as a successful read.
+
+    Returns the version and the raw IR mapping; the route projects it. Raises `NotFound` when no
+    IR has been written yet — a document that is accepted but not yet extracted has no text, and
+    that is a legitimate answer rather than an error.
+    """
+    await read_document(
+        context, document_id, repository=repository, rights_repository=rights_repository
+    )
+    scope: dict[str, Any] = {"tenant_id": str(context.tenant_id), "document_id": document_id}
+    if version_id:
+        scope["version_id"] = version_id
+    filters = require_scoped(scope, context=context)
+    versions = newest_first(list(await repository.versions(filters=filters)))
+    if not versions:
+        raise NotFound("version not found", document_id=document_id)
+    version = versions[0]
+    if not version.ir_object_ref:
+        # Extracted nothing *yet*. Distinct from a failure, and the reader says so.
+        raise NotFound("no extracted text for this version", document_id=document_id)
+
+    payload = await reader.read_document_json(
+        version.ir_object_ref,
+        tenant_id=str(context.tenant_id),
+        expected_sha256=version.ir_sha256,
+    )
+
+    # The re-check. Identifiers only: nothing from the payload is echoed into the error.
+    if str(payload.get("tenant_id") or "") != str(context.tenant_id):
+        raise NotFound("version not found", document_id=document_id)
+    if str(payload.get("document_id") or "") != document_id:
+        raise NotFound("version not found", document_id=document_id)
+    return version, payload
+
+
 def accept_upload(
     context: RequestContext,
     declaration: UploadDeclaration,
@@ -289,6 +351,12 @@ async def store_upload(
     declaration: UploadDeclaration,
     repository: DocumentRepository,
     now: datetime,
+    # The basis the corpus gate resolved for this upload, threaded through so the row records
+    # which one it passed under. Optional with a None default so the pure-domain tests that
+    # construct an upload without a register keep working; a None simply leaves the columns
+    # NULL, which is the pre-existing (and honest) "no basis recorded" state.
+    legal_basis: str | None = None,
+    purpose: str | None = None,
 ) -> DocumentRow:
     """Persist the gated upload and its first version, then prove the row is tenant-scoped.
 
@@ -348,6 +416,14 @@ async def store_upload(
             # are the checked facts rather than the client's claims.
             mime_type=declaration.declared_media_type,
             byte_size=declaration.declared_byte_count,
+            # The basis the gate actually resolved, not a restatement of the request. Both
+            # columns were left NULL, so `documents.is_processable` - generated as clean-scan
+            # AND legal_basis AND purpose AND not erased - was false for every document ever
+            # uploaded, and would have stayed false after a clean scan. The gate had the entry
+            # in hand and the row did not record which basis it passed under, which is also the
+            # question an auditor asks first.
+            legal_basis=legal_basis,
+            purpose=purpose,
         )
     )
 

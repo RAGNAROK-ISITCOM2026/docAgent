@@ -51,7 +51,13 @@ class RunRepository(Protocol):
     async def get(self, *, filters: dict[str, Any]) -> Run | None: ...
 
     async def record_review(
-        self, *, filters: dict[str, Any], decision: str, reason_key: str | None, note: str | None
+        self,
+        *,
+        filters: dict[str, Any],
+        decision: str,
+        reason_key: str | None,
+        note: str | None,
+        reviewed_by: str,
     ) -> Run | None: ...
 
     async def record_state(self, *, filters: dict[str, Any], state: RunState) -> Run | None: ...
@@ -113,6 +119,8 @@ def build_executor(app: Any) -> Any:
                 # The socket frame has no note field, so there is nothing to store. The parameter
                 # stays in the port because `POST /runs/{run_id}/review` does carry one.
                 note=None,
+                # The socket's authenticated identity, the same one `authorize_command` checked.
+                reviewed_by=context.user_id,
             )
             run_state = reviewed.state if reviewed is not None else None
             # The gate is satisfied either way: a rejection is a decision, not a missing one.

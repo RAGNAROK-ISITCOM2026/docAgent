@@ -39,6 +39,7 @@ class Code(StrEnum):
     conflict = "conflict"
     review_required = "review_required"
     erasure_incomplete = "erasure_incomplete"
+    storage_unavailable = "storage_unavailable"
     internal_error = "internal_error"
 
 

@@ -5,13 +5,20 @@ import { CitationLink, QuarantineBanner } from "@/components/ui";
 import { ErrorPanel } from "@/components/Panels";
 import { Assistant } from "@/components/reader/Assistant";
 import { DocumentText } from "@/components/DocumentText";
+import { SelectableBlock } from "@/components/reader/SelectableBlock";
 import { StartRun } from "@/components/workspace/StartRun";
 import { read, serverSession, serverViewer } from "@/lib/bff/server";
 import { i18n } from "@/lib/i18n";
 import { directionOf } from "@/lib/i18n/config";
 import { asMessageKey } from "@/lib/sanitize";
 import { formatDateTime, formatInteger, shortHash } from "@/lib/format";
-import type { Document, DocumentVersion, Report, Run } from "@/lib/contracts";
+import type {
+  Document,
+  DocumentTextPayload,
+  DocumentVersion,
+  Report,
+  Run,
+} from "@/lib/contracts";
 
 export const dynamic = "force-dynamic";
 
@@ -63,6 +70,20 @@ export default async function DocumentPage({
   const dir = directionOf(locale);
   const sections = report?.ok ? report.data.sections : [];
 
+  // The extracted text of the newest version. Fetched after the document read rather than
+  // beside it: the text route is only meaningful once the document is readable, and a
+  // quarantined document must not have its bytes requested at all. A 404 here is the honest
+  // "accepted but not yet extracted" answer, so it renders the waiting line, not an error.
+  const newest = versions.ok ? (versions.data[0] ?? null) : null;
+  const extracted =
+    newest === null || quarantined
+      ? null
+      : await read<DocumentTextPayload>(
+          session,
+          `${path}/versions/${encodeURIComponent(newest.version_id)}/text`,
+        );
+  const extractedPages = extracted?.ok ? extracted.data.pages : [];
+
   return (
     <div className="stack">
       <div className="page-head motion-rise">
@@ -105,7 +126,11 @@ export default async function DocumentPage({
       {/* A quarantined document offers no action at all: fail closed, visibly. */}
       {quarantined ? (
         <QuarantineBanner
-          reason={data.state === "scanning" ? "scan_pending" : "scanner_unavailable"}
+          /* `scanning` IS the scan, so `scan_pending` is provably right. Anything else is
+             withheld: `Document` has no reason field, and this line used to assert
+             "Antivirus indisponible" for every held document — true only while no scanner
+             existed, and wrong the moment one did. */
+          reason={data.state === "scanning" ? "scan_pending" : "reason_undisclosed"}
           document={{ document_id: data.document_id, version_id: data.content_hash }}
         />
       ) : null}
@@ -120,7 +145,47 @@ export default async function DocumentPage({
               ) : null}
             </div>
 
-            {sections.length === 0 ? (
+            {/* The document itself, before anything an agent said about it. Each block is
+                untrusted content and goes through the one sanitizing renderer, carrying its
+                own language so a bilingual page keeps per-block direction. */}
+            {extractedPages.map((page) => (
+              <section className="paper-section" key={`page-${page.page_number}`}>
+                <div className="paper-body">
+                  {page.needs_review ? (
+                    <p className="notice">{t("workspace.list.needsReview")}</p>
+                  ) : null}
+                  {/* Selectable, not merely rendered: clicking a block makes it the scope of
+                      the next question, which is what `ScopePicker` in the aside then reports.
+                      `SelectableBlock` existed and was wired to nothing, because until the text
+                      route landed no surface had blocks to attach it to.
+
+                      The scope is a LOCATOR — page and block id — never the passage. That is
+                      the whole point of `blockScope`: a subject composed from document text
+                      would let a document write its own instruction. */}
+                  {page.blocks.map((block) => (
+                    <SelectableBlock
+                      key={block.block_id}
+                      documentId={documentId}
+                      provenance={{
+                        page_number: page.page_number,
+                        block_id: block.block_id,
+                      }}
+                      value={block.text}
+                      language={block.language ?? null}
+                      fallbackDir={dir}
+                      locale={locale}
+                    />
+                  ))}
+                </div>
+                <div className="apparatus">
+                  <span className="apparatus-ref" aria-hidden="true">
+                    p.{page.page_number}
+                  </span>
+                </div>
+              </section>
+            ))}
+
+            {extractedPages.length === 0 && sections.length === 0 ? (
               <p className="muted">{t("reader.extract.empty")}</p>
             ) : (
               sections.map((section, index) => {
@@ -183,12 +248,12 @@ export default async function DocumentPage({
                 <h2 id="run-actions">{t("workspace.run.title")}</h2>
               </div>
               <div className="row">
-                <StartRun
-                  documentId={documentId}
-                  locale={locale}
-                  kind="ocr"
-                  labelKey="workspace.run.ocr"
-                />
+                {/* Only `agent`. `POST /jobs` creates an agent run and nothing else, and the
+                    API's own schema says why: an OCR message needs `version_id` and
+                    `object_ref`, "which only the upload path knows", so a `kind: "ocr"` body is
+                    refused in validation. The button posting it existed and could therefore
+                    only ever fail — it rendered "Données invalides." every time, which is the
+                    control-that-cannot-act this codebase refuses elsewhere by name. */}
                 <StartRun
                   documentId={documentId}
                   locale={locale}
@@ -196,6 +261,7 @@ export default async function DocumentPage({
                   labelKey="workspace.run.agent"
                 />
               </div>
+              <p className="muted">{t("workspace.run.ocrAutomatic")}</p>
             </section>
           ) : null}
 

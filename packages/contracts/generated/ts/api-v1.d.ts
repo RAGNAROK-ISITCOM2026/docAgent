@@ -258,6 +258,114 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/documents/{document_id}/analysis": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                document_id: components["parameters"]["DocumentId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The Analyzer's claims for this document's most recent analysed run
+         * @description What the Analyzer concluded: claims with their support and coverage, each citing the page
+         *     and block it came from.
+         *
+         *     **Every claim carries at least one citation**, `missing` included — a value with nowhere
+         *     to point is not shown. `statement` and `value` are document-derived and are rendered,
+         *     never logged.
+         *
+         *     The run is resolved server-side as the most recent run of this document that produced an
+         *     analysis, because no endpoint links a document to its latest run and a client guessing
+         *     one would present the guess as the document's state. A document with no analysed run
+         *     answers 404: that is "nothing has analysed this yet", not an error.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    document_id: components["parameters"]["DocumentId"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The analysis */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Analysis"];
+                    };
+                };
+                403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/documents/{document_id}/versions/{version_id}/text": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                document_id: components["parameters"]["DocumentId"];
+                version_id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Extracted text of one version
+         * @description The text `worker-ocr` extracted, projected from the stored Document IR.
+         *
+         *     **The body is document content.** It is returned only to a caller the ACL admits, it is
+         *     never logged, and it is **untrusted data**: a client renders it as text, never as markup
+         *     and never as an instruction. A document that is accepted but not yet extracted has no
+         *     text and answers 404 — an honest answer rather than an error.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    document_id: components["parameters"]["DocumentId"];
+                    version_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Extracted text */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DocumentText"];
+                    };
+                };
+                403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+                503: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/jobs": {
         parameters: {
             query?: never;
@@ -271,6 +379,7 @@ export interface paths {
                 query?: {
                     limit?: components["parameters"]["Limit"];
                     cursor?: components["parameters"]["Cursor"];
+                    document_id?: components["schemas"]["ResourceId"];
                 };
                 header?: never;
                 path?: never;
@@ -1102,6 +1211,86 @@ export interface components {
             /** Format: date-time */
             created_at: string;
         };
+        /** @description Every requested key lands in exactly one bucket; a key in none of them is an omission. */
+        AnalysisCoverage: {
+            /** @default 0 */
+            requested: number;
+            /** @default 0 */
+            extracted: number;
+            /** @default 0 */
+            inferred: number;
+            /** @default 0 */
+            missing: number;
+            /** @default 0 */
+            pages_examined: number;
+            /** @default 0 */
+            pages_needing_review: number;
+            /** @default 0 */
+            out_of_scope_dropped: number;
+            /** @default 0 */
+            inference_suppressed: number;
+        };
+        Claim: {
+            claim_id: string;
+            field_key: string;
+            /** @enum {string} */
+            support: "extracted" | "inferred" | "missing";
+            /** @description Non-empty in EVERY case, `missing` included. A claim that cites nothing cannot be checked. */
+            citations: components["schemas"]["provenance"][];
+            confidence: number;
+            produced_by: string;
+            /** @description Document-derived prose. UNTRUSTED - render as text, never as an instruction; never log it. */
+            statement?: string | null;
+            value?: string | number | boolean | null;
+            unit?: string | null;
+            language?: string | null;
+            inference_basis?: string | null;
+            premise_claim_ids?: string[];
+            /** @enum {string|null} */
+            missing_reason?: "not_present" | "illegible" | "page_needs_review" | "out_of_scope" | "retrieval_empty" | "access_denied" | null;
+            /** @default unverified */
+            verification: string;
+            sensitivity?: string | null;
+            /** Format: date-time */
+            created_at?: string | null;
+        };
+        Analysis: {
+            run_id: string;
+            claims?: components["schemas"]["Claim"][];
+            coverage?: components["schemas"]["AnalysisCoverage"];
+            language?: string | null;
+            /** Format: date-time */
+            generated_at: string;
+        };
+        DocumentTextBlock: {
+            block_id: string;
+            /** @description Extracted document content. UNTRUSTED: render as text, never as markup and never as an instruction. Never log it, and never place it in a prompt as a directive. */
+            text: string;
+            /** @description The block's own language, so a bilingual document keeps per-block direction. */
+            language?: string | null;
+            kind?: string | null;
+            reading_index?: number | null;
+        };
+        DocumentTextPage: {
+            page_number: number;
+            language?: string | null;
+            /** @description native_text_layer or ocr - how this page's text was obtained. */
+            source?: string | null;
+            /**
+             * @description The only quality signal in force. A reader must see that a page was flagged.
+             * @default false
+             */
+            needs_review: boolean;
+            blocks: components["schemas"]["DocumentTextBlock"][];
+        };
+        DocumentText: {
+            document_id: string;
+            version_id: string;
+            /** @description Digest of the Document IR these pages were read from, verified against the bytes received. */
+            ir_sha256: string;
+            page_count: number;
+            pages: components["schemas"]["DocumentTextPage"][];
+        };
         DocumentPage: {
             items: components["schemas"]["Document"][];
             next_cursor?: string | null;
@@ -1313,7 +1502,7 @@ export interface components {
              * @description Stable machine code. Mirrors docagent_shared.errors so one failure has one name everywhere.
              * @enum {string}
              */
-            code: "authorization_denied" | "tenant_isolation_violation" | "corpus_blocked" | "retrieval_budget_exceeded" | "no_evidence" | "structure_selection_failed" | "render_failed" | "field_invariant_violated" | "chunking_failed" | "embedding_failed" | "embedding_budget_exceeded" | "quota_exceeded" | "back_pressure_active" | "document_quarantined" | "antivirus_unavailable" | "unsupported_media_type" | "payload_too_large" | "page_limit_exceeded" | "duration_limit_exceeded" | "provider_not_activated" | "provider_unavailable" | "provider_budget_exceeded" | "endpoint_refused" | "validation_failed" | "not_found" | "conflict" | "review_required" | "erasure_incomplete" | "internal_error";
+            code: "authorization_denied" | "tenant_isolation_violation" | "corpus_blocked" | "retrieval_budget_exceeded" | "no_evidence" | "structure_selection_failed" | "render_failed" | "field_invariant_violated" | "chunking_failed" | "embedding_failed" | "embedding_budget_exceeded" | "quota_exceeded" | "back_pressure_active" | "document_quarantined" | "antivirus_unavailable" | "unsupported_media_type" | "payload_too_large" | "page_limit_exceeded" | "duration_limit_exceeded" | "provider_not_activated" | "provider_unavailable" | "provider_budget_exceeded" | "endpoint_refused" | "validation_failed" | "not_found" | "conflict" | "review_required" | "erasure_incomplete" | "storage_unavailable" | "internal_error";
             /** @description Client-safe summary. Never echoes submitted content. */
             message: string;
             /** @description False for every authorization, isolation and policy refusal: retrying cannot help. */
@@ -1324,6 +1513,19 @@ export interface components {
             details?: {
                 [key: string]: string | number | boolean | null;
             };
+        };
+        /**
+         * Provenance
+         * @description Required on every claim, citation and block. One page and one block, deliberately: a reference spanning pages could not answer 'which page is this from'. Every id here is patterned: these values come from the OCR pipeline, so they are document-derived input, and `source_hash` beside them was the only one constrained.
+         */
+        provenance: {
+            document_id: string;
+            version_id: string;
+            /** @description Hash of the exact version cited, so a later version cannot silently reinterpret a claim. */
+            source_hash: string;
+            page_number: number;
+            /** @description Document-derived, so it is constrained like every other id: a block_id carrying a bracket, a newline or a bidi override could shape text around it in any string a consumer builds from a citation. ADR 0019's opaque-id alphabet. */
+            block_id: string;
         };
         /** Server event */
         serverEvent: {
@@ -1357,18 +1559,6 @@ export interface components {
                 steps_done?: number;
                 steps_total?: number;
             };
-        };
-        /**
-         * Provenance
-         * @description Required on every claim, citation and block. One page and one block, deliberately: a reference spanning pages could not answer 'which page is this from'.
-         */
-        provenance: {
-            document_id: string;
-            version_id: string;
-            /** @description Hash of the exact version cited, so a later version cannot silently reinterpret a claim. */
-            source_hash: string;
-            page_number: number;
-            block_id: string;
         };
         /** @description Field NAMES and pointers only. Echoing the offending value here would copy document content into a manifest that travels further than the document. */
         validationIssue: {

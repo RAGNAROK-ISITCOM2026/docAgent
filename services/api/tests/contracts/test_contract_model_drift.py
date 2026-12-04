@@ -119,8 +119,6 @@ API_ONLY: dict[str, str] = {
     # go. That is the same guard that evicted `Governance` and `Verification`.
     "FindingPage": "GET /runs/{run_id}/findings envelope; declaration requested of the LEAD",
     "FindingCounts": "GET /runs/{run_id}/findings counters; declaration requested of the LEAD",
-    "Analysis": "GET /runs/{run_id}/analysis envelope; declaration requested of the LEAD",
-    "AnalysisCoverage": "the Analyzer's coverage report; declaration requested of the LEAD",
     # The report patch surface. Sent to the lead as a shape before being built, per the brief.
     "ReportPatchRequest": "POST /reports/{run_id}/patch body; declaration requested of the LEAD",
     "BlockPatch": "one accept/reject decision; declaration requested of the LEAD",

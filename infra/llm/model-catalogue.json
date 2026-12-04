@@ -1,0 +1,23 @@
+[
+  {
+    "provider_id": "anthropic",
+    "model_id": "claude-sonnet-5",
+    "version": "2026-05",
+    "task_classes": ["reasoning", "fast"],
+    "capabilities": ["chat", "json_schema", "tool_calling", "streaming", "vision"],
+    "context_length": 200000,
+    "max_output_tokens": 64000,
+    "is_local": false,
+    "governance": {
+      "region": null,
+      "retention_days": null,
+      "trains_on_data": null,
+      "dpa_reference": null,
+      "transfer_mechanism": null,
+      "verification": {
+        "verified_on": null,
+        "source": null
+      }
+    }
+  }
+]

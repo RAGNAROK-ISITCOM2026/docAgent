@@ -131,6 +131,9 @@ assumed.
 > `run_cancelled`; `approve`/`reject` record the decision through `RunRepository.record_review`
 > → `step_finished` with `review.approved` / `review.rejected` in the step key rather than in free
 > text. 11 assertions in `tests/unit/test_realtime_execution.py`.
+> The decision is attributed to `context.user_id`, on the socket and on `POST /runs/{id}/review`
+> alike; `reviewed_by` is required and a blank one is refused `authorization_denied`
+> (`reason_code=reviewer_missing`) instead of being stored as `"unknown"`.
 >
 > **`emit()` has a production caller.** It previously had none, so `run_events` was never written
 > and the SSE generator (`ws_router.py`) looped on `asyncio.sleep(1.0)` emitting nothing for the

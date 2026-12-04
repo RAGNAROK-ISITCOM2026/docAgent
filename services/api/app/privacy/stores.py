@@ -72,6 +72,29 @@ STORE_REGISTRY: Final[tuple[StoreIdentity, ...]] = (
         "versions cascade from the document but are separate personal data",
     ),
     StoreIdentity(
+        "postgres.report_versions",
+        FAMILY_POSTGRES,
+        ("postgres",),
+        "a report's sections are generated FROM a document and quote it, so a report is "
+        "personal data in its own right; immutable by design, so erasure deletes the row "
+        "rather than editing it",
+    ),
+    StoreIdentity(
+        "postgres.findings",
+        FAMILY_POSTGRES,
+        ("postgres",),
+        "`summary` and `resolution_note` are document-derived or reviewer-written prose, and "
+        "`evidence` names the exact page and block - a finding is an assertion ABOUT someone, "
+        "erased with the document it contests",
+    ),
+    StoreIdentity(
+        "postgres.run_analyses",
+        FAMILY_POSTGRES,
+        ("postgres",),
+        "a claim quotes what the document said; its own unit rather than part of the run, "
+        "because a run's measurements are retained and its claims are not",
+    ),
+    StoreIdentity(
         "postgres.upload_sessions",
         FAMILY_POSTGRES,
         ("postgres", "objects-quarantine"),
