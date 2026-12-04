@@ -44,7 +44,9 @@ POSTGRES_DB=docagent; POSTGRES_USER=docagent_admin; POSTGRES_PASSWORD=$(rand)
 REDIS_PASSWORD=$(rand)
 RABBITMQ_DEFAULT_USER=docagent; RABBITMQ_DEFAULT_PASS=$(rand); RABBITMQ_VHOST=docagent
 VGW_ROOT_ACCESS_KEY=$(rand 10); VGW_ROOT_SECRET_KEY=$(rand 24)
-TINYAUTH_SESSION_SECRET=$(rand 32); WEB_SERVER_SESSION_SECRET=$(rand 32)
+# rand N gives 2N hex characters. Tinyauth validates SECRET as exactly 32 characters (`len`) and
+# refused to start on the 64 that `rand 32` produced (first VPS deploy, 2026-12-04).
+TINYAUTH_SESSION_SECRET=$(rand 16); WEB_SERVER_SESSION_SECRET=$(rand 32)
 DOCAGENT_PROBE_TOKEN=$(rand 32)
 API_DB_PW=$(rand); WORKER_DB_PW=$(rand); AUDITOR_DB_PW=$(rand)
 ADMIN_PASSWORD=$(rand 12)
