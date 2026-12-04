@@ -38,6 +38,15 @@ assets/
   favicon-16.png                 # browser tab, small
   docagent-logo.svg              # to add: vector master, preferred for any resize
   diagrams/                      # to add: exported architecture diagrams used in docs/
+  screenshots/                   # product screenshots used by the root README    1440x900
+    landing.png                  # public landing page
+    ai-disclosure.png            # public AI disclosure page
+    login.png                    # Tinyauth sign-in, served by edge-auth
+    workspace.png                # workspace: document list and deposit form
+    review-queue.png             # review queue
+    evaluation-metric.png        # one evaluation baseline (ocr-cer, unmeasured)
+    privacy-center.png           # Privacy Center: data-subject rights requests
+    admin.png                    # admin: corpus mapping and provider activation
 ```
 
 ### Which file to use
@@ -55,6 +64,16 @@ assets/
 Every variant ships in a light and a dark version except the square icons and favicons, whose
 padded mark reads on both. Pair them in markdown with `<picture>` and a
 `prefers-color-scheme` source so the logo follows the reader's theme.
+
+### Screenshots
+
+Captured from the local developer stack (`docs/runbooks/16-local-dev-stack.md`) at commit
+`146dd09`, signed in as the synthetic `docagent-dev` account, with synthetic documents only. Each
+is the top 16:10 viewport of the page, downscaled from a 2x capture to 1440x900. They are
+light-theme only: unlike the logo, a screenshot documents one state of the product rather than a
+brand mark. Screens that rendered an error or an empty placeholder at capture time (document
+detail, analysis, editor, review run, run detail, audit) are deliberately not included. Re-capture
+them once those pages render real data.
 
 ### How they were produced
 
@@ -77,6 +96,9 @@ readable offline and in a fork. The logo is also embedded as a base64 data URI i
 - [x] Derive the square icon set and the favicons
 - [ ] Obtain the vector master (`.svg`) from the designer and make it the primary reference
 - [ ] Regenerate every raster variant from the vector master once it lands
+- [x] Add product screenshots for the root README (`screenshots/`)
+- [ ] Re-capture the six screens left out (document detail, analysis, editor, review run, run
+      detail, audit) once they render real data
 
 ### P1
 - [ ] Export the architecture diagrams here and reference them from `../docs/architecture/`
