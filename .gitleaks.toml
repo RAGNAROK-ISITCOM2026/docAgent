@@ -1,0 +1,20 @@
+# gitleaks configuration for the CI secret gate (.github/workflows/ci-cd.yml, "Secret scan").
+#
+# Default rules stay on. The allowlist names synthetic VALUES, never paths: the redaction and
+# log-leak tests must carry secret-shaped strings to prove they are masked, and allowlisting
+# their files would also hide a real secret pasted into them later. Each entry matches one
+# recognisable fake and nothing that a real credential could look like.
+title = "docagent"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "synthetic fixtures used by the redaction and log-leak tests"
+regexes = [
+  # Sequential fake provider key: services/api/tests/security/test_log_allowlist.py
+  '''sk-live-0123456789[a-z]*''',
+  # The public jwt.io sample token, payload {"sub":"1234567890"}:
+  # apps/web/tests/ds-redact.test.ts and the removed packages/ui/src/safety/redact.test.ts
+  '''eyJ[A-Za-z0-9_-]+\.eyJzdWIiOiIxMjM0NTY3ODkwIn0\.[A-Za-z0-9_-]+''',
+]
