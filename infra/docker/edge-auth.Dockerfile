@@ -141,6 +141,17 @@ RUN apk upgrade --no-cache \
 COPY --from=caddy-builder /usr/bin/caddy /usr/bin/caddy
 RUN caddy list-modules | grep -q 'rate_limit'
 
+# The binary arrives carrying a file capability (cap_net_bind_service+ep). Under compose's
+# cap_drop: [ALL] the kernel refuses to exec a binary whose file capabilities it cannot grant, so
+# the unit crash-looped with `exec caddy failed: Operation not permitted` on the first VPS deploy
+# (2026-12-04). The capability is unneeded -- Caddy binds 8080/8443 -- so it is stripped, and the
+# build fails if any remains rather than shipping an edge that cannot start. libcap-utils is
+# build-only and removed in the same layer.
+RUN apk add --no-cache libcap-utils \
+ && if [ -n "$(getcap /usr/bin/caddy)" ]; then setcap -r /usr/bin/caddy; fi \
+ && test -z "$(getcap /usr/bin/caddy)" \
+ && apk del --no-cache libcap-utils
+
 ENV EDGE_PROXY=caddy \
     XDG_DATA_HOME=/data \
     XDG_CONFIG_HOME=/config \

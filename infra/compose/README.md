@@ -413,6 +413,11 @@ The same change pins the identity asserters to fixed `docagent-internal` address
 `API_INTERNAL_PEER_CIDRS`, `TRUSTED_PROXY_CIDRS`, `API_INTERNAL_URL`, `INTERNAL_API_URL`,
 `OCR_QUEUE` and `AGENT_RUNS_QUEUE` in `compose.yaml`, because the env templates leave them blank.
 
+`edge-auth` (caddy) was never started locally (the overlay runs nginx), so its first run was on the
+VPS: the custom `caddy` binary carried a `cap_net_bind_service` file capability, and under
+`cap_drop: [ALL]` the kernel refuses that exec (`Operation not permitted`). The capability is now
+stripped in `infra/docker/edge-auth.Dockerfile`; the hardening baseline is unchanged.
+
 ## 6. Definition of Done
 
 - [x] Unit contract documented and versioned; limits cite [`../README.md`](../README.md).
