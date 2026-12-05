@@ -260,6 +260,14 @@ http://:8080 {
 
 			reverse_proxy {$WEB_UPSTREAM_URL} {
 				import proxy_request
+				# apps/web/lib/session.ts trusts identity headers only when the RIGHTMOST
+				# X-Forwarded-For hop is in TRUSTED_PROXY_CIDRS (the edge's pinned address).
+				# Caddy's default puts the BROWSER's address there, so every (app) page read
+				# no session and redirected to / straight after a successful login (VPS,
+				# 2026-12-05). Same fix as nginx/snippets/proxy-common.conf. The client stays
+				# the earlier hop; a client cannot make itself the rightmost one. An unset
+				# EDGE_INTERNAL_ADDRESS leaves an empty last hop: no session, fail closed.
+				header_up X-Forwarded-For "{client_ip}, {$EDGE_INTERNAL_ADDRESS}"
 			}
 		}
 	}

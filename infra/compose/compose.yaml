@@ -58,6 +58,10 @@ services:
         SOURCE_DATE_EPOCH: ${SOURCE_DATE_EPOCH:-}
     user: "10005:10005"
     env_file: ["../env/edge-auth.env"]
+    environment:
+      # The address web sees this proxy connect from; the edge appends it as the rightmost
+      # X-Forwarded-For hop. Must equal ipv4_address below and web's TRUSTED_PROXY_CIDRS.
+      EDGE_INTERNAL_ADDRESS: "172.28.0.241"
     ports:
       # The ONLY ports: entry in the whole deployment. Container-side 8443/8080 are unprivileged,
       # so cap_drop:[ALL] survives a public HTTPS listener. Client-address preservation for the
