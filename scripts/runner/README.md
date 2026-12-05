@@ -11,7 +11,7 @@ That runbook is the authority on *when*; this README is the authority on *what e
 ## 1. Responsibility
 
 Bring one Linux VPS from "no runner" to "a hardened, ephemeral, repository-scoped runner that
-`build.yml` and `deploy.yml` can use", and take it back out again cleanly.
+`.github/workflows/ci-cd.yml` can use", and take it back out again cleanly.
 
 In scope: the host baseline check, the `gh-runner` system user, a checksum-verified runner
 tarball, registration and de-registration, and the systemd unit that keeps a build inside the
@@ -72,7 +72,7 @@ by name, with the reason. Tokens come from a TTY prompt or from `--token-env VAR
 an environment variable rather than carrying its value.
 
 `runner-preflight.sh --mode` is required by CI, not optional decoration:
-`build.yml:80` calls `--mode build`, `deploy.yml:75` and `security.yml:83` call `--mode deploy`.
+`.github/workflows/ci-cd.yml` calls `--mode build` and `--mode deploy`.
 
 ## 4. Implementation plan — the operator steps, in order
 
@@ -106,7 +106,9 @@ repository settings:
 2. Actions → Fork pull request workflows: **require approval for all outside collaborators**.
 3. Confirm no workflow uses `pull_request_target`:
    `grep -rn 'pull_request_target' .github/workflows/` must return nothing.
-4. Create the `production` environment with a required reviewer, limited to `main`.
+4. Create the `production` environment with a required reviewer, limited to `main`. `main` is
+   the existing production branch. Push-triggered deploys pause at this approval gate; unattended
+   deployment would require an explicit Environment-protection change.
 5. `GITHUB_TOKEN` default permissions: read-only.
 
 **Verify:** the grep is empty, the `production` environment lists a reviewer, and
@@ -206,8 +208,9 @@ The defences, all of which must hold:
   public repository plus a self-hosted runner is arbitrary code execution from strangers.
 - **No `pull_request_target`.** It runs the base repository's workflow *with secrets* in the
   context of a PR. Combined with a self-hosted runner it is the textbook compromise.
-  `build.yml` and `deploy.yml` already refuse to run for `pull_request`/`pull_request_target` and
-  refuse a head repository that is not this one — belt and braces, deliberately.
+  `ci-cd.yml` limits self-hosted build/deploy jobs to pushes on `main` in the canonical
+  repository, and its job guards refuse any other event or repository — belt and braces,
+  deliberately.
 - **Ephemeral registration.** One job per registration. A persistent runner hands job N's
   filesystem, Docker layer cache, leaked credentials and any planted binary to job N+1; one
   poisoned run becomes every later run. `--no-ephemeral` needs
@@ -291,8 +294,8 @@ rejects a long-lived personal access token by shape.
 - [`../../docs/runbooks/15-ci-cd-and-self-hosted-runner.md`](../../docs/runbooks/15-ci-cd-and-self-hosted-runner.md)
   — the ordered procedure and its escalation table
 - [`../README.md`](../README.md) — the `scripts/` inventory and shared safety rules
-- [`../../.github/workflows/build.yml`](../../.github/workflows/build.yml),
-  [`deploy.yml`](../../.github/workflows/deploy.yml) — what this runner serves
+- [`../../.github/workflows/ci-cd.yml`](../../.github/workflows/ci-cd.yml) — the gated build and
+  deployment pipeline this runner serves
 - [`../../infra/capacity/budget.md`](../../infra/capacity/budget.md) — where the memory and CPU
   numbers come from
 - [`../../infra/README.md`](../../infra/README.md) — the VPS capacity contract

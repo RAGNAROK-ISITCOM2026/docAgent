@@ -107,6 +107,14 @@ jobs:
             echo "::error::worker-agent must not be part of the default Compose deployment"
             exit 1
           fi
+          if ! "${production[@]}" config --format json \
+            | jq -e '.services as $s
+              | ($s | has("alloy"))
+                and (($s | has("worker-agent")) | not)
+                and (($s | has("qdrant")) | not)' >/dev/null; then
+            echo "::error::production must include always-on Alloy and exclude worker-agent and Qdrant"
+            exit 1
+          fi
           if ! "${production[@]}" --profile workers config --format json \
             | jq -e '.services["worker-agent"].profiles == ["workers"]' >/dev/null; then
             echo "::error::worker-agent must remain behind the workers profile until RAG adapters are wired"
@@ -391,12 +399,13 @@ jobs:
           scripts/ci-verify-schema-drift.sh --target "$GATE_TARGET" --json
 
   # ------------------------------------------------------------------ 3. build
-  # Only main builds images, so a fork or a pull request can never reach the self-hosted
-  # runner. Images stay in the local daemon on the VPS; nothing is pushed anywhere.
+  # Only pushes to this repository's existing production branch (main) build images. Forks,
+  # pull requests and manual dispatches stay on hosted runners. Images stay in the local daemon
+  # on the VPS; nothing is pushed anywhere.
   build:
     name: build and scan locally on the VPS
     needs: tests
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: github.repository == 'RAGNAROK-ISITCOM2026/docAgent' && github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: [self-hosted, linux, x64]
     timeout-minutes: 45
     permissions:
@@ -410,6 +419,12 @@ jobs:
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
           set -Eeuo pipefail
+          if [[ "$GITHUB_REPOSITORY" != "RAGNAROK-ISITCOM2026/docAgent" ]]; then
+            echo "::error::self-hosted builds are allowed only in the canonical repository"; exit 1
+          fi
+          if [[ "$GITHUB_REF" != "refs/heads/main" || "$GITHUB_EVENT_NAME" != "push" ]]; then
+            echo "::error::self-hosted builds are allowed only for pushes to the production branch (main)"; exit 1
+          fi
           case "$GITHUB_EVENT_NAME" in
             pull_request|pull_request_target)
               echo "::error::${GITHUB_EVENT_NAME} must never reach the self-hosted runner"; exit 1 ;;
@@ -474,7 +489,9 @@ jobs:
           if [[ ! -d "$OCR_MODEL_STAGE_DIR" ]]; then
             echo "::error::OCR model not staged at ${OCR_MODEL_STAGE_DIR} (runbook 15, step 2a)"; exit 1
           fi
-          rm -rf vendor/models/ocria-nano-1
+          if [[ -e vendor/models/ocria-nano-1 ]]; then
+            echo "::error::vendor/models/ocria-nano-1 already exists in the checkout; refusing to replace it"; exit 1
+          fi
           mkdir -p vendor/models
           cp -R "$OCR_MODEL_STAGE_DIR" vendor/models/ocria-nano-1
 
@@ -521,7 +538,7 @@ jobs:
           } >>"$GITHUB_OUTPUT"
 
   # ----------------------------------------------------------------- 4. deploy
-  # A human approves this: the required reviewer lives on the `production` Environment.
+  # The production Environment's required reviewer remains the final human approval gate.
   #
   # Same runner labels as `build` on purpose. The images are local, so the deployable set exists
   # only on the machine that built it; the preflight below refuses to proceed if a tag is absent
@@ -529,6 +546,7 @@ jobs:
   deploy:
     name: deploy to production
     needs: build
+    if: github.repository == 'RAGNAROK-ISITCOM2026/docAgent' && github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: [self-hosted, linux, x64]
     timeout-minutes: 30
     environment:
@@ -553,6 +571,12 @@ jobs:
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
           set -Eeuo pipefail
+          if [[ "$GITHUB_REPOSITORY" != "RAGNAROK-ISITCOM2026/docAgent" ]]; then
+            echo "::error::production deploys are allowed only in the canonical repository"; exit 1
+          fi
+          if [[ "$GITHUB_REF" != "refs/heads/main" || "$GITHUB_EVENT_NAME" != "push" ]]; then
+            echo "::error::production deploys are allowed only for pushes to the production branch (main)"; exit 1
+          fi
           case "$GITHUB_EVENT_NAME" in
             pull_request|pull_request_target)
               echo "::error::${GITHUB_EVENT_NAME} must never reach the self-hosted runner"; exit 1 ;;
@@ -574,6 +598,25 @@ jobs:
 
       - name: Runner preflight
         run: scripts/runner/runner-preflight.sh --mode deploy --json
+
+      - name: Refuse deployment while disabled services are running
+        run: |
+          set -Eeuo pipefail
+          # Never activate the workers profile or Qdrant. Do not stop or remove anything here:
+          # if an operator has either service running, fail closed and require explicit review.
+          active=()
+          for service in worker-agent qdrant; do
+            if [[ -n "$(docker ps \
+              --filter 'label=com.docker.compose.project=docagent' \
+              --filter "label=com.docker.compose.service=${service}" \
+              --quiet)" ]]; then
+              active+=("$service")
+            fi
+          done
+          if (( ${#active[@]} )); then
+            echo "::error::disabled service(s) are already running: ${active[*]}; no containers were changed"
+            exit 1
+          fi
 
       - name: Local image preflight (the deployable set is on this machine)
         run: |
@@ -821,7 +864,9 @@ jobs:
           )
 
           "${compose[@]}" config --quiet
-          "${compose[@]}" up -d --no-build --remove-orphans
+          # No --build and no orphan cleanup: deploy only the reviewed local image set and
+          # never remove host containers without an operator decision.
+          "${compose[@]}" up -d --no-build
 
           # ---- health gate ----------------------------------------------------------------
           # Per container: a healthcheck must report healthy; a one-shot (migrations) must have
@@ -981,7 +1026,7 @@ jobs:
             -f "$COMPOSE_FILE_PROD"
             --env-file "$rb_env"
           )
-          "${compose[@]}" up -d --no-build --remove-orphans
+          "${compose[@]}" up -d --no-build
 
           deadline=$(( $(date +%s) + HEALTH_TIMEOUT_SECONDS ))
           while :; do

@@ -47,33 +47,20 @@ supplied at run time.
 
 Ordered. Each step states its verification. `$REPO_ROOT` is the checkout on the VPS.
 
-### Step 1 - Resolve the placeholder pins (blocking)
+### Step 1 - Verify the reviewed pins (blocking)
 
-Every base-image digest and every third-party action SHA ships as a zero placeholder **on
-purpose**, so that an unpinned build fails instead of silently pulling a moving tag.
+`infra/docker/pins.lock` records the base and upstream image digests as resolved, and workflow
+actions are referenced by commit SHA. Verify those controls rather than replacing a pin with a
+new value just to clear a warning:
 
 ```
-cat infra/docker/pins.lock                 # one image reference per line
+scripts/ci-verify-hardening.sh --json
 grep -rn '0000000000000000000000000000000000000000' .github/workflows/
 ```
 
-For each base image, resolve and record the real digest:
-
-```
-docker buildx imagetools inspect <name>:<tag> --format '{{.Manifest.Digest}}'
-```
-
-For each pinned action:
-
-```
-gh api repos/<owner>/<repo>/commits/<tag> --jq .sha
-```
-
-Also pin the images Compose leaves as `TODO(pin)`: `postgres`, `redis`, `rabbitmq`, plus
-`TINYAUTH_IMAGE` and `VERSITYGW_IMAGE`, which have **no default at all** and will refuse to
-start until set — fail-closed, not an oversight.
-
-**Verify:** `scripts/ci-verify-hardening.sh --json` reports no placeholder and no floating tag.
+The Compose production overlay requires the third-party image variables from this pin register;
+it has no floating fallback. If the check reports a missing/placeholder pin, stop and resolve it
+as a reviewed change before any build or deployment.
 
 ### Step 2 - Fill the environment, by name
 
@@ -139,9 +126,9 @@ It checks: not running as root, rootless Docker or a BuildKit socket available, 
 against the >= 1 GB floor, disk space, and cgroup limits.
 
 `--mode` selects which checks apply: `install` (this step), `build` (image builds need a working
-builder and disk headroom) and `deploy` (needs compose and the stack's env files). The workflows
-pass it themselves — `build.yml` uses `--mode build`, `deploy.yml` and `security.yml` use
-`--mode deploy` — so a host that passes install mode can still fail a job's own preflight.
+builder and disk headroom) and `deploy` (needs compose and the stack's env files). The
+`ci-cd.yml` workflow passes the corresponding mode to each job, so a host that passes install
+mode can still fail a job's own preflight.
 
 Prefer **rootless Docker**. Adding the runner user to the `docker` group grants effective root on
 the VPS — the runner could then read every tenant volume. If you accept that trade-off, record
@@ -163,8 +150,10 @@ Before registration, in the GitHub repository settings:
    ```
    grep -rn 'pull_request_target' .github/workflows/   # must return nothing
    ```
-4. Create the **`production` environment** with a required reviewer and, if available, a
-   deployment branch rule limiting it to `main`. This is the human gate in front of production.
+4. Create the **`production` environment** with a required reviewer and a deployment branch
+   rule limiting it to `main`. `main` is the repository's existing production branch. The
+   push-triggered workflow starts automatically but intentionally pauses at this reviewer gate;
+   making it unattended would require an explicit change to GitHub Environment protection.
 5. Confirm `GITHUB_TOKEN` default permissions are read-only.
 
 **Verify:** the `build` and `deploy` jobs in `.github/workflows/ci-cd.yml` target
@@ -224,14 +213,25 @@ Then revert every injection. **Verify:** each produced a red check for the state
 
 ### Step 7 - First deploy
 
-Open a pull request and let `ci.yml` run. Expect `actionlint`, `shellcheck`, `hadolint`, compose
-validation, the secret scan and both hardening scripts to run **and pass**, while the jobs that
-need application source report **"not present yet - gate pending"**. That notice is correct today
-and must stay visible: the repository has no application code, and a green tick over zero tests
-would be a false pass.
+Open a pull request and let the hosted `gates` and `tests` jobs run. Pull requests never reach the
+self-hosted VPS runner. A push to `main` in the canonical repository starts the production build
+and deploy automatically, after those jobs pass. The build scans immutable local images; no
+DocAgent image registry or image push is used. The existing required reviewer on the `production`
+Environment must still approve before the deploy job can access production.
 
-Merge to `main`, let `build.yml` build, scan, SBOM and push by digest, approve the `production`
-environment, and let `deploy.yml` deploy and smoke-test.
+The workflow uses the base + observability + production Compose files. Alloy remains always-on;
+the `workers` and `qdrant` profiles are not activated. Compose uses `--no-build` and never removes
+orphan containers. The workflow reclaims disposable Docker builder cache before applying the
+stack. A pre-existing `worker-agent` or Qdrant container blocks deployment and requires an
+operator decision rather than being stopped automatically.
+
+**Prerequisites are not yet proven/configured:** this repository's runner runbook says no runner
+has been registered, the OCR artefact must be staged, the image scanner and operator env files
+must be available, and required GitHub Environment secrets/variables must be configured. Static
+validation also currently reports failures in `ci-verify-env-examples.sh` for API and worker-agent
+environment completeness. That required gate must be repaired and pass before a build can run;
+do not bypass it or invent env names. These remain fail-closed requirements, not successful
+deployments.
 
 **Verify:** `scripts/smoke-test.sh --json` passes — including that an anonymous request forging
 `Remote-User: smoke-forged` / `Remote-Groups: platform_admin` is **denied**. If that single
@@ -270,6 +270,6 @@ VPS holds no tenant data and you can start over; after it, use
 - Runner registration record: labels, ephemeral yes/no, systemd caps, the rootless-vs-docker-group
   decision and its ADR.
 - The step 6 results — the proof each gate fails when it should.
-- First-deploy workflow URL, digest set, SBOM, scan report, smoke-test JSON.
+- First-deploy workflow URL, immutable image tag, scan report and smoke-test JSON.
 
 Retention: 12 months. Identifiers only — no token, no secret value, no document content.

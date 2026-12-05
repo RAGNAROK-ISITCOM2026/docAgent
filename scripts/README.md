@@ -28,8 +28,8 @@ registry verification are all scripts, because a rule that cannot be run is not 
 scripts/
   README.md                     # this file
   # --- CI gates (work today) -------------------------------------------------
-  ci-verify-hardening.sh        # container + workflow hardening baseline; 77 pass / 1 fail (pins)
-  ci-verify-env-examples.sh     # env examples carry NAMES only; 8/8 pass
+  ci-verify-hardening.sh        # container + workflow hardening baseline; delegates env checks
+  ci-verify-env-examples.sh     # names only + config completeness; excludes virtualenv dependencies
   ci-verify-tenant-scoping.sh   # static: no repository call built without a tenant scope;
                                 #   130 files scanned, 0 findings; --self-test proves it goes red
   # --- quality gates (exit 2 until ruff/mypy/pytest-cov are added) ----------

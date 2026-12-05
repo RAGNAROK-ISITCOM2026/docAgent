@@ -77,23 +77,27 @@ Smallest reversible step first.
 
 ### A. Normal deploy (CI-driven, the default path)
 
-1. Merge to `main`. `ci.yml` must pass; `build.yml` then builds, scans, generates an SBOM and
-   pushes **by digest**; `deploy.yml` waits on the `production` environment.
-2. **Approve the `production` environment** in the GitHub UI. This is the human gate — the only
-   thing between a green build and a changed production stack. Expected observation: the deploy
-   job starts on the self-hosted runner (labels `self-hosted, linux, x64`).
-3. The deploy job records the current digest set, pulls the new digests, and runs:
-   ```
-   docker compose -p docagent \
-     -f infra/compose/compose.yaml \
-     -f infra/compose/compose.prod.yaml up -d
-   ```
-   Expected observation: each unit reaches `healthy` within its `start_period`.
-4. `scripts/smoke-test.sh` runs automatically. Expected observation: TLS >= 1.2 on 443, 80
+1. Push to `main`, the repository's existing production branch. Only a push to `main` in the
+   canonical repository can reach the self-hosted build/deploy jobs; pull requests, forks and
+   manual dispatches cannot deploy. Hosted gates and tests must pass first.
+2. The build job builds and scans the immutable per-commit images on the self-hosted VPS. It does
+   not push DocAgent images to a registry. Deploy uses that same runner and those local images.
+3. The `production` GitHub Environment remains a required-reviewer gate. The workflow starts
+   automatically after the push but pauses here until a reviewer approves; this is intentionally
+   not an unattended deploy while the existing protection is configured.
+4. Deploy uses `compose.yaml` + `compose.observability.yaml` + `compose.prod.yaml`, including
+   always-on Alloy. It does not activate the `workers` or `qdrant` profile, does not build/pull
+   DocAgent images. The workflow reclaims unused Docker builder cache but does not remove orphan
+   containers. If `worker-agent` or Qdrant is already running under this Compose project, the
+   deploy fails without changing containers so an operator can review the state.
+5. Every included unit must become healthy (or a successful one-shot migration) within the
+   configured health timeout. `scripts/smoke-test.sh` then runs automatically. Expected
+   observation: TLS >= 1.2 on 443, 80
    redirects, `/healthz` answers, an anonymous request to `/api/v1/documents` is **denied even
    when it forges `Remote-*` headers**, and no container publishes a port other than 443/80.
-5. On any failure the job runs `scripts/rollback-stack.sh` itself and fails the workflow. Do not
-   race it — read the log first.
+6. On apply, health or smoke-test failure the job attempts an automatic rollback to the previous
+   local image set and fails the workflow. A first deploy has no rollback image; read the job
+   result and inspect the stack before retrying. Do not race an in-progress rollback.
 
 ### B. Manual deploy (runner or Actions unavailable)
 
@@ -160,10 +164,10 @@ Full order of escalation: [`00-escalation-and-oncall.md`](00-escalation-and-onca
 
 ## Evidence to keep
 
-- Workflow run URL, commit SHA, and the **previous and new digest sets** (the audit record of
+- Workflow run URL, commit SHA, and the **previous and new image tag sets** (the audit record of
   what actually ran).
 - `scripts/smoke-test.sh --json` output, before and after.
-- The SBOM and scan report for every deployed digest.
+- The image scan report for every deployed local image set.
 - `scripts/vps-capacity-probe.sh --json` before and after.
 - Who approved the `production` environment, and when.
 - For a rollback: the trigger, the decision, the time to recover.

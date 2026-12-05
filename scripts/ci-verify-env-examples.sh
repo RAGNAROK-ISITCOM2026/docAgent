@@ -285,8 +285,11 @@ def is_environ_like(node):
 
 def names_in(root):
     found, consts = set(), {}
+    # Dependency environments are not unit configuration: scanning them mistakes pytest,
+    # database-driver and platform variables for settings the operator must configure.
     files = [p for p in pathlib.Path(root).rglob("*.py")
              if "__pycache__" not in p.parts and "tests" not in p.parts
+             and ".venv" not in p.parts and "venv" not in p.parts
              and not p.name.startswith("test_")]
     for p in files:
         try:
