@@ -194,6 +194,11 @@ The assistant names the five capabilities the challenge asks for — analyse, im
 writing, check coherence, structure, summarise and export — which are the agents the repository
 ships (`analyzer`, `editor`, `verifier`/`auditor`, `structurer`, `export`).
 
+When a document is opened with `?run=`, the reader listens for that run's terminal AG-UI event and
+refreshes its server-rendered report so completed findings appear without a manual reload. If a
+job submission cannot reach the BFF, the action shows the translated error and unlocks for retry;
+the same idempotency key is retained so retrying cannot enqueue duplicate work.
+
 ### Signed in or not
 
 `/` redirects to `/workspace` when a session is present; an authenticated route without one

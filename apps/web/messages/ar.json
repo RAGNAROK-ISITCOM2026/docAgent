@@ -252,7 +252,7 @@
   "assistant.capability.exploit": "التلخيص والتصدير",
   "assistant.capability.improve": "تحسين الصياغة",
   "assistant.capability.structure": "هيكلة المعلومات",
-  "assistant.compose.help": "بكلماتك أنت. يُرسل مع التنفيذ ولا يُكتب في أي سجل.",
+  "assistant.compose.help": "اكتب سؤالك بكلماتك. يُرسل مع التنفيذ ولا يُكتب في أي سجل.",
   "assistant.compose.label": "سؤالك",
   "assistant.compose.placeholder": "اطرح سؤالاً عن هذا المستند",
   "assistant.compose.submit": "اسأل الوكلاء",

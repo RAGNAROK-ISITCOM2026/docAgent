@@ -1,7 +1,9 @@
 "use client";
 
 import type { CSSProperties } from "react";
+import { useEffect, useRef } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { RunProgressTimeline, type RunState, type RunStep, type RunStepState } from "@/components/ui";
 // Icons are not re-exported by components/ui.ts; the glyph comes from the design system directly.
 import { LockIcon } from "@/ds";
@@ -119,4 +121,18 @@ export function RunProgressPanel({ run, locale }: { run: Run; locale: Locale }) 
       </p>
     </section>
   );
+}
+
+export function RunCompletionRefresh({ runId }: { runId: string }) {
+  const router = useRouter();
+  const refreshed = useRef(false);
+  const { view } = useRunStream(runId);
+
+  useEffect(() => {
+    if (view.terminal === null || refreshed.current) return;
+    refreshed.current = true;
+    router.refresh();
+  }, [router, view.terminal]);
+
+  return null;
 }

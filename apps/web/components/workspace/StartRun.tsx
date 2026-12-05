@@ -38,19 +38,26 @@ export function StartRun({
     setPending(true);
     setMessageKey(null);
 
-    const response = await fetch("/api/jobs", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        kind,
-        document_id: documentId,
-        // Stable across every attempt at this one start, so a retry cannot queue the work
-        // twice. The BFF turns it into the `Idempotency-Key` header the API deduplicates on.
-        idempotency_key: writeKey(),
-      }),
-    });
-
-    const body: unknown = await response.json().catch(() => null);
+    let response: Response;
+    let body: unknown;
+    try {
+      response = await fetch("/api/jobs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind,
+          document_id: documentId,
+          // Stable across every attempt at this one start, so a retry cannot queue the work
+          // twice. The BFF turns it into the `Idempotency-Key` header the API deduplicates on.
+          idempotency_key: writeKey(),
+        }),
+      });
+      body = await response.json().catch(() => null);
+    } catch {
+      setMessageKey("error.unexpected");
+      setPending(false);
+      return;
+    }
     setPending(false);
 
     if (!response.ok) {
@@ -66,9 +73,13 @@ export function StartRun({
       typeof body === "object" && body !== null && "run_id" in body
         ? (body as { run_id: unknown }).run_id
         : null;
+    if (typeof runId !== "string") {
+      setMessageKey("error.unexpected");
+      return;
+    }
+
     rotateWriteKey();
-    if (typeof runId === "string") router.push(`/runs/${runId}`);
-    else router.refresh();
+    router.push(`/runs/${encodeURIComponent(runId)}`);
   }
 
   return (

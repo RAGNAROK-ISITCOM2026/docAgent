@@ -252,7 +252,7 @@
   "assistant.capability.exploit": "Synthétiser et exporter",
   "assistant.capability.improve": "Améliorer la rédaction",
   "assistant.capability.structure": "Structurer l'information",
-  "assistant.compose.help": "Vos propres mots. Transmise avec l'exécution, jamais écrite dans un journal.",
+  "assistant.compose.help": "Saisissez votre question avec vos propres mots. Elle est transmise avec l'exécution et n'est jamais écrite dans un journal.",
   "assistant.compose.label": "Votre question",
   "assistant.compose.placeholder": "Posez une question sur ce document",
   "assistant.compose.submit": "Interroger les agents",

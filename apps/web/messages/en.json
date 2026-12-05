@@ -252,7 +252,7 @@
   "assistant.capability.exploit": "Summarise and export",
   "assistant.capability.improve": "Improve the writing",
   "assistant.capability.structure": "Structure the information",
-  "assistant.compose.help": "Your own words. It is sent with the run and never written to a log.",
+  "assistant.compose.help": "Enter your question in your own words. It is sent with the run and never written to a log.",
   "assistant.compose.label": "Your question",
   "assistant.compose.placeholder": "Ask about this document",
   "assistant.compose.submit": "Ask the agents",

@@ -49,19 +49,26 @@ export function Composer({ documentId, locale }: { documentId: string; locale: L
     setPending(true);
     setMessageKey(null);
 
-    const response = await fetch("/api/jobs", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        kind: "agent",
-        document_id: documentId,
-        subject,
-        // Stable across every attempt at this one question, so a double submit asks once.
-        idempotency_key: writeKey(),
-      }),
-    });
-
-    const body: unknown = await response.json().catch(() => null);
+    let response: Response;
+    let body: unknown;
+    try {
+      response = await fetch("/api/jobs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: "agent",
+          document_id: documentId,
+          subject,
+          // Stable across every attempt at this one question, so a double submit asks once.
+          idempotency_key: writeKey(),
+        }),
+      });
+      body = await response.json().catch(() => null);
+    } catch {
+      setMessageKey("error.unexpected");
+      setPending(false);
+      return;
+    }
     setPending(false);
 
     if (!response.ok) {
@@ -77,6 +84,11 @@ export function Composer({ documentId, locale }: { documentId: string; locale: L
       typeof body === "object" && body !== null && "run_id" in body
         ? (body as { run_id: unknown }).run_id
         : null;
+    if (typeof runId !== "string") {
+      setMessageKey("error.unexpected");
+      return;
+    }
+
     setInstruction("");
     // The scope belonged to the request that has just been made. Leaving it attached would
     // silently scope the next, different question to the same block.
@@ -84,11 +96,7 @@ export function Composer({ documentId, locale }: { documentId: string; locale: L
     rotateWriteKey();
     // Back to the document with its run attached, so the agents' work appears
     // beside the document it was done on rather than on a separate page.
-    if (typeof runId === "string") {
-      router.push(`/workspace/${encodeURIComponent(documentId)}?run=${runId}`);
-    } else {
-      router.refresh();
-    }
+    router.push(`/workspace/${encodeURIComponent(documentId)}?run=${encodeURIComponent(runId)}`);
   }
 
   return (
@@ -124,6 +132,7 @@ export function Composer({ documentId, locale }: { documentId: string; locale: L
         value={instruction}
         maxLength={limit}
         rows={3}
+        required
         placeholder={t("assistant.compose.placeholder")}
         aria-describedby="composer-help"
         {...(tooLong ? { "aria-invalid": true as const } : {})}

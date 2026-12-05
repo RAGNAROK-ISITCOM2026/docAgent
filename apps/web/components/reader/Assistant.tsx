@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { CitationLink, SectionStatusBadge } from "@/components/ui";
+import { RunCompletionRefresh } from "@/components/runs/RunProgressPanel";
 import { Composer } from "./Composer";
 import { ScopePicker } from "./ScopePicker";
 import { asMessageKey } from "@/lib/sanitize";
@@ -43,6 +44,13 @@ export function Assistant({
 
   return (
     <aside className="aside-panel" aria-labelledby="assistant-title">
+      {run === null ||
+      run.state === "completed" ||
+      run.state === "failed" ||
+      run.state === "cancelled" ||
+      run.state === "awaiting_review" ? null : (
+        <RunCompletionRefresh runId={run.run_id} />
+      )}
       <h2 className="aside-title" id="assistant-title">
         {t("assistant.title")}
       </h2>
