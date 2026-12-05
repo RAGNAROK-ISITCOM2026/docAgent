@@ -620,6 +620,7 @@ if is_prod:
         and alloy_probe[:3] == ["CMD", "/bin/bash", "-ec"]
         and "/dev/tcp/127.0.0.1/12345" in probe_command
         and "GET /-/ready" in probe_command
+        and "$status ==" in probe_command
         and "HTTP/1.1 200" in probe_command
         and "HTTP/1.0 200" in probe_command
     )

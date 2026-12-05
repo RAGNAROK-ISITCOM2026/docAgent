@@ -41,7 +41,8 @@ attack surface for no benefit, so each probe uses something the image already ne
 - `web` — the Node runtime (`node -e`, `http.get`).
 - `postgres`, `redis`, `rabbitmq` — the store's own client/diagnostic binary.
 - `edge-auth`, `qdrant`, `versitygw` — BusyBox `wget` / `nc`.
-- `alloy` — `/bin/bash`'s `/dev/tcp`; the pinned image does not include `wget`.
+- `alloy` — `/bin/bash`'s `/dev/tcp`; the pinned image does not include `wget`. The `$status`
+  shell variable is written as `$$status` in Compose YAML so Compose passes it through unchanged.
 
 ### Probe binaries each image must provide — the contract with `infra/docker/`
 
