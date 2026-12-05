@@ -9,8 +9,8 @@
  *
  *  2. ENUM VALUES, which the BFF needs at runtime to validate a request before forwarding it.
  *     A type cannot do that: `exhaustive` erases. These tuples mirror the contract and
- *     `tests/contracts-drift.test.ts` reads `openapi/api-v1.yaml` and `schemas/common/error.json`
- *     off disk and fails if any of them drifts, so they cannot quietly diverge.
+ *     `tests/contracts-drift.test.ts` reads the OpenAPI document and referenced JSON schemas off
+ *     disk and fails if any of them drifts, so they cannot quietly diverge.
  */
 import type { components } from "@docagent/contracts/api-v1";
 

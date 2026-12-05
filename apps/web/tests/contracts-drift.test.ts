@@ -30,6 +30,8 @@ const OPENAPI = readFileSync(new URL("openapi/api-v1.yaml", CONTRACTS), "utf8");
  * The BFF validates against these tuples at runtime, so a contract change that nobody mirrored
  * would silently start accepting or refusing the wrong value. Every tuple is matched against an
  * `enum: [...]` literal in the OpenAPI document itself: add a value upstream and this fails.
+ * ReviewDecision is the exception: it references a standalone schema, which this file checks
+ * separately so the review shape has one source of truth.
  */
 function contractEnums(): ReadonlySet<string> {
   const found = new Set<string>();
@@ -66,7 +68,6 @@ describe("enum tuples mirror openapi/api-v1.yaml", () => {
     ["JOB_KIND_VALUES", JOB_KIND_VALUES],
     ["JOB_STATE_VALUES", JOB_STATE_VALUES],
     ["RUN_STATE_VALUES", RUN_STATE_VALUES],
-    ["REVIEW_DECISION_VALUES", REVIEW_DECISION_VALUES],
     ["SECTION_STATUS_VALUES", SECTION_STATUS_VALUES],
     ["EXPORT_FORMAT_VALUES", EXPORT_FORMAT_VALUES],
     ["RIGHTS_KIND_VALUES", RIGHTS_KIND_VALUES],
@@ -80,6 +81,18 @@ describe("enum tuples mirror openapi/api-v1.yaml", () => {
   for (const [name, values] of cases) {
     test(`${name} is the contract's enum`, () => assertMirrors(name, values));
   }
+});
+
+test("REVIEW_DECISION_VALUES mirrors the schema referenced by OpenAPI", () => {
+  const ref = OPENAPI.match(/^\s+ReviewDecision:\n\s+\$ref:\s*"([^"]+)"/m)?.[1];
+  if (!ref) throw new Error("OpenAPI ReviewDecision schema reference is missing");
+  expect(ref).toBe("../schemas/review-decision.json");
+
+  const target = new URL(ref, new URL("openapi/api-v1.yaml", CONTRACTS));
+  const schema = JSON.parse(readFileSync(target, "utf8")) as {
+    properties: { decision: { enum: string[] } };
+  };
+  expect([...REVIEW_DECISION_VALUES].sort()).toEqual([...schema.properties.decision.enum].sort());
 });
 
 test("ERROR_CODE_VALUES is exactly schemas/common/error.json", () => {
