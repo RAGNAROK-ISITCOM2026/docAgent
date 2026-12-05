@@ -565,6 +565,13 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Reclaim unused Docker build cache
+        run: |
+          set -Eeuo pipefail
+          # BuildKit cache is disposable; preserve tagged deploy/rollback images, containers,
+          # volumes and the disk-space floor. Deploy does not build, so this cache is not needed.
+          docker builder prune --all --force
+
       - name: Runner preflight
         run: scripts/runner/runner-preflight.sh --mode deploy --json
 

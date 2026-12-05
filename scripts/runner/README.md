@@ -89,6 +89,11 @@ Asserts: not running as root; cgroup v2 with the `memory` and `pids` controllers
 the unit's `MemoryMax` is decoration); rootless Docker or a BuildKit socket; `MemAvailable`
 >= 1536 MB in install mode; >= 5 GB free on the container data root.
 
+Before deploy-mode preflight, CI prunes **unused Docker build cache only**. This does not prune
+images, containers or volumes, so the current and rollback image tags remain available. The
+5 GB disk guard still runs afterward; if it fails, provision more disk or free other data without
+deleting persistent volumes.
+
 **Verify:** exit 0. Exit 1 means the host is too small or you are root — fix the cause. Exit 2
 means a tool is missing, exit 3 that a kernel feature is. There is no flag that skips a check.
 
