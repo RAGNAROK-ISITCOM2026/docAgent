@@ -168,7 +168,7 @@ deterministic `SequentialGraph`.
 | --- | --- | --- |
 | `ConsumerPort` | `adapters.AmqpConsumer` | AMQP, prefetch 1, explicit ack/nack |
 | `RunInputPort` | `adapters.InternalRunInput` | `GET /internal/v1/runs/{run_id}/command` |
-| `RunLedgerPort` | `adapters.InternalRunLedger` | `POST /internal/v1/runs/{run_id}/claim` **(route not built yet)** |
+| `RunLedgerPort` | `adapters.InternalRunLedger` | `POST /internal/v1/runs/{run_id}/claim` |
 | `RunCallbackPort` | `adapters.InternalRunCallback` | `PATCH /internal/v1/runs/{run_id}` |
 
 All three HTTP ports share one client. The worker gets **no database connection**: a second writer
@@ -184,10 +184,11 @@ with `Remote-User` absent. This client therefore sends `Remote-Service: worker-a
 credential — a bearer token on top would be a third thing to rotate and leak while authenticating
 nothing the CIDR gate does not already decide.
 
-**`POST /runs/{run_id}/claim` does not exist on the API yet.** The other two routes do. Until it
-lands, `claim()` 404s, which maps to `RunInputUnavailable` (transient): the delivery requeues and
-the attempt budget eventually dead-letters it. The direction is safe — never a double execution,
-never a false success — but **a run cannot complete.** Raised to teammate A.
+**The claim route exists.** `services/api/app/internal_v1.py` implements
+`POST /internal/v1/runs/{run_id}/claim` alongside the command and callback routes. The worker's
+HTTP adapter uses the internal service identity and tenant-scoped API surface; the missing route
+is no longer the reason the container is gated. The remaining startup blocker is the absent
+`EmbeddingPort` / `VectorStorePort` runtime wiring, documented below.
 
 **The status mapping is the security-relevant part**, because it decides what is retried:
 

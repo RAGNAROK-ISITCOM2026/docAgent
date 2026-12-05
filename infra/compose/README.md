@@ -164,6 +164,14 @@ and it completes before `api` starts. `tinyauth` is the second container of the 
 unit — a pinned upstream image, never published, reachable only through the proxy under `/auth/`.
 Neither adds a unit; the count stays at **7 deployment units** (+2 optional profiles).
 
+**Why `worker-agent` is absent from a normal `docker ps`:** the service is declared but gated by
+the `workers` Compose profile. This is intentional, not an API-to-RabbitMQ networking failure.
+Its AMQP and internal API adapters are present, but startup still refuses with
+`retrieval_stack_not_wired` because no real embedding/vector-store adapters or RAG indexing path
+exist yet. The CI workflow already tests and builds the image; production must not start a worker
+that cannot retrieve evidence. Do not manually enable `--profile workers` until that runtime gate
+is removed with an end-to-end retrieval test.
+
 ### 3.2 Per-unit limits — the committed table
 
 | Unit | `mem_limit` | `cpus` | `cpu_shares` | `pids_limit` | Notes |

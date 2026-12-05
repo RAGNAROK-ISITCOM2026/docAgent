@@ -408,24 +408,13 @@ services:
   # Holds no general storage credential; tool calls go through the Tool Broker allowlist.
   # ---------------------------------------------------------------------------------------------
   worker-agent:
-    # NOT in the default `up` set. Both workers refuse to start today, and neither refusal is a
-    # misconfiguration that an operator can correct:
-    #
-    #   worker-agent  orchestrator/entrypoint.py:build_dependencies() is `del logger, env;
-    #                 return Refusal("retrieval_stack_not_wired")` - an UNCONDITIONAL refusal.
-    #                 It ignores its arguments, so no environment makes it succeed. It needs the
-    #                 P2 EmbeddingPort/VectorStorePort adapters, which this unit does not declare
-    #                 (and must not stub: the docstring is right that a stub embedder returning
-    #                 plausible vectors would cite the wrong passages).
-    #   worker-ocr    the image now builds with the pinned OCRia artefact (ADR 0020), but no
-    #                 OCR runtime that loads it is installed yet (worker_ocr/ocr.py
-    #                 _require_runner), so it cannot extract anything.
-    #
-    # The *&hardening* anchor sets `restart: unless-stopped`, and these exit EX_CONFIG (78) -
-    # a code that can never succeed on retry - so leaving them in the default set turned every
-    # `up` into a permanent restart loop burning CPU on a 4-vCPU budget. A profile keeps them
-    # declared, reviewable, and startable on purpose (`--profile workers up`) for whoever is
-    # fixing them. REMOVE the profile once both can start.
+    # Deliberately absent from the default `up` set. The consumer, AMQP adapter and internal API
+    # adapters exist, but entrypoint.build_dependencies() still refuses with
+    # `retrieval_stack_not_wired`: there is no real EmbeddingPort or VectorStorePort, and the RAG
+    # indexing path is not implemented. Starting this service would only create an EX_CONFIG
+    # restart loop; never replace the missing adapters with a fake embedder or empty store.
+    # CI verifies this gate. Remove the profile only after the retrieval/indexing path has real
+    # adapters and an end-to-end acceptance test.
     profiles: ["workers"]
     <<: *hardening
     image: docagent/worker-agent:${GIT_SHA:-dev}

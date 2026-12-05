@@ -84,6 +84,18 @@ jobs:
             sed -n 's/^\([A-Z][A-Z0-9_]*\)=.*$/\1=ci-placeholder/p' "$example" >"${example%.example}"
           done
           docker compose -f infra/compose/compose.yaml config --quiet
+          # Keep the agent worker out of the default deploy until its real retrieval stack exists.
+          # Its entrypoint test separately proves the missing stack fails closed.
+          if ! docker compose -f infra/compose/compose.yaml config --format json \
+            | jq -e '.services | has("worker-agent") | not' >/dev/null; then
+            echo "::error::worker-agent must not be part of the default Compose deployment"
+            exit 1
+          fi
+          if ! docker compose --profile workers -f infra/compose/compose.yaml config --format json \
+            | jq -e '.services["worker-agent"].profiles == ["workers"]' >/dev/null; then
+            echo "::error::worker-agent must remain behind the workers profile until RAG adapters are wired"
+            exit 1
+          fi
 
       # --synth-env is REQUIRED here, not optional. The script defaults SYNTH_ENV=false, and
       # without it no throwaway env file is built, so every `${VAR:?}` in infra/compose/*.yaml

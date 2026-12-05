@@ -85,33 +85,14 @@ Entry points, by owner module (the contract nine modules import):
 | `agents.structurer` | `analyse_subject()`, `select_structure()`, `adapt_to_evidence()`, `resolve_template()`, `get_template()`, `TEMPLATE_REGISTRY`, `lexicons.resolve_query_terms()` |
 | `export` | `render_report()`, `collect_citations()` |
 
-Still specified, not built — the P1 run plane:
-
-A run consumer, a run-job contract and the four runtime port protocols are **already written**,
-inside `orchestrator/` rather than at this root: `orchestrator/consumer.py`,
-`orchestrator/runs.py`, `orchestrator/ports.py`. They are unit-tested (176 tests) but have no
-adapter, so they are a tested library, not a running run plane. The rest of the list below is
-genuinely absent:
-
-```
-worker-agent/
-  runner.py                # run bootstrap: state init, budget, deadline, teardown
-  scheduler/               # slots.py, limits.py, backpressure.py
-  budget/                  # accounting.py, guards.py
-  broker/                  # registry.py (tool allowlist per role), invoker.py
-  state/                   # store.py (checkpoints in PostgreSQL), retention.py (7-day purge)
-  orchestrator/            # edges.py, supervisor/, decision_maker/, retention/
-  agents/                  # base/, analyzer.py, auditor.py, editor.py, verifier.py, ...
-  github_docs/             # optional P3 subgraph, disabled by default
-  observability/           # events.py (AG-UI, ids only), metrics.py
-```
-
-The console script `docagent-worker-agent` (used as the image `CMD`) validates its configuration
-and exits with a config error (`EX_CONFIG`, 78). The consume loop itself exists
-(`orchestrator.consumer.AgentRunWorker.run`); what is missing is its four injected adapters —
-broker, run-command reader, run ledger and callback — which this unit deliberately cannot
-construct, having no broker client and no HTTP client. Starting anyway would fake a healthy
-worker that consumes nothing.
+The P1 run plane now has a console entry point, an AMQP consumer, and internal API adapters for
+reading commands, claiming runs and reporting outcomes. Those pieces are unit-tested; they do not
+make the worker deployable yet. `orchestrator.entrypoint.build_dependencies()` still refuses with
+`retrieval_stack_not_wired` because the real `EmbeddingPort` and `VectorStorePort` adapters are
+missing. The RAG indexing path is also unimplemented, so there is no honest evidence store for a
+run to search. Compose therefore keeps `worker-agent` behind the `workers` profile, and CI guards
+that choice. Do not start it manually: it exits with `EX_CONFIG` (78) rather than pretending to
+process a job.
 
 ## 3. Interfaces & contracts
 
@@ -135,13 +116,12 @@ worker that consumes nothing.
 
 ### P1
 - [ ] Implement the run consumer with idempotency on `run_id` and bounded retry.
-      **Written and now tested, still undeployable:** `orchestrator/consumer.py` (`AgentRunWorker`,
+      **Consumer and transport adapters are written and unit-tested, but not live-verified:**
+      `orchestrator/consumer.py` (`AgentRunWorker`,
       `Heartbeat`, `RETRYABLE_ERROR_CODES`/`TERMINAL_ERRORS`), `orchestrator/runs.py`
       (`AgentRunJob`, `RunBudgets.narrow`) and `orchestrator/ports.py` (`RunLedgerPort.claim` is
-      the idempotency hook) carry 176 tests over 935 lines, against pure-Python fakes. Stays
-      unticked for one reason: no broker, ledger or run-command adapter exists to drive it. The
-      bounded retry itself is now correct — a requeued delivery keeps its claim open instead of
-      being written terminal and then dropped as a duplicate (`orchestrator/README.md` §2).
+      the idempotency hook) are exercised with fakes. Startup remains fail-closed until the
+      retrieval stack and RAG indexing path are implemented and tested against real services.
 - [ ] Implement the nine-step lifecycle (section 3 of `orchestrator/README.md`) end to end.
 - [ ] Implement the slot scheduler with a hard cap on `cpu_heavy` concurrent tasks.
 - [ ] Implement per-run budget: max nodes, max retries, max wall-clock, max tokens, max cost.
