@@ -12,7 +12,8 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from .legal_basis import Art6Basis, LegalBasisEntry, Purpose
+from .legal_basis import Art6Basis, Purpose
+from .legal_basis import LegalBasisEntry as DomainLegalBasisEntry
 
 Identifier = Annotated[
     str, StringConstraints(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_.:-]+$")
@@ -117,7 +118,7 @@ class LegalBasisRegistration(_Model):
         return self
 
 
-class LegalBasisRecord(_Model):
+class LegalBasisEntry(_Model):
     document_type: Annotated[
         str, StringConstraints(min_length=1, max_length=64, pattern=r"^[a-z0-9_]+$")
     ]
@@ -127,12 +128,12 @@ class LegalBasisRecord(_Model):
     basis: Art6Basis
     purposes: tuple[Purpose, ...] = Field(min_length=1, max_length=4)
     registered_at: datetime
-    consent_proof_ref: str | None = None
-    art14_notice_ref: str | None = None
-    withdrawn_at: datetime | None = None
+    consent_proof_ref: str | None
+    art14_notice_ref: str | None
+    withdrawn_at: datetime | None
 
     @classmethod
-    def from_entry(cls, entry: LegalBasisEntry) -> LegalBasisRecord:
+    def from_entry(cls, entry: DomainLegalBasisEntry) -> LegalBasisEntry:
         return cls(
             document_type=entry.document_type,
             basis_ref=entry.basis_ref,
@@ -146,7 +147,7 @@ class LegalBasisRecord(_Model):
 
 
 __all__ = [
-    "LegalBasisRecord",
+    "LegalBasisEntry",
     "LegalBasisRegistration",
     "RequestState",
     "RightsKind",

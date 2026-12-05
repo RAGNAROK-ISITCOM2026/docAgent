@@ -24,7 +24,7 @@ from ..errors import NotFound
 from ..policy import Action, Role, require_permission, require_roles
 from . import service
 from .legal_basis import LegalBasisRegistry
-from .schemas import LegalBasisRecord, LegalBasisRegistration, RightsRequest, RightsRequestState
+from .schemas import LegalBasisEntry, LegalBasisRegistration, RightsRequest, RightsRequestState
 
 router = APIRouter(prefix="/privacy", tags=["privacy"])
 _log = StructuredLogger()
@@ -86,7 +86,7 @@ async def read_request(
 
 @router.get(
     "/legal-basis/{document_type}/{basis_ref}",
-    response_model=LegalBasisRecord,
+    response_model=LegalBasisEntry,
     summary="Read one tenant legal-basis register entry",
     responses={404: {"description": "No entry is registered for this tenant"}},
 )
@@ -95,7 +95,7 @@ async def read_legal_basis(
     document_type: DocumentType,
     basis_ref: BasisRef,
     registry: Annotated[LegalBasisRegistry, Depends(get_legal_basis_registry)],
-) -> LegalBasisRecord:
+) -> LegalBasisEntry:
     _authorize_legal_basis(context)
     entry = await registry.entry_for_admin(
         tenant_id=str(context.tenant_id),
@@ -105,12 +105,12 @@ async def read_legal_basis(
     )
     if entry is None:
         raise NotFound("no such registered legal basis")
-    return LegalBasisRecord.from_entry(entry)
+    return LegalBasisEntry.from_entry(entry)
 
 
 @router.put(
     "/legal-basis/{document_type}/{basis_ref}",
-    response_model=LegalBasisRecord,
+    response_model=LegalBasisEntry,
     summary="Record an immutable tenant legal-basis decision",
 )
 async def register_legal_basis(
@@ -119,7 +119,7 @@ async def register_legal_basis(
     basis_ref: BasisRef,
     body: LegalBasisRegistration,
     registry: Annotated[LegalBasisRegistry, Depends(get_legal_basis_registry)],
-) -> LegalBasisRecord:
+) -> LegalBasisEntry:
     _authorize_legal_basis(context)
     entry = await registry.register_entry(
         tenant_id=str(context.tenant_id),
@@ -137,12 +137,12 @@ async def register_legal_basis(
         kind=document_type,
         reason_code="basis_registered",
     )
-    return LegalBasisRecord.from_entry(entry)
+    return LegalBasisEntry.from_entry(entry)
 
 
 @router.delete(
     "/legal-basis/{document_type}/{basis_ref}",
-    response_model=LegalBasisRecord,
+    response_model=LegalBasisEntry,
     summary="Withdraw a legal-basis entry",
     responses={404: {"description": "No entry is registered for this tenant"}},
 )
@@ -151,7 +151,7 @@ async def withdraw_legal_basis(
     document_type: DocumentType,
     basis_ref: BasisRef,
     registry: Annotated[LegalBasisRegistry, Depends(get_legal_basis_registry)],
-) -> LegalBasisRecord:
+) -> LegalBasisEntry:
     _authorize_legal_basis(context)
     entry = await registry.withdraw_entry(
         tenant_id=str(context.tenant_id),
@@ -165,4 +165,4 @@ async def withdraw_legal_basis(
         kind=document_type,
         reason_code="basis_withdrawn",
     )
-    return LegalBasisRecord.from_entry(entry)
+    return LegalBasisEntry.from_entry(entry)
