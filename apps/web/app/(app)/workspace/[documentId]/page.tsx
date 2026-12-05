@@ -119,6 +119,7 @@ export default async function DocumentPage({
             <dd className="meta-value">{formatDateTime(locale, data.created_at)}</dd>
           </div>
         </dl>
+        <p className="muted">{t("workspace.list.rag.explanation")}</p>
       </div>
 
       {data.needs_review ? <p className="notice">{t("workspace.list.needsReview")}</p> : null}

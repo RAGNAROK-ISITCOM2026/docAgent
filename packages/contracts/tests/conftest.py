@@ -46,6 +46,7 @@ CONTENT_FREE_FILES: tuple[Path, ...] = (
     QUEUES_DIR / "agent.runs.json",
     QUEUES_DIR / "export.jobs.json",
     QUEUES_DIR / "privacy.erasure.json",
+    QUEUES_DIR / "rag.index.json",
     QUEUES_DIR / "_queue-envelope.json",
     SCHEMAS_DIR / "agui-event.json",
 )

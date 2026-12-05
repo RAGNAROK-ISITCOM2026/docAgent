@@ -1,7 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { EMPTY_RUN_VIEW, applyAguiFrame, decodeAguiFrame, type RunView } from "@/lib/agui";
+import {
+  EMPTY_RUN_VIEW,
+  applyAguiFrame,
+  decodeAguiFrame,
+  runEventsUrl,
+  type RunView,
+} from "@/lib/agui";
 import { AGUI_EVENT_VALUES } from "@/lib/contracts";
 
 export type StreamStatus = "connecting" | "live" | "reconnecting" | "closed";
@@ -26,8 +32,10 @@ export function useRunStream(runId: string | null): { view: RunView; status: Str
   const sequenceRef = useRef(-1);
 
   useEffect(() => {
+    sequenceRef.current = -1;
+    setView(EMPTY_RUN_VIEW);
+    setStatus(runId === null ? "closed" : "connecting");
     if (runId === null) {
-      setStatus("closed");
       return;
     }
 
@@ -60,10 +68,11 @@ export function useRunStream(runId: string | null): { view: RunView; status: Str
 
     const connect = () => {
       if (disposed) return;
-      // No resume cursor: /runs/{run_id}/events takes no `since` in api-v1.yaml, so a gap is
-      // disclosed (view.gapDetected) and the surface re-reads GET /runs/{run_id} rather than
-      // the stream inventing a replay the contract does not offer.
-      source = new EventSource(`/api/runs/${runId}/events`);
+      // A new EventSource does not inherit the previous instance's Last-Event-ID. Carry the
+      // journal cursor through the BFF so the API replays only the missed frames.
+      source = new EventSource(
+        runEventsUrl(runId, sequenceRef.current < 0 ? null : sequenceRef.current),
+      );
 
       source.onopen = () => {
         attempt = 0;
@@ -75,7 +84,7 @@ export function useRunStream(runId: string | null): { view: RunView; status: Str
         resetIdle();
         const frame = decodeAguiFrame(message.data);
         // A frame that is not contract-shaped is dropped, not rendered and not reported.
-        if (frame === null) return;
+        if (frame === null || frame.runId !== runId) return;
         sequenceRef.current = Math.max(sequenceRef.current, frame.sequence);
         setView((current) => applyAguiFrame(current, frame));
       };

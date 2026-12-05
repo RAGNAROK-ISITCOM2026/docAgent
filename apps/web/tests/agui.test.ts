@@ -1,7 +1,13 @@
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { EMPTY_RUN_VIEW, applyAguiFrame, decodeAguiFrame, type RunView } from "../lib/agui.ts";
+import {
+  EMPTY_RUN_VIEW,
+  applyAguiFrame,
+  decodeAguiFrame,
+  runEventsUrl,
+  type RunView,
+} from "../lib/agui.ts";
 
 /** What the API mints (ADR 0019). The fixture was a uuid, which no real frame ever carries. */
 const RUN = "run-3f2504e04f8941d39a0c0305e82c3301";
@@ -58,6 +64,11 @@ test("refuses a malformed run id", () => {
 test("accepts the prefixed run id the API actually emits", () => {
   const decoded = decodeAguiFrame(frame({ run_id: "run-0f1e2d3c4b5a69788796a5b4c3d2e1f0" }));
   assert.equal(decoded?.runId, "run-0f1e2d3c4b5a69788796a5b4c3d2e1f0");
+});
+
+test("builds a same-origin resume URL and omits the cursor for the initial connection", () => {
+  assert.equal(runEventsUrl(RUN, null), `/api/runs/${RUN}/events`);
+  assert.equal(runEventsUrl(RUN, 12), `/api/runs/${RUN}/events?last_sequence=12`);
 });
 
 test("refuses a frame with no usable correlation id", () => {
@@ -165,9 +176,17 @@ test("a missing sequence is disclosed as a gap, not silently absorbed", () => {
 test("step_failed marks the step but does not end the run", () => {
   const view = applyAguiFrame(
     EMPTY_RUN_VIEW,
-    decodeAguiFrame(frame({ event: "step_failed", step_id: "ocr", error_code: "render_failed" }))!,
+    decodeAguiFrame(
+      frame({
+        event: "step_failed",
+        step_id: "ocr",
+        state: "failed",
+        error_code: "render_failed",
+      }),
+    )!,
   );
   assert.equal(view.steps[0]?.state, "failed");
+  assert.equal(view.runState, "failed");
   assert.equal(view.errorCode, "render_failed");
   assert.equal(view.terminal, null, "a failed step is not a terminal run state");
 });
@@ -201,6 +220,7 @@ test("no field on the view model can carry document content", () => {
     "progress",
     "reasonKey",
     "runId",
+    "runState",
     "sequence",
     "stepId",
   ]);

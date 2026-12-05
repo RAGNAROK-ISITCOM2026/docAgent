@@ -56,6 +56,7 @@ packages/contracts/
       verifier.in.json  verifier.out.json
       structurer.in.json structurer.out.json
     export-manifest.json          # artifact ref, format, schema validation report, version
+    review-decision.json          # human decision payload; a person is not an agent
     agui-event.json               # run lifecycle events and client commands
   queues/
     _queue-envelope.json          # shared noContentFields guard; the event stream applies it too
@@ -63,6 +64,7 @@ packages/contracts/
     agent.runs.json               # run_id, plan ref, budgets
     export.jobs.json              # validated result ref, format, export settings
     privacy.erasure.json          # subject or document scope, per-store checklist
+    rag.index.json                # reference-only request to index one authorized version
   generated/                      # created by scripts/generate; absent until it has run once
     ts/                           # generated TypeScript types, committed, never edited by hand
     python/                       # generated Pydantic models, committed, never edited by hand
@@ -104,7 +106,7 @@ schemas/*.json + openapi/api-v1.yaml     # hand-written, reviewed, versioned
 ## 4. Implementation plan
 
 ### P0
-- [x] Create `VERSION` (now `1.0.0`) and the compatibility rules in this README's section 5.
+- [x] Create `VERSION` (now `1.2.0`) and the compatibility rules in this README's section 5.
 - [x] Write `schemas/common/identity.json`, `error.json`, `provenance.json`.
 - [x] Write `document-ir.json` with page, block, heading path, table, language and coordinates, plus
       the `needs_review` page state for doubtful OCR.
@@ -130,13 +132,21 @@ schemas/*.json + openapi/api-v1.yaml     # hand-written, reviewed, versioned
 
 ### P1
 - [x] Write `execution-plan.json`, `claim.json`, `finding.json`, `export-manifest.json`.
-- [ ] Write `schemas/agents/*.in.json` and `*.out.json` for Analyzer, Auditor, Editor, Verifier,
-      Structurer, Evaluator, plus the Human Reviewer decision shape. Done for the first five;
-      Evaluator and the Human Reviewer decision shape are still open.
+- [ ] Keep runtime-agent schemas aligned with registered actors. Analyzer, Auditor, Editor,
+      Verifier and Structurer pairs exist; the registered Retriever still lacks its pair, and its
+      output cannot be safely published until `evidence-pack.json` matches the runtime model.
+      Ingestion/OCR is a separate service (`ocr.jobs.json` + Document IR), Evaluator is the offline
+      harness, and Human Reviewer is a person—not agent contracts.
+- [x] Publish the Human Review decision as a reusable schema; `api-v1.yaml` references it.
+- [ ] Reconcile the stale `evaluator` value accepted by `execution-plan.json` and `agui-event.json`
+      with the runtime role ledger, which intentionally does not register it. Removing an accepted
+      enum value is breaking and requires a MAJOR contract version.
 - [x] Write `queues/agent.runs.json` with budget and limit fields.
 - [ ] Add the Tool Broker allowlist entry schema with strict argument validation.
 
 ### P2
+- [x] Publish `queues/rag.index.json` as a reference-only message. No indexing consumer exists yet;
+      the worker must re-check current authorization and privacy policy before processing.
 - [ ] `evidence-pack.json` is written with the mandatory chunk metadata below; the retrieval
       **request** schema is still open:
       `tenant_id`, `document_id`, `version_id`, `source_hash`, `page_number`, `block_id`,

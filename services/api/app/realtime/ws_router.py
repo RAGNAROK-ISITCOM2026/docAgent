@@ -36,6 +36,7 @@ POLL_INTERVAL_SECONDS = 1.0
 # An SSE connection is recycled rather than held forever: the client resumes from `last_sequence`,
 # so a bounded lifetime costs nothing and keeps a forgotten tab from pinning a worker.
 STREAM_MAX_SECONDS = 900.0
+MAX_SAFE_SEQUENCE = 9_007_199_254_740_991
 
 
 def _state(app: Any, name: str) -> Any:
@@ -70,7 +71,7 @@ async def stream_events(
     request: Request,
     context: ContextDep,
     run_id: str,
-    last_sequence: int = Query(default=0, ge=0),
+    last_sequence: int = Query(default=0, ge=0, le=MAX_SAFE_SEQUENCE),
 ) -> StreamingResponse:
     journal = _state(request.app, "event_journal")
     access = await _run_access(request.app, context, run_id)

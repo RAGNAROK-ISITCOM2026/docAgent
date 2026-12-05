@@ -403,11 +403,11 @@ class ReviewDecision(BaseModel):
         extra="forbid",
     )
     decision: Decision
-    reason_key: constr(pattern=r"^[a-z0-9.]+$") = Field(
-        ..., description="i18n key, never free text that could echo content."
+    reason_key: constr(pattern=r"^[a-z0-9.]+$", max_length=128) = Field(
+        ..., description="An i18n catalogue key, never free text."
     )
     note: constr(max_length=1000) | None = Field(
-        None, description="Reviewer note. Stored, never logged."
+        None, description="Optional reviewer note. Stored, never logged."
     )
 
 

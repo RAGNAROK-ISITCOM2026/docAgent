@@ -201,11 +201,12 @@ export async function openEventStream(
   session: Session,
   path: string,
   signal: AbortSignal,
+  query?: URLSearchParams,
 ): Promise<{ ok: true; body: ReadableStream<Uint8Array> } | Err> {
   const headers = outboundIdentity(session);
   headers.set("Accept", "text/event-stream");
   try {
-    const response = await fetch(upstreamUrl(path), {
+    const response = await fetch(upstreamUrl(path, query), {
       method: "GET",
       headers,
       cache: "no-store",

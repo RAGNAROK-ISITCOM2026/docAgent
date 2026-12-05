@@ -9,7 +9,7 @@ The normative text is `../../packages/contracts/README.md` section 5. This docum
 it and adds the review procedure around it. Where the two differ, that README wins and this
 document is a bug.
 
-Current package version: `VERSION` = **1.0.0**. The HTTP surface is `/api/v1`.
+Current package version: `VERSION` = **1.2.0**. The HTTP surface is `/api/v1`.
 
 ## 1. What is versioned, and separately
 
@@ -17,7 +17,7 @@ Current package version: `VERSION` = **1.0.0**. The HTTP surface is `/api/v1`.
 | --- | --- | --- |
 | The contract package | `packages/contracts/VERSION` (SemVer) | any schema or OpenAPI change |
 | The HTTP surface | the `/api/v1` path prefix | only on a breaking change to the REST surface |
-| The OpenAPI document | `info.version` in `api-v1.yaml` (currently `1.0.0`) | tracks the package |
+| The OpenAPI document | `info.version` in `api-v1.yaml` (currently `1.1.0`) | tracks the package |
 | A Document IR payload | `ir_version`, a required root field | the IR shape changes |
 | A workflow | `workflow_version` in `execution-plan.json` and `invocation`, `^\d+\.\d+\.\d+$` | the workflow changes |
 | A ruleset | `version` in `auditor.in.json#/properties/ruleset` | the rules change |

@@ -386,7 +386,7 @@ dev = [{ name = "pytest", specifier = ">=8.0" }]
 
 [[package]]
 name = "docagent-contracts"
-version = "1.0.0"
+version = "1.2.0"
 source = { directory = "../../packages/contracts" }
 dependencies = [
     { name = "pydantic" },

@@ -64,34 +64,50 @@ jobs:
           if command -v hadolint >/dev/null 2>&1; then hadolint infra/docker/*.Dockerfile; else echo "::notice::hadolint absent, skipped"; fi
 
       - name: Compose renders
+        env:
+          COMPOSE_PROFILES: ""
         run: |
           set -Eeuo pipefail
           # A hosted runner has neither the operator env files nor the deploy's project env
-          # file. Render against the two fail-closed images resolved from pins.lock (as the
-          # deploy job does) and inert env files carrying KEY names only, never a value. This
-          # checks structure; the deploy's `${VAR:?}` guard is untouched.
-          pin() { grep -vE '^[[:space:]]*(#|$)' infra/docker/pins.lock | grep -m1 -- "/$1:" || true; }
-          TINYAUTH_IMAGE="$(pin tinyauth)"; VERSITYGW_IMAGE="$(pin versitygw)"
-          if [[ "$TINYAUTH_IMAGE" != *@sha256:* || "$VERSITYGW_IMAGE" != *@sha256:* ]]; then
-            echo "::error::no digest-pinned tinyauth/versitygw reference in infra/docker/pins.lock"; exit 1
-          fi
-          export TINYAUTH_IMAGE VERSITYGW_IMAGE
-          # Build arguments compose also requires (`${VAR:?}`) on a render. The epoch is the real
-          # commit time; BASE_DIGEST only labels a built image, and this step builds nothing.
-          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"; BASE_DIGEST="ci-render-only"
-          export SOURCE_DATE_EPOCH BASE_DIGEST
+          # file. Render the same base + observability + production overlays used by deploy,
+          # against digest-pinned third-party images and inert env files carrying KEY names only.
+          pin() {
+            awk -v want="$1" '
+              /^#/ { split(substr($0,2), fields, "|"); gsub(/^[ \t]+|[ \t]+$/, "", fields[1]); last = fields[1]; next }
+              /^[[:space:]]*$/ { next }
+              last == want { print $1; exit }
+            ' infra/docker/pins.lock
+          }
+          for id in postgres redis rabbitmq versitygw tinyauth alloy; do
+            ref="$(pin "$id")"
+            if [[ -z "$ref" || "$ref" != *@sha256:* ]]; then
+              echo "::error::no digest-pinned reference in infra/docker/pins.lock for $id"; exit 1
+            fi
+            var="$(printf '%s' "$id" | tr '[:lower:]-' '[:upper:]_')_IMAGE"
+            export "$var=$ref"
+          done
+          # The production overlay requires an image tag and proxy variant. These placeholders
+          # validate Compose only; no image is built or deployed in this job.
+          export GIT_SHA=ci-render-only EDGE_PROXY=caddy LOG_LEVEL=info
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" BASE_DIGEST=ci-render-only
           for example in infra/env/*.env.example; do
             sed -n 's/^\([A-Z][A-Z0-9_]*\)=.*$/\1=ci-placeholder/p' "$example" >"${example%.example}"
           done
-          docker compose -f infra/compose/compose.yaml config --quiet
+          production=(
+            docker compose
+            -f infra/compose/compose.yaml
+            -f infra/compose/compose.observability.yaml
+            -f infra/compose/compose.prod.yaml
+          )
+          "${production[@]}" config --quiet
           # Keep the agent worker out of the default deploy until its real retrieval stack exists.
           # Its entrypoint test separately proves the missing stack fails closed.
-          if ! docker compose -f infra/compose/compose.yaml config --format json \
+          if ! "${production[@]}" config --format json \
             | jq -e '.services | has("worker-agent") | not' >/dev/null; then
             echo "::error::worker-agent must not be part of the default Compose deployment"
             exit 1
           fi
-          if ! docker compose --profile workers -f infra/compose/compose.yaml config --format json \
+          if ! "${production[@]}" --profile workers config --format json \
             | jq -e '.services["worker-agent"].profiles == ["workers"]' >/dev/null; then
             echo "::error::worker-agent must remain behind the workers profile until RAG adapters are wired"
             exit 1
@@ -521,6 +537,9 @@ jobs:
       contents: read # no `packages: read`: nothing is pulled from a registry
     env:
       COMPOSE_FILE_MAIN: infra/compose/compose.yaml
+      COMPOSE_FILE_OBSERVABILITY: infra/compose/compose.observability.yaml
+      COMPOSE_FILE_PROD: infra/compose/compose.prod.yaml
+      COMPOSE_PROFILES: ""
       GIT_SHA: ${{ needs.build.outputs.image_tag }}
       EDGE_PROXY: ${{ needs.build.outputs.edge_proxy }}
       HEALTH_TIMEOUT_SECONDS: ${{ vars.DEPLOY_HEALTH_TIMEOUT_SECONDS || '300' }}
@@ -786,7 +805,13 @@ jobs:
           # here would replace the scanned image with whatever the working tree holds.
           # --pull is left at its default (missing), so the pinned third-party images are fetched
           # if absent while every docagent/* image resolves locally and is never looked up.
-          compose=(docker compose -f "$COMPOSE_FILE_MAIN" --env-file "$DOCAGENT_ENV_FILE")
+          compose=(
+            docker compose
+            -f "$COMPOSE_FILE_MAIN"
+            -f "$COMPOSE_FILE_OBSERVABILITY"
+            -f "$COMPOSE_FILE_PROD"
+            --env-file "$DOCAGENT_ENV_FILE"
+          )
 
           "${compose[@]}" config --quiet
           "${compose[@]}" up -d --no-build --remove-orphans
@@ -855,7 +880,13 @@ jobs:
           # exists, so the evidence has to be taken here or not at all. It must also precede
           # "Shred the env files": compose.yaml declares `${TINYAUTH_IMAGE:?}` and
           # `${VERSITYGW_IMAGE:?}`, so even `ps` refuses to render without the project env file.
-          compose=(docker compose -f "$COMPOSE_FILE_MAIN" --env-file "$DOCAGENT_ENV_FILE")
+          compose=(
+            docker compose
+            -f "$COMPOSE_FILE_MAIN"
+            -f "$COMPOSE_FILE_OBSERVABILITY"
+            -f "$COMPOSE_FILE_PROD"
+            --env-file "$DOCAGENT_ENV_FILE"
+          )
 
           echo "::group::compose ps --all"
           "${compose[@]}" ps --all
@@ -936,7 +967,13 @@ jobs:
           # tag that just failed.
           export GIT_SHA="$rollback_tag"
 
-          compose=(docker compose -f "$COMPOSE_FILE_MAIN" --env-file "$rb_env")
+          compose=(
+            docker compose
+            -f "$COMPOSE_FILE_MAIN"
+            -f "$COMPOSE_FILE_OBSERVABILITY"
+            -f "$COMPOSE_FILE_PROD"
+            --env-file "$rb_env"
+          )
           "${compose[@]}" up -d --no-build --remove-orphans
 
           deadline=$(( $(date +%s) + HEALTH_TIMEOUT_SECONDS ))

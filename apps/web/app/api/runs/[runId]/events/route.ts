@@ -16,6 +16,18 @@ export const GET = withSessionAndParams<{ runId: string }>(async (session, param
   // shape refused. `isId` still validates, so a malformed id never reaches upstream.
   if (!isId(params.runId)) return badRequest(session.correlationId);
 
+  const url = new URL(request.url);
+  const cursors = url.searchParams.getAll("last_sequence");
+  if (cursors.length > 1) return badRequest(session.correlationId);
+  let query: URLSearchParams | undefined;
+  if (cursors.length === 1) {
+    const raw = cursors[0];
+    if (raw === undefined || !/^\d+$/.test(raw)) return badRequest(session.correlationId);
+    const cursor = Number(raw);
+    if (!Number.isSafeInteger(cursor)) return badRequest(session.correlationId);
+    query = new URLSearchParams({ last_sequence: String(cursor) });
+  }
+
   // A client that navigates away must close the upstream connection, not leave it open on the
   // API for the length of the run.
   const controller = new AbortController();
@@ -25,6 +37,7 @@ export const GET = withSessionAndParams<{ runId: string }>(async (session, param
     session,
     `/runs/${params.runId}/events`,
     controller.signal,
+    query,
   );
   if (!stream.ok) return jsonError(stream.error);
 

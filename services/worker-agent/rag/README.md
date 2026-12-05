@@ -52,7 +52,7 @@ Still absent, and deliberately absent rather than stubbed — see section 4:
 
 ```
   Qdrant adapter           # collections, payload indexes, upsert, delete-then-verify
-  indexing job             # rag.index / rag.delete consumers; nothing calls chunk_document yet
+  indexing job             # rag.index contract exists; no consumer calls chunk_document yet
   reindex + cut-over       # build, validate, cut over, then delete the old points
   document profiles        # per-profile chunk size and overlap; callers pass raw numbers today
   retrieval cache          # Redis, keyed tenant + user + ACL version + corpus, mandatory TTL
@@ -65,8 +65,9 @@ apply_budget -> build_evidence_pack`). The indexing path is not wired to anythin
 ## 3. Interfaces & contracts
 
 **Inbound**
-- RabbitMQ `rag.index` — `{tenant_id, document_id, version_id, source_hash, ir_object_ref,
-  profile, job_id, correlation_id}`. References only, never chunk text.
+- RabbitMQ `docagent.rag.index` — the reference-only shape in
+  `../../packages/contracts/queues/rag.index.json`. The consumer must re-read current ACL,
+  opt-in, legal basis, sensitivity and retention; the message itself grants no authority.
 - RabbitMQ `rag.delete` — erasure and expiry requests, from the Privacy Service.
 - In-process retrieval call from the Retriever agent: `{tenant_id, user_id, query, corpus,
   document_filter, top_k, run_id, correlation_id}`.

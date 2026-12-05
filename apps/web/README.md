@@ -105,7 +105,7 @@ app/layout.tsx  error.tsx  not-found.tsx  page.tsx  globals.css
 app/healthz/route.ts                        # static, no dependency, no session
 app/(public)/layout.tsx  privacy-notice/  ai-disclosure/
 app/(app)/layout.tsx
-   workspace/page.tsx                       # upload + library
+   workspace/page.tsx                       # upload + library; RAG column is permission, not index state
    workspace/[documentId]/page.tsx          # metadata, versions, start a job
    runs/[runId]/page.tsx                    # AG-UI run progress
    review/page.tsx                          # Review Queue: awaiting-decision list
@@ -124,7 +124,7 @@ components/  ui.ts (barrel over ds/) · UiI18n · DocumentText · LocaleSwitch
 lib/  bff/{client,server,route,headers,errors} · session · env · net/cidr
       agui · sanitize · format · i18n/{config,client,index} · contracts · server-only
 hooks/  use-run-stream · use-citation-target · use-reduced-motion · use-write-key
-messages/en.json  fr.json  ar.json           # 537 keys, identical key sets
+messages/en.json  fr.json  ar.json           # 538 keys, identical key sets
 middleware.ts  next.config.ts  tests/
 types/  css.d.ts · bun-test.d.ts             # ambient declarations only, no runtime value
 ```
@@ -324,7 +324,7 @@ of it. A uuid-shaped check used to sit in eleven places and refused every id the
 | `GET`/`POST` `/api/jobs` | `GET`/`POST` `/jobs` |
 | `GET /api/jobs/{id}` | `GET /jobs/{job_id}` |
 | `GET /api/runs/{id}` | `GET /runs/{run_id}` |
-| `GET /api/runs/{id}/events` | `GET /runs/{run_id}/events` (SSE pass-through) |
+| `GET /api/runs/{id}/events?last_sequence=N` | `GET /runs/{run_id}/events?last_sequence=N` (SSE pass-through) |
 | `POST /api/runs/{id}/review` | `POST /runs/{run_id}/review` |
 | `GET /api/reports/{id}` | `GET /reports/{run_id}` |
 | `POST /api/exports` | `POST /exports` — called from `components/review/ExportForm` |
@@ -374,8 +374,9 @@ identifier, because the container healthcheck must not become a way to learn abo
 - `run_accepted`, `plan_validated`, `step_started`, `step_progress`, `step_finished`,
   `step_failed`, `approval_required`, `run_completed`, `run_cancelled` — the vocabulary of
   `schemas/agui-event.json`. `lib/agui.ts` validates every frame and drops any field outside
-  its contract pattern. The monotonic `sequence` makes a missed frame visible: the surface says
-  so (`run.stream.gap`) instead of showing a state it cannot vouch for.
+  its contract pattern. Reconnects carry the last applied `sequence` through the BFF, and the API
+  replays from that cursor. A sequence gap is still disclosed if the journal cannot supply every
+  missed frame.
 
 ## 4. Implementation plan
 
@@ -468,8 +469,10 @@ identifier, because the container healthcheck must not become a way to learn abo
 
 ### P1
 - [x] `use-run-stream` with idle-timeout heartbeat detection and backoff reconnect.
-      *Gap replay is not built:* `/runs/{run_id}/events` takes no resume cursor in
-      `api-v1.yaml`, so a gap is **disclosed** rather than silently replayed.
+      Reconnects resume from the last applied sequence through the authenticated BFF, and changing
+      runs resets the cursor so one run cannot skip another run's events. Worker failure state is
+      rendered from AG-UI where present and re-read from the API when a failure arrives via journal
+      replay, whose stored shape intentionally omits the live-only state field.
 - [x] Run-progress timeline bound to AG-UI step states. *Cancel is not built* — the contract's
       `cancel` is a client command on the WebSocket, and there is no REST cancel path.
 - [ ] Editor: block diff viewer, per-block accept/reject, rationale, version restore.

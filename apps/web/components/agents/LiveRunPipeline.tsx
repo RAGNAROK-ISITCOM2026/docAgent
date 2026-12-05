@@ -20,8 +20,8 @@ import type { Run } from "@/lib/contracts";
  *     contract does not promise one frame per node (`pipeline.ts`).
  *  2. A step id the stream *did* report that is not a node of the graph gets its own line
  *     rather than being dropped, so this panel is never quieter than the stream.
- *  3. A gap in `sequence` is stated. `GET /runs/{run_id}/events` takes no resume cursor, so the
- *     surface says the timeline is incomplete instead of presenting it as whole.
+ *  3. A gap in `sequence` is stated. Reconnects resume from the last applied journal cursor, and
+ *     the surface discloses a gap if the journal cannot supply every missed frame.
  *
  * No new motion: the one moving thing is the `stream-live` dot the status-chip rules already
  * define, and it stops under `prefers-reduced-motion`. Nothing here animates a node.
@@ -40,7 +40,7 @@ export function LiveRunPipeline({ run, locale }: { run: Run; locale: Locale }) {
         ? "cancelled"
         : view.approvalRequired
           ? "awaiting_review"
-          : run.state;
+          : (view.runState ?? run.state);
 
   return (
     <div className="agents-live stack-tight">

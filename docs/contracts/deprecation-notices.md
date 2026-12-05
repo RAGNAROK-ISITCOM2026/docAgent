@@ -5,7 +5,7 @@
 > Phase: P0 (the register) · P3 (the first notice)
 
 **Status: no deprecation has been issued. The register below is empty, and that is the correct
-state.** `VERSION` is `1.0.0`, the surface is `/api/v1`, and nothing has yet been marked
+state.** `VERSION` is `1.1.0`, the surface is `/api/v1`, and nothing has yet been marked
 deprecated.
 
 This file exists before the first notice on purpose: a deprecation register created at the moment

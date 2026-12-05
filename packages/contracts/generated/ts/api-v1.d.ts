@@ -535,7 +535,10 @@ export interface paths {
          */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Resume after this journal sequence; omitted on the initial subscription. */
+                    last_sequence?: number;
+                };
                 header?: never;
                 path: {
                     run_id: components["schemas"]["ResourceId"];
@@ -590,7 +593,7 @@ export interface paths {
             };
             requestBody: {
                 content: {
-                    "application/json": components["schemas"]["ReviewDecision"];
+                    "application/json": components["schemas"]["review-decision"];
                 };
             };
             responses: {
@@ -1424,14 +1427,7 @@ export interface components {
             tool_calls_used?: number;
             review_required?: boolean;
         };
-        ReviewDecision: {
-            /** @enum {string} */
-            decision: "approve" | "reject" | "request_changes";
-            /** @description i18n key, never free text that could echo content. */
-            reason_key: string;
-            /** @description Reviewer note. Stored, never logged. */
-            note?: string;
-        };
+        ReviewDecision: components["schemas"]["review-decision"];
         /** @enum {string} */
         SectionStatus: "supported" | "partial" | "unsupported";
         ReportSection: {
@@ -1559,6 +1555,18 @@ export interface components {
                 steps_done?: number;
                 steps_total?: number;
             };
+        };
+        /**
+         * Human review decision
+         * @description A person’s decision on a run. Authorization is re-checked when the decision is submitted. The optional note is stored with the review record and must never be logged.
+         */
+        "review-decision": {
+            /** @enum {string} */
+            decision: "approve" | "reject" | "request_changes";
+            /** @description An i18n catalogue key, never free text. */
+            reason_key: string;
+            /** @description Optional reviewer note. Stored, never logged. */
+            note?: string | null;
         };
         /** @description Field NAMES and pointers only. Echoing the offending value here would copy document content into a manifest that travels further than the document. */
         validationIssue: {

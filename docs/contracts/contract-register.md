@@ -14,7 +14,7 @@ each group lives in the sibling documents. The machine-readable source of truth 
 [`../../packages/contracts/`](../../packages/contracts/); when a row here disagrees with a schema
 file, the schema wins and this row is a bug.
 
-Package version: `VERSION` = **1.0.0**.
+Package version: `VERSION` = **1.2.0**.
 
 ## 1. How to read the status column
 
@@ -47,46 +47,50 @@ Operation inventory and the spec 12 mapping: [`rest-actions.md`](rest-actions.md
 | [`schemas/finding.json`](../../packages/contracts/schemas/finding.json) | published, unconsumed | Referenced by `auditor.out.json`. No REST operation returns a finding yet — see [`rest-actions.md`](rest-actions.md) section 4. |
 | [`schemas/execution-plan.json`](../../packages/contracts/schemas/execution-plan.json) | mirrored in code | `services/worker-agent/orchestrator/decision.py` re-implements the `grantsNothing` guard as an explicit forbidden-field set. |
 | [`schemas/export-manifest.json`](../../packages/contracts/schemas/export-manifest.json) | published, unconsumed | `services/worker-agent/export`. |
+| [`schemas/review-decision.json`](../../packages/contracts/schemas/review-decision.json) | consumed | `openapi/api-v1.yaml` `ReviewDecision`; the API model remains mirrored. |
 | [`schemas/agui-event.json`](../../packages/contracts/schemas/agui-event.json) | published, unconsumed | The event vocabulary. `api-v1.yaml` does **not** reference this file: it declares its own inline `AguiEvent` object. See [`sse-and-agui-events.md`](sse-and-agui-events.md) section 5. |
 
-## 4. Agent schemas
+## 4. Agent schemas and adjacent capabilities
 
 `schemas/agents/_agent-envelope.json` holds the shared `$defs`: `limits`, `invocation`, `usage`,
 `outcome`, `documentRef`, `subject`, `sectionSpec`. Per-agent detail is in
 [`agent-contracts.md`](agent-contracts.md).
 
-| Agent | `.in.json` | `.out.json` | In the graph `agent` enum? |
+The rows below distinguish runtime agents from services and human workflows. A service contract or
+review decision is not an `AgentContract`.
+
+| Capability | Agent `.in.json` | Agent `.out.json` | In the graph `agent` enum? |
 | --- | --- | --- | --- |
 | Structurer | yes | yes | yes |
 | Analyzer | yes | yes | yes |
 | Auditor | yes | yes | yes |
 | Editor | yes | yes | yes |
 | Verifier | yes | yes | yes |
-| **Evaluator** | **missing** | **missing** | **yes** |
-| **Ingestion/OCR** | **missing** | **missing** | no |
-| **Retriever** | **missing** | **missing** | no |
-| **Human Reviewer** | **missing** | **missing** | no |
+| **Retriever** | **missing** | **missing** | **yes** |
+| Evaluator | n/a — offline harness | n/a — offline harness | **yes, stale** |
+| Ingestion/OCR | n/a — separate service | n/a — separate service | no |
+| Human Reviewer | n/a — human workflow | n/a — human workflow | no |
 | Supervisor | not applicable | not applicable | no — it is the graph, not a node |
 | Decision Maker | not applicable | `execution-plan.json` | no — its output *is* the plan |
 
-Three of those four gaps are not the same kind of gap, and the register would be misleading if it
-merged them:
+These rows are not four missing agents:
 
-- **Evaluator is a hard gap.** `evaluator` is a member of the closed `agent` enum in both
-  `execution-plan.json#/$defs/step` and `agui-event.json#/$defs/serverEvent`. A validated plan may
-  therefore name an `evaluator` step, and the event stream may announce it, while no input or
-  output contract for it exists. Nothing stops a plan the schemas accept from reaching a node whose
-  contract is undefined.
-- **Ingestion/OCR and Retriever are category mismatches.** Neither is a member of the `agent`
-  enum. Their contracts exist, but as service contracts rather than agent contracts:
-  `queues/ocr.jobs.json` plus `schemas/document-ir.json` for Ingestion/OCR, and
-  `schemas/evidence-pack.json` for the Retriever. `README.md` section 4 (P1) lists them as agents
-  needing an in/out pair; the schema set models them as services. The plan text and the schema set
-  disagree about what they are.
-- **Human Reviewer has a shape but not a schema.** The decision shape exists only inline, as
-  `components.schemas.ReviewDecision` in `api-v1.yaml` (`decision`, `reason_key`, `note`). It is
-  not a reusable JSON Schema, so `finding.json`'s `review_record_id` and `export-manifest.json`'s
-  `review` block cannot point at a definition of what a review record is.
+- **Retriever is the actual agent-schema gap.** `services/worker-agent/agents/retriever.py`
+  registers and runs it, and both the plan and event contracts name it, but its versioned input and
+  output schemas are absent. Its output also depends on `evidence-pack.json`; that schema must be
+  reconciled with the current `docagent_shared.EvidencePack` before it can truthfully be consumed.
+- **Evaluator is an offline capability, not a run agent.** `evaluation/harness/` reads recorded
+  traces and cannot access tenant content. The runtime role ledger intentionally leaves it
+  unregistered (`services/worker-agent/agents/base/tests/test_role_registration.py`). However,
+  `evaluator` remains in the closed enums in both `execution-plan.json` and `agui-event.json`.
+  This is a contract/runtime mismatch: those schemas accept a run step the worker cannot execute.
+  Removing that value is a breaking contract change and must ship as a major version.
+- **Ingestion/OCR is a separate service, not an agent.** Its service contracts already exist as
+  `queues/ocr.jobs.json` and `schemas/document-ir.json`; it is intentionally absent from the
+  worker-agent graph.
+- **Human Reviewer is a human approval flow, not an agent.** Its reusable decision payload is
+  `schemas/review-decision.json`, referenced by `components.schemas.ReviewDecision` in
+  `api-v1.yaml`. The approval route re-checks authorization at submission time.
 
 ## 5. Queue contracts
 
@@ -97,7 +101,7 @@ merged them:
 | [`queues/agent.runs.json`](../../packages/contracts/queues/agent.runs.json) | mirrored in code | `docagent.agent` |
 | [`queues/export.jobs.json`](../../packages/contracts/queues/export.jobs.json) | published, unconsumed | `docagent.export` |
 | [`queues/privacy.erasure.json`](../../packages/contracts/queues/privacy.erasure.json) | published, unconsumed | `docagent.privacy` |
-| `queues/rag.index.json` | **missing** | no queue name reserved |
+| [`queues/rag.index.json`](../../packages/contracts/queues/rag.index.json) | published, unconsumed | `docagent.rag.index` |
 
 **Why two queue consumers hand-write their model instead of importing the generated one.**
 `services/worker-agent/orchestrator/runs.py` and `services/worker-ocr/worker_ocr/jobs.py` both

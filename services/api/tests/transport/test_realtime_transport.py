@@ -156,6 +156,17 @@ def test_a_negative_last_sequence_is_refused() -> None:
     assert response.status_code == 422
 
 
+def test_a_last_sequence_above_the_safe_integer_limit_is_refused() -> None:
+    """The browser must represent a cursor exactly to resume without skipping an event."""
+    app = seeded_app()
+    response = make_client(app).get(
+        "/api/v1/runs/run-rt-1/events?last_sequence=9007199254740992",
+        headers=edge_headers(),
+    )
+
+    assert response.status_code == 422
+
+
 # --- WebSocket ----------------------------------------------------------------------------------
 
 

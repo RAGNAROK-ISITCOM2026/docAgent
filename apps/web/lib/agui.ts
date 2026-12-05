@@ -1,4 +1,9 @@
-import { AGUI_EVENT_VALUES, type AguiEvent } from "./contracts";
+import {
+  AGUI_EVENT_VALUES,
+  RUN_STATE_VALUES,
+  type AguiEvent,
+  type Run,
+} from "./contracts";
 
 // The frames carry identifiers, state and progress only (schemas/agui-event.json). Decoding is
 // defensive anyway: a field that is not in the contract is dropped rather than handed to a
@@ -10,6 +15,10 @@ export const TERMINAL_EVENTS: readonly AguiEventName[] = ["run_completed", "run_
 
 function isEventName(value: unknown): value is AguiEventName {
   return typeof value === "string" && (AGUI_EVENT_VALUES as readonly string[]).includes(value);
+}
+
+function isRunState(value: unknown): value is Run["state"] {
+  return typeof value === "string" && (RUN_STATE_VALUES as readonly string[]).includes(value);
 }
 
 // Opaque, per ADR 0019. This was a uuid check, which rejected `run-<32hex>` — every frame the
@@ -30,6 +39,11 @@ const KEY = /^[a-z0-9._]{1,128}$/;
  */
 const CORRELATION_ID = /^[A-Za-z0-9._-]{8,128}$/;
 
+export function runEventsUrl(runId: string, lastSequence: number | null): string {
+  const path = `/api/runs/${encodeURIComponent(runId)}/events`;
+  return lastSequence === null ? path : `${path}?last_sequence=${lastSequence}`;
+}
+
 /**
  * One decoded frame. `sequence` is the contract's monotonic counter, lifted out so a gap after
  * a reconnect is detected instead of silently skipped; `stepId` is lifted the same way.
@@ -42,6 +56,7 @@ export type AguiFrame = {
   readonly sequence: number;
   readonly stepId: string | null;
   readonly progress: number | null;
+  readonly runState: Run["state"] | null;
   readonly errorCode: string | null;
   readonly reasonKey: string | null;
 };
@@ -66,6 +81,7 @@ export function decodeAguiFrame(raw: string): AguiFrame | null {
 
   const sequence = f["sequence"];
   const progress = f["progress"];
+  const state = f["state"];
   const errorCode = f["error_code"];
   const reasonKey = f["reason_key"];
   // `step_id` in schemas/agui-event.json; `step` in the reduced OpenAPI projection.
@@ -78,6 +94,7 @@ export function decodeAguiFrame(raw: string): AguiFrame | null {
     sequence: typeof sequence === "number" && Number.isInteger(sequence) && sequence >= 0 ? sequence : 0,
     stepId: typeof stepId === "string" && STEP_ID.test(stepId) ? stepId : null,
     progress: typeof progress === "number" && progress >= 0 && progress <= 1 ? progress : null,
+    runState: isRunState(state) ? state : null,
     errorCode: typeof errorCode === "string" && ERROR_CODE.test(errorCode) ? errorCode : null,
     reasonKey: typeof reasonKey === "string" && KEY.test(reasonKey) ? reasonKey : null,
   };
@@ -94,10 +111,12 @@ export type RunStep = {
 
 export type RunView = {
   readonly runId: string | null;
+  readonly lastEvent: AguiEventName | null;
   /** Insertion order is the order the plan executed in. */
   readonly steps: readonly RunStep[];
   readonly approvalRequired: boolean;
   readonly terminal: AguiEventName | null;
+  readonly runState: Run["state"] | null;
   readonly errorCode: string | null;
   readonly reasonKey: string | null;
   /** Highest sequence applied, and whether anything was missing before it. */
@@ -107,9 +126,11 @@ export type RunView = {
 
 export const EMPTY_RUN_VIEW: RunView = {
   runId: null,
+  lastEvent: null,
   steps: [],
   approvalRequired: false,
   terminal: null,
+  runState: null,
   errorCode: null,
   reasonKey: null,
   sequence: -1,
@@ -155,9 +176,11 @@ export function applyAguiFrame(view: RunView, frame: AguiFrame): RunView {
 
   return {
     runId: frame.runId,
+    lastEvent: frame.name,
     steps,
     approvalRequired: frame.name === "approval_required" ? true : view.approvalRequired,
     terminal: TERMINAL_EVENTS.includes(frame.name) ? frame.name : view.terminal,
+    runState: frame.runState ?? view.runState,
     errorCode: frame.errorCode ?? view.errorCode,
     reasonKey: frame.reasonKey ?? view.reasonKey,
     sequence: frame.sequence,

@@ -36,8 +36,14 @@ const UI_STEP_KEY: Record<StepState, string> = {
  * it forward.
  */
 export function RunProgressPanel({ run, locale }: { run: Run; locale: Locale }) {
+  const router = useRouter();
   const t = translator(locale);
   const { view, status } = useRunStream(run.run_id);
+  const refreshedFailureSequence = useRef<number | null>(null);
+
+  useEffect(() => {
+    refreshedFailureSequence.current = null;
+  }, [run.run_id]);
 
   const steps: RunStep[] = view.steps.map((step) => ({
     id: step.id,
@@ -53,7 +59,22 @@ export function RunProgressPanel({ run, locale }: { run: Run; locale: Locale }) 
       ? "cancelled"
       : view.approvalRequired
         ? "awaiting_review"
-        : run.state) as RunState;
+        : (view.runState ?? run.state));
+
+  useEffect(() => {
+    // The durable journal intentionally omits run state from replayed rows. A failed worker
+    // outcome is therefore followed by an authoritative run read when it arrives after reconnect.
+    if (
+      view.runId !== run.run_id ||
+      view.lastEvent !== "step_failed" ||
+      view.sequence < 0 ||
+      refreshedFailureSequence.current === view.sequence
+    ) {
+      return;
+    }
+    refreshedFailureSequence.current = view.sequence;
+    router.refresh();
+  }, [router, run.run_id, view.lastEvent, view.runId, view.sequence]);
 
   const last = view.steps.at(-1);
 
@@ -129,10 +150,21 @@ export function RunCompletionRefresh({ runId }: { runId: string }) {
   const { view } = useRunStream(runId);
 
   useEffect(() => {
-    if (view.terminal === null || refreshed.current) return;
+    refreshed.current = false;
+  }, [runId]);
+
+  useEffect(() => {
+    const settled =
+      view.terminal !== null ||
+      view.lastEvent === "step_failed" ||
+      view.runState === "completed" ||
+      view.runState === "failed" ||
+      view.runState === "cancelled" ||
+      view.runState === "awaiting_review";
+    if (view.runId !== runId || !settled || refreshed.current) return;
     refreshed.current = true;
     router.refresh();
-  }, [router, view.terminal]);
+  }, [router, runId, view.lastEvent, view.runId, view.runState, view.terminal]);
 
   return null;
 }

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: DocAgent API
-  version: 1.0.0
+  version: 1.2.0
   description: |
     The only DocAgent HTTP surface. Served behind `edge-auth`; this service is never
     reachable from the internet directly.
@@ -216,6 +216,12 @@ paths:
       tags: [runs]
       summary: AG-UI event stream (SSE; the WebSocket route carries the same vocabulary)
       description: Events carry identifiers and progress only — never document content.
+      parameters:
+        - name: last_sequence
+          in: query
+          description: Resume after this journal sequence; omitted on the initial subscription.
+          required: false
+          schema: { type: integer, minimum: 0, maximum: 9007199254740991, default: 0 }
       responses:
         "200":
           description: Event stream
@@ -734,13 +740,7 @@ components:
         review_required: { type: boolean }
 
     ReviewDecision:
-      type: object
-      additionalProperties: false
-      required: [decision, reason_key]
-      properties:
-        decision:   { type: string, enum: [approve, reject, request_changes] }
-        reason_key: { type: string, pattern: "^[a-z0-9.]+$", description: "i18n key, never free text that could echo content." }
-        note: { type: string, maxLength: 1000, description: "Reviewer note. Stored, never logged." }
+      $ref: "../schemas/review-decision.json"
 
     SectionStatus: { type: string, enum: [supported, partial, unsupported] }
 

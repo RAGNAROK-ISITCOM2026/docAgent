@@ -11,7 +11,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "docagent-contracts"
-version = "1.0.0"
+version = "1.2.0"
 description = "DocAgent contracts: generated Pydantic v2 models for the API, the schemas and the queue messages"
 requires-python = ">=3.12"
 license = { text = "Proprietary" }
