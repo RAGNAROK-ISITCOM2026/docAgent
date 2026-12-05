@@ -89,6 +89,28 @@
 # If (2) is rejected, drop the handle_response blocks: Tinyauth's own 401 then reaches the
 # client unchanged. That is still fail-closed - only the login UX degrades.
 
+# (remote_groups_fallback) - imported right after forward_auth, inside the same `route`.
+#
+# Tinyauth v3 has NO group support for username/password users: forward-auth returns
+# Remote-User and nothing for groups, so every request reached web and api with no role and
+# every role-gated action was refused ("Action not authorised", VPS 2026-12-05).
+#
+# When - and only when - the forward-auth response carried no Remote-Groups, the edge sets it
+# from EDGE_DEV_REMOTE_GROUPS. Same rule as $effective_remote_groups in nginx/nginx.conf, so
+# EDGE_PROXY does not change who holds which role.
+#
+# THIS IS THE EDGE GRANTING A ROLE, and every Tinyauth user gets the SAME roles. The nginx
+# comment calls that dev-only; using it on the VPS is an explicit operator decision taken on
+# 2026-12-05 until a real group source exists. It confers no tenant: the API still requires a
+# recorded membership and re-checks tenant filter and ACL. Never put platform_admin in it.
+#
+# Empty or unset -> an empty header -> no role, which is the fail-closed outcome. A client
+# cannot supply the value: strip_client_identity ran before forward_auth.
+(remote_groups_fallback) {
+	@no_forwarded_groups not header Remote-Groups *
+	request_header @no_forwarded_groups Remote-Groups "{$EDGE_DEV_REMOTE_GROUPS}"
+}
+
 # (forward_auth_browser) - for the web surface. A human gets sent to the login page.
 #
 # The redirect carries a FIXED redirect_uri, never the requested URI. Reflecting the
@@ -128,6 +150,7 @@
 			respond 302
 		}
 	}
+	import remote_groups_fallback
 }
 
 # (forward_auth_api) - for /api/v1 and /ws. A programmatic client must get a status it can
@@ -150,4 +173,5 @@
 			respond `{"type":"about:blank","title":"Authentication required","status":401}` 401
 		}
 	}
+	import remote_groups_fallback
 }
