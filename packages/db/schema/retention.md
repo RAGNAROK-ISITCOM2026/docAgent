@@ -49,6 +49,7 @@ a `retention_policies` row (`0005_retention`), never lengthen it past the ceilin
 | PostgreSQL | `rights_requests` | `subject_user_id` | **yes** — pseudonymous | legal_obligation | 36 months | `request_closed_at` | anonymise | `0004_rights` |
 | PostgreSQL | `rights_requests` | `subject_reference` | **yes** — tenant-side subject reference | legal_obligation | 36 months | `request_closed_at` | delete | `0004_rights` |
 | PostgreSQL | `rights_requests` | `subject_contact_hmac` | **yes** — keyed hash of a contact point | legal_obligation | 36 months | `request_closed_at` | delete | `0004_rights` |
+| PostgreSQL | `rights_requests` | `target_document_id` | **yes** — pseudonymous reference to the requested document | legal_obligation | 36 months after request closure | `closed_at` | delete | `0019_rights_request_intake` |
 | PostgreSQL | `rights_request_steps` | row (store, action, state, proof) | no — proof metadata | legal_obligation | 36 months | `request_closed_at` | aggregate | `0004_rights` |
 | PostgreSQL | `erasure_register` | `target_ref`, `verification_query`, counts | **yes** — references the erased subject's rows | legal_obligation | 36 months — must outlive the backup rotation it is replayed against | `verified_at` | delete | `0004_rights` |
 | PostgreSQL | `retention_policies` | row (configuration) | no — configuration | legal_obligation | while active, then 36 months | `superseded_at` | delete | `0005_retention` |

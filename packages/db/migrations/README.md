@@ -86,6 +86,9 @@ the rollback plan.
 - [x] The chain is now covered by a Python suite as well as the shell gate: `../tests/`, 44 tests,
       which **executes** each `upgrade()` against a recording `op` and fails if a migration creates
       a table without row-level security. See `../tests/README.md`.
+- [x] `0019_rights_request_intake` persists scoped request intake and pending store steps, with
+      `target_document_id` registered in both privacy tables. It intentionally keeps requests at
+      `received`; work and proof updates remain refused until identity verification is implemented.
 - [ ] Add the CI check that every tenant-scoped table created or altered has `tenant_id`,
       a composite constraint preventing cross-tenant references, and an index leading with
       `tenant_id`.

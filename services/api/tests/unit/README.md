@@ -17,7 +17,7 @@ versions and provenance (`app.documents.versions`), and AG-UI events (`app.realt
 
 One module per rule area, named `test_<area>.py`. Builders come from `../factories.py`.
 
-Current inventory, 840 tests across 37 modules (measured 2026-12-05 with
+Current inventory, 855 tests across 39 modules (measured with
 `pytest tests/unit --collect-only -q`). Teammate A added `test_antivirus_adapter.py`,
 `test_upload_persistence.py`, `test_internal_surface.py` (since split into
 `test_internal_identity.py`), `test_realtime_execution.py`, `test_composition_adapters.py` and
@@ -31,13 +31,15 @@ Current inventory, 840 tests across 37 modules (measured 2026-12-05 with
 | `test_broker_contract.py` | 28 |
 | `test_composition_adapters.py` | 16 |
 | `test_context_and_settings.py` | 17 |
-| `test_corpus_document_types.py` | 14 |
+| `test_corpus_document_types.py` | 18 |
 | `test_error_envelope.py` | 18 |
 | `test_export_download.py` | 23 |
 | `test_findings_and_analysis.py` | 26 |
 | `test_internal_identity.py` | 35 |
 | `test_jobs_idempotency.py` | 16 |
 | `test_llm_key_reference.py` | 8 |
+| `test_postgres_legal_basis_registry.py` | 4 |
+| `test_postgres_rights_repository.py` | 7 |
 | `test_privacy_erasure.py` | 17 |
 | `test_privacy_erasure_executor.py` | 16 |
 | `test_privacy_erasure_queue.py` | 37 |

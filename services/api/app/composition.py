@@ -32,7 +32,7 @@ refusal and the refusal still fires for the rest.
 | `run_documents` | **real** under `sql_repositories` — registered only there; absent is safe, partial is not |
 | `acl_version_registry` store | **real** under `sql_repositories` — `acl_versions` |
 | `run_repository`, `report_repository`, `run_command_repository` | provisional — `runs` has no review column; no table |
-| `rights_repository` | provisional — owned by `privacy` |
+| `rights_repository` | **real under `sql_repositories`** — persists received requests and pending steps; work remains blocked pending identity verification |
 | `legal_basis_registry` | **real** — PostgreSQL `legal_basis_per_document_type` |
 | `run_access_provider` | **real** — `runs -> jobs -> documents` x `document_acl` |
 | `corpus_document_types` | **real** — `corpus_document_types`, every query tenant-bound |
@@ -146,6 +146,7 @@ from .privacy.erasure_stores import build_erasers, not_provisioned_stores, unwir
 from .privacy.key_provisioning import select_key_custody
 from .privacy.legal_basis import PostgresLegalBasisRegistry
 from .privacy.purge_stores import build_purgers, unpurged_stores
+from .privacy.rights_repository import PostgresRightsRepository
 from .privacy.schemas import RightsRequestState
 from .privacy.service import RightsRepositoryUnavailable, restriction_for_object
 from .realtime.authorization import RunAccess
@@ -1216,7 +1217,14 @@ class InMemoryRightsRepository:
         self._states[(tenant_id, str(state.request_id))] = state
 
     async def save_request(
-        self, *, tenant_id: str, state: RightsRequestState, document_id: str | None
+        self,
+        *,
+        tenant_id: str,
+        state: RightsRequestState,
+        document_id: str | None,
+        scope: str = "subject",
+        subject_ref: str | None = None,
+        correlation_id: str = "",
     ) -> None:
         """Retain the request's object scope for the ACL lookup without widening the public state."""
         key = (tenant_id, str(state.request_id))
@@ -3273,7 +3281,11 @@ async def wire(app: Any, settings: Settings) -> None:
     # dicts.
     sql = settings.sql_repositories
     rights_repository = wiring.register(
-        "rights_repository", InMemoryRightsRepository(), provisional=True
+        "rights_repository",
+        PostgresRightsRepository(lambda tenant_id: _tenant_scope(pool, tenant_id))
+        if sql
+        else InMemoryRightsRepository(),
+        provisional=not sql,
     )
     wiring.register(
         "document_repository",

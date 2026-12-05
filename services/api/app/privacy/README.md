@@ -80,6 +80,7 @@ privacy/
   erasure_stores.py          # [built] StoreEraser adapters: PostgreSQL specs, Redis, the queue
   purge_job.py               # [built] the daily retention purge and its run record
   purge_stores.py            # [built] StorePurger adapters: bounded PostgreSQL + Redis sweeps
+  rights_repository.py       # [built] PostgreSQL intake; work blocked until identity verification exists
   key_custody.py             # [built] provider-key custody rules (the constraint; ../llm handles)
   key_provisioning.py        # [built] KEK state -> backend selection + operator procedure
   models.py                  # privacy_requests, legal_bases, retention_policies, breaches
@@ -173,13 +174,14 @@ them so their absence is a reported fact rather than a silent pass.
 > | **Per-tenant provider-key custody, with real AES-256-GCM sealing**: one key name per tenant per provider, per-tenant/per-version derived data key, fresh nonce, AAD-bound so the cipher refuses a cross-tenant blob, rotation | `key_custody.py` | `test_provider_key_custody.py` (43) |
 > | Cross-tenant refusal of a rights request | `service.py` | `tests/security/test_inter_tenant.py` |
 >
-> The open-rights overlay is now wired into the shared SQL document `get`/`list` records and the
+> The open-rights overlay is wired into the shared SQL document `get`/`list` records and the
 > realtime run-access records, before their ACL evaluation or post-check. Restriction and erasure
 > flags are added monotonically; a failed rights-register lookup refuses assembly with
-> `restriction_unavailable`. The provisional in-memory repository retains document scope for
-> document-scoped requests, so another document in the same tenant is unaffected. This is
-> in-process evidence only: the rights repository is still provisional and does not persist across
-> restarts.
+> `restriction_unavailable`. Under `sql_repositories`, `rights_repository.py` now persists request
+> intake and pending per-store steps in PostgreSQL. Document-scoped requests retain their document
+> reference; subject/corpus requests without one preserve the existing tenant-wide fail-closed
+> overlay. The adapter refuses every work/proof update until identity verification exists, so it
+> cannot report an erasure complete. The in-memory adapter remains for non-SQL tests only.
 >
 > Three defects named in the previous audit are fixed: an access, portability or objection request
 > no longer completes on the spot (`recompute` leaves an empty checklist **open**, so the statutory
@@ -253,9 +255,11 @@ them so their absence is a reported fact rather than a silent pass.
 >   a purger is wired and a scheduler runs it nightly, no row is ever written.
 > - **Two schema defects make two declared erasure actions impossible**, both proven by execution
 >   and both owned by `db/**` — see "Schema defects found by execution" below.
-> - **No repository writes `rights_requests`, `rights_request_steps` or `erasure_register`.** The
->   tables exist (`0004_rights`); `rights_repository` is still the in-memory provisional adapter,
->   so nothing survives a restart.
+> - **Request intake is now durable, but rights execution is not.** `rights_requests` and initial
+>   pending `rights_request_steps` are persisted by `PostgresRightsRepository`; updates that would
+>   start work or record proofs are refused until an identity-verification path is implemented.
+>   No repository writes `erasure_register`, and no request proof survives because processing is
+>   intentionally blocked.
 > - **No KEK is provisioned.** `select_key_custody` makes one provisionable and the operator
 >   procedure is written (`key_provisioning.py` docstring), but until a KEK exists under
 >   `DOCAGENT_PROVIDER_KEY_MASTER` the selection returns `RefusingKeyCustody` with

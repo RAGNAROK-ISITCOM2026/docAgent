@@ -110,11 +110,16 @@ privilege. `web` has no database credentials.
 
 ### P0
 
-Revisions `0001_tenancy` … `0015_state_vocabulary` exist under `migrations/versions/` and
+Revisions `0001_tenancy` … `0019_rights_request_intake` exist under `migrations/versions/` and
 `scripts/migrate-check.sh --offline` passes with one head (re-run 2026-12-03 after `0015`).
 **`0001`–`0013` are applied to the development cluster** (`alembic_version =
 0013_app_role_login`, read from the live catalog 2026-12-03); `0014_lawful_delete_hatches` and
 `0015_state_vocabulary` are written and **not applied**.
+
+`0019_rights_request_intake` adds explicit request scope and a document reference for the API
+rights-request projection, and extends the store-step vocabulary to match the API. It persists
+only `received` requests and pending steps; identity verification and work/proof updates remain
+unimplemented and fail closed.
 
 `0012_payload_ref_bound` repairs a CHECK that was valid at DDL time and invalid at INSERT time —
 verified live: `pg_get_constraintdef(run_events_payload_is_ref)` now reads

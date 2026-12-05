@@ -223,6 +223,9 @@ async def open_rights_request(
             tenant_id=str(context.tenant_id),
             state=state,
             document_id=request.document_id,
+            scope=request.scope.value,
+            subject_ref=request.subject_ref,
+            correlation_id=context.correlation_id,
         )
     _log.info(
         "privacy.request.opened",
