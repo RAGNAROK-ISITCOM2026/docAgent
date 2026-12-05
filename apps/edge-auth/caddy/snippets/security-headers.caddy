@@ -16,9 +16,18 @@
 		# frame-ancestors 'none' is the enforcing twin of X-Frame-Options (which older
 		# browsers need). default-src 'self' keeps every subresource on this origin:
 		# no CDN, no external font, no analytics - a P0 privacy requirement.
-		# style-src allows 'unsafe-inline' because Next.js emits inline style attributes;
-		# script-src does NOT - the app must use nonces if it ever needs inline script.
-		Content-Security-Policy "default-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; worker-src 'self' blob:; manifest-src 'self'; media-src 'self'; upgrade-insecure-requests"
+		# style-src allows 'unsafe-inline' because Next.js emits inline style attributes.
+		#
+		# `?` = a DEFAULT, applied only when the upstream sent no CSP. A plain set replaced
+		# apps/web/middleware.ts's per-request `script-src 'self' 'nonce-…' 'strict-dynamic'`
+		# with this nonce-less policy, so the browser blocked every Next.js inline bootstrap
+		# script and the app stayed a white page ("Executing inline script violates ...
+		# 'script-src 'self''", then "Connection closed"). Observed on the VPS, 2026-12-05.
+		# The edge cannot author a better policy - only the app knows the nonce - and the
+		# app's policy is tighter than this floor on every directive that differs. Same rule
+		# as $effective_csp in nginx/nginx.conf. Never emit a second CSP header alongside the
+		# app's: two are enforced as their intersection, which blocks the nonced scripts too.
+		?Content-Security-Policy "default-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; worker-src 'self' blob:; manifest-src 'self'; media-src 'self'; upgrade-insecure-requests"
 
 		Permissions-Policy "accelerometer=(), camera=(), display-capture=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()"
 
