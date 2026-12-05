@@ -263,6 +263,14 @@ services:
         BASE_DIGEST: ${BASE_DIGEST:-}
     user: "10002:10002"
     env_file: ["../env/api.env"]
+    volumes:
+      # The catalogue is configuration, not a credential. Mount it read-only so provider/model
+      # choices in Admin come from the same registry the gateway reads.
+      - type: bind
+        source: ../llm/model-catalogue.json
+        target: /srv/llm/model-catalogue.json
+        read_only: true
+        bind: { create_host_path: false }
     environment:
       # Two identity asserters, by address: edge-auth (/api/v1/ is proxied straight here) and the
       # web BFF. Empty (api.env.example's blank) refuses every forwarded identity, so a working
@@ -271,6 +279,10 @@ services:
       # /internal/v1 peers: the two workers. Must not overlap the asserters - settings.py refuses
       # to start if it does - and it does not: .23x vs .24x.
       API_INTERNAL_PEER_CIDRS: "172.28.0.231/32,172.28.0.232/32"
+      # Bind callback authorization to each worker's identity as well as its pinned peer address.
+      API_INTERNAL_OCR_SERVICE_IDS: worker-ocr
+      API_INTERNAL_AGENT_SERVICE_IDS: worker-agent
+      LLM_MODEL_CATALOGUE_PATH: /srv/llm/model-catalogue.json
     tmpfs:
       - /tmp:size=128m,mode=1777,noexec,nosuid,nodev
     mem_limit: 1280m
@@ -372,6 +384,9 @@ services:
       WORKER_HEARTBEAT_PATH: /scratch/healthz
       # The queue scripts/broker-topology.sh binds; worker-ocr.env.example leaves it blank.
       OCR_QUEUE: ocr.extract
+      # Use the API's private Compose address, never container-local loopback or a host port.
+      INTERNAL_API_BASE_URL: http://api:8000
+      INTERNAL_SERVICE_ID: worker-ocr
     tmpfs:
       # tmpfs counts against mem_limit: 448m scratch + 64m tmp leaves ~1024m of process heap.
       - /tmp:size=64m,mode=1777,noexec,nosuid,nodev

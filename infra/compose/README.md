@@ -164,6 +164,11 @@ and it completes before `api` starts. `tinyauth` is the second container of the 
 unit — a pinned upstream image, never published, reachable only through the proxy under `/auth/`.
 Neither adds a unit; the count stays at **7 deployment units** (+2 optional profiles).
 
+The API mounts `infra/llm/model-catalogue.json` read-only and loads it through
+`LLM_MODEL_CATALOGUE_PATH`; the catalogue currently declares Anthropic, so Admin can list that
+provider. A catalogue entry is not an activation or a working provider client: governance fields
+remain unverified, provider keys stay server-side, and the Anthropic transport is not implemented.
+
 **Why `worker-agent` is absent from a normal `docker ps`:** the service is declared but gated by
 the `workers` Compose profile. This is intentional, not an API-to-RabbitMQ networking failure.
 Its AMQP and internal API adapters are present, but startup still refuses with
@@ -217,6 +222,12 @@ are in [`networks.md`](./networks.md) sections 2 and 4.
 
 Only `edge-auth` publishes a port. It listens on **8080/8443** inside the container so
 `cap_drop: [ALL]` can hold, and the host maps 80→8080 and 443→8443.
+
+Worker callbacks use two independent checks: the API allowlists each `Remote-Service` identity,
+and `API_INTERNAL_PEER_CIDRS` admits only the pinned worker addresses. `worker-ocr` uses
+`http://api:8000` and `worker-ocr`; the API allowlists it on the OCR callback surface.
+`worker-agent` has the matching run-callback identity. Do not replace these host `/32`s with a
+trusted subnet or combine the per-surface identity allowlists.
 
 ### 3.4 Events
 

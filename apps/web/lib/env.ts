@@ -87,6 +87,16 @@ export function isProduction(): boolean {
   return (read("APP_ENV") ?? read("NODE_ENV")) === "production";
 }
 
+export function isDevelopment(
+  nodeEnvironment = read("NODE_ENV"),
+  appEnvironment = read("APP_ENV"),
+): boolean {
+  return (
+    nodeEnvironment === "development" &&
+    (appEnvironment === undefined || appEnvironment === "development")
+  );
+}
+
 /**
  * Whether the dev-only CSP relaxation may be emitted. `middleware.ts` asks here instead of
  * reading `process.env` itself, so the environment is still read in exactly one module — the

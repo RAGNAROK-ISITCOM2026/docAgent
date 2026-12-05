@@ -103,7 +103,7 @@ Everything above is the plan. What exists today, and nothing more:
 ```
 app/layout.tsx  error.tsx  not-found.tsx  page.tsx  globals.css
 app/healthz/route.ts                        # static, no dependency, no session
-app/(public)/layout.tsx  privacy-notice/  ai-disclosure/
+app/(public)/layout.tsx  privacy-notice/  ai-disclosure/  rag-preview/ (development-only)
 app/(app)/layout.tsx
    workspace/page.tsx                       # upload + library; RAG column is permission, not index state
    workspace/[documentId]/page.tsx          # metadata, versions, start a job
@@ -243,7 +243,7 @@ own tokens and `base.css`. `components/ui.ts` re-exports only what is rendered:
 | `SensitivityTag` | `workspace/Uploader`, `workspace/DocumentList` |
 | `QuarantineBanner` | `workspace/[documentId]` |
 | `I18nProvider`, `uiMessageKeys` | `components/UiI18n` |
-| `EvidenceCard` | nothing yet — exported and importable, rendered by the P2 RAG Workspace |
+| `EvidenceCard` | development-only synthetic `/rag-preview`; live RAG Workspace remains P2 |
 
 `SensitivityTag`, `QuarantineBanner` and `SectionStatusBadge` read the `I18nProvider` context,
 so they are client components. Two of them are rendered from server components here
@@ -259,8 +259,10 @@ supplies. `components/UiI18n` feeds it the 65 `ui.*` keys it declares, and a tes
 renders. `EvidenceCard` was built, styled and covered by the contrast and redaction gates while
 being impossible to import, so nothing could exercise it and the omission read as an absence
 rather than as a deferral. `tests/ds-conventions.test.ts` holds the barrel and `ds/components/
-index.ts` in step. The RAG Workspace that will *render* `EvidenceCard` is still P2 and still
-unbuilt — an importable component is not a claim that a surface exists.
+index.ts` in step. The development-only `/rag-preview` route exercises the card with a
+contract-typed synthetic fixture; it makes no API, index, embedding or provider request and does
+not claim the live P2 RAG Workspace exists. Open `http://localhost:3000/rag-preview` in a local
+development server; production returns 404.
 
 Two surfaces are smaller than planned for a contract reason: there is no retention table (no
 endpoint publishes durations, and a hardcoded duration would be an unverified claim about how
@@ -274,7 +276,10 @@ Deliberate deviations from the plan above, each for a contract reason:
   its own segments, and rebuilds its query from an allowlist.
 - **No `app/api/ws-ticket/`.** `api-v1.yaml` has no ticket endpoint. Run progress uses
   `GET /runs/{run_id}/events` (SSE), which the contract does define, proxied byte-for-byte.
-- **`analysis/`, `editor/`, `audit/`, `structured/`, `rag/`, `evaluation/` are absent.** They
+- **Live `rag/` remains absent.** `/rag-preview` is development-only and renders one synthetic
+  contract-typed card without API, index, embedding or provider requests. It is not an indexing
+  test; live RAG remains blocked on P0 privacy and storage readiness.
+- **`analysis/`, `editor/`, `audit/`, `structured/`, `evaluation/` are absent.** They
   need the findings, patch and evidence schemas that `packages/contracts` has not published yet
   (P1/P2). Building them now would mean hand-writing a payload shape.
 - **There is no `admin/providers/[id]/activate/` route; the warning screen is built inline.**
@@ -551,7 +556,8 @@ identifier, because the container healthcheck must not become a way to learn abo
 ### P2
 - [ ] RAG Workspace: answer, evidence list with page/block refs, relevance and the explicit
       "preuve insuffisante" state; tenant-scoped feedback only.
-      Nothing built. Blocked on contracts: `packages/contracts` has `schemas/evidence-pack.json`
+      No live query surface is built. `/rag-preview` only exercises the card with synthetic data.
+      Blocked on contracts: `packages/contracts` has `schemas/evidence-pack.json`
       but no retrieval schema and no `/v1` query endpoint, so the answer payload has no shape.
       `ds/`'s `EvidenceCard` is built and now reachable through `components/ui.ts`;
       `InsufficientEvidenceState` does not exist.

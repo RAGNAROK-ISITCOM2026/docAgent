@@ -117,7 +117,9 @@ export function RunProgressPanel({ run, locale }: { run: Run; locale: Locale }) 
 
       {steps.length === 0 ? (
         <div className="state-card motion-rise" style={{ "--i": 2 } as CSSProperties}>
-          <p className="muted">{t("run.stream.noEvents")}</p>
+          <p className="muted">
+            {t("run.stream.noEvents", { state: t(`run.state.${state}`) })}
+          </p>
         </div>
       ) : (
         <div className="panel run-timeline motion-rise" style={{ "--i": 2 } as CSSProperties}>

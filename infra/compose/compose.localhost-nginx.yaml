@@ -239,24 +239,9 @@ services:
     pids_limit: 128
 
   api:
-    volumes:
-      # The model catalogue. `composition.py:load_model_registry` returns an EMPTY registry when
-      # no path is set, and logs `llm.registry.empty reason_code=no_catalogue_configured` - which
-      # is what it has been doing, so no model was offered and no agent could reach a provider.
-      # Empty is the honest default (an entry without its governance facts "would make the
-      # activation screen overstate what we know"), but it is not a usable one.
-      #
-      # Read-only, and a file rather than a directory: the api must never be able to rewrite the
-      # catalogue that describes what it is allowed to call.
-      - type: bind
-        source: ../llm/model-catalogue.json
-        target: /srv/llm/model-catalogue.json
-        read_only: true
-        bind: { create_host_path: false }
     environment:
       <<: *service-urls
       API_SQL_REPOSITORIES: "true"
-      LLM_MODEL_CATALOGUE_PATH: /srv/llm/model-catalogue.json
       # What `core/settings.py` reads (not ANTIVIRUS_ENDPOINT, which nothing reads). With these
       # set, `scan_upload` gets a real verdict and a clean document leaves quarantine; without
       # them the gate quarantines everything, which is the correct default and was the state.
