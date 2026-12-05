@@ -4,10 +4,11 @@
 > Spec sections: 08A-B
 > Phase: P0
 
-**Status: requirements to implement. This document is not a claim of compliance.** The register
-below is a **template**: the basis and the purpose for each document type are chosen by the tenant
-as controller, not by the operator and not by this repository. The operator supplies the form and
-the fail-closed rule. **[NEEDS-SIGNOFF per tenant]** — owner: the tenant's controller contact.
+**Status: requirements and tenant sign-off template. This document is not a claim of compliance.**
+The register below is a **template**: the basis and purpose for each document type are chosen by
+the tenant as controller, not by the operator and not by this repository. The API can record that
+decision; it cannot establish that the decision is lawful. **[NEEDS-SIGNOFF per tenant]** — owner:
+the tenant's controller contact.
 
 ## 1. The rule
 
@@ -76,7 +77,7 @@ documents is misconfigured.
 
 Documented plainly, because this register is only as strong as its gate.
 
-**The defect (now fixed in code).** The gate in force was
+**The historical defect.** The gate formerly in force was
 `services/api/app/documents/quarantine.py` `evaluate_gate(...)`, which blocks on a boolean
 `legal_basis_present` that `services/api/app/documents/router.py` computed as
 `bool(legal_basis_ref)` — a client-supplied form field. Any non-empty 1–64 character string
@@ -101,32 +102,45 @@ document type. The fail-closed rule in §1 was therefore **organisational, not t
   and a purpose the entry does not cover. Withdrawal stops processing from the recorded moment
   (art. 7(3)).
 
-`privacy/service.py` exposes two call shapes: `assert_upload_allowed(...)` (raises
-`corpus_blocked`) and `legal_basis_present(...)` (the boolean, a drop-in for the `bool(...)` the
-quarantine gate currently receives). `assert_basis_present` now has a caller —
+`privacy/service.py` exposes the upload gate: `assert_upload_allowed(...)` (raises
+`corpus_blocked`) and `legal_basis_present(...)` (the boolean supplied to the quarantine gate).
+`assert_basis_present` now has a caller —
 `assert_upload_allowed` asks it first, so a tenant that has registered nothing is refused with
 `no_legal_basis` rather than the narrower "that reference does not resolve".
 
-Tested: `services/api/tests/unit/test_privacy_legal_basis.py` (19 tests), including that an
+Tested: `services/api/tests/unit/test_privacy_legal_basis.py`, including that an
 arbitrary client string no longer passes, that an empty register blocks every upload, that a
 reference is useless across tenants and across document types, and — end to end through the real
 quarantine gate — that an unregistered basis leaves the document `QUARANTINED` with
 `NO_LEGAL_BASIS`. The error never quotes the reference or any free text.
 
-**What is still open.**
+**Administrative API and durable adapter.** The code now exposes tenant-admin-only
+`GET`, `PUT` and `DELETE /api/v1/privacy/legal-basis/{document_type}/{basis_ref}`. Registration
+requires an art. 6 basis and at least one permitted purpose, and requires a proof reference for
+consent. An exact `PUT` retry is idempotent; another decision cannot overwrite the same reference.
+`DELETE` records withdrawal without deleting the row or enabling reactivation. Each API read and
+write is tenant-scoped and rechecks the active tenant-admin membership in SQL. The adapter is
+wired to `legal_basis_per_document_type` from migration `0016_legal_basis_register`.
 
-1. **The call site is not yet changed.** `documents/router.py` belongs to another unit in this
-   wave and still computes `bool(legal_basis_ref)`. The gate is implemented, tested and exported;
-   until that one line changes, **the weak gate is still the one in force**.
-2. **No Postgres adapter.** `InMemoryLegalBasisRegistry` is provisional;
-   `legal_basis_per_document_type` (`db/README.md`) has no migration yet.
-3. **The upload route carries no `document_type`.** The register is keyed by document type and the
-   route only has `corpus_id`. Either a form field is added (an OpenAPI change) or the document
-   type is resolved from the corpus server-side. Not decided here.
+The API stores only purpose codes; it does not store or assess the specific plain-language
+purpose, a legitimate-interests balancing test, an art. 9 condition or an art. 10 basis. Those
+remain in the tenant's supporting register and are not technically verified by this API.
+`tests/unit/test_postgres_legal_basis_registry.py` uses a fake connection, and
+`tests/transport/test_privacy_legal_basis_routes.py` exercises the HTTP boundary. Neither proves
+that this migration or API is deployed against the live database.
 
-**Consequence:** the technical gate now exists and is proven, but it is **not yet wired**, so §1's
-fail-closed rule remains organisational in a deployed system. The tenant's signed register in §2 is
-still the only thing standing between the platform and a corpus with no basis.
+**Implementation and deployment boundary.**
+
+1. The upload route resolves the document type from the configured corpus and checks the
+   registered entry before processing; it no longer accepts a truthy reference as sufficient.
+2. The PostgreSQL adapter and migration `0016_legal_basis_register` exist and are wired in the
+   API composition root. Their deployment against the live database is unverified.
+3. The upload route resolves `document_type` server-side from the corpus mapping; clients cannot
+   select a different document type for the basis check.
+
+**Consequence:** the technical gate is implemented in source, but deployment evidence and
+tenant/controller, DPO or lawyer, and operator sign-off remain open. An API entry is not authority
+to process real documents until the sign-offs and supporting register in §2 are complete.
 
 ## 6. Purpose limitation
 

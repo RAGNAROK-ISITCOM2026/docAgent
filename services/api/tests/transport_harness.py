@@ -288,6 +288,9 @@ def attach_adapters(app: FastAPI, settings: Settings) -> None:
         {"user-1": (TENANT_A,), "user-b": (TENANT_B,), "user-multi": (TENANT_A, TENANT_B)}
     )
     app.state.corpus_document_types = FakeCorpusDocumentTypes()
+    from app.privacy.legal_basis import InMemoryLegalBasisRegistry
+
+    app.state.legal_basis_registry = InMemoryLegalBasisRegistry()
     # Substituted for the same reason as the pool: the real writer needs a gateway.
     app.state.quarantine_writer = FakeQuarantineWriter()
     # `wire()` registers `PostgresRunAccess`, which runs the `runs -> jobs -> documents` join.

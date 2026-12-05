@@ -18,15 +18,16 @@ document types are a closed tenant-configured vocabulary, not user text.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any, Final, Protocol
 
-from docagent_shared import CorpusBlockedError
+from docagent_shared import CorpusBlockedError, TenantIsolationError
 
 from ..core.logging import StructuredLogger
-from ..errors import ValidationFailed
+from ..errors import Conflict, NotFound, ValidationFailed
 
 _log = StructuredLogger()
 
@@ -122,14 +123,14 @@ class LegalBasisEntry:
 
 
 class LegalBasisRegistry(Protocol):
-    """The register as a port. The Postgres-backed adapter lives outside the API plane.
+    """The register port. Its PostgreSQL adapter is defined below.
 
     `has_basis` is the coarse question `assert_basis_present` asks; `entry_for` is the one the
     upload gate asks, because a reference that resolves to another tenant's entry, or to a
     withdrawn one, must not pass.
 
 
-    Both are async. The register lives in PostgreSQL and must be read PER UPLOAD, not cached:
+    Reads are async. The register lives in PostgreSQL and must be read PER UPLOAD, not cached:
     `withdrawn_at` has to take effect at the moment it is recorded (art. 7(3)), and a cached
     register would keep honouring a basis the tenant has withdrawn. That is processing without
     a basis, which is the failure this whole module exists to prevent - so the I/O is on the hot
@@ -142,6 +143,37 @@ class LegalBasisRegistry(Protocol):
         self, *, tenant_id: str, document_type: str, basis_ref: str
     ) -> LegalBasisEntry | None: ...
 
+    async def entry_for_admin(
+        self,
+        *,
+        tenant_id: str,
+        document_type: str,
+        basis_ref: str,
+        actor_external_subject: str | None,
+    ) -> LegalBasisEntry | None: ...
+
+    async def register_entry(
+        self,
+        *,
+        tenant_id: str,
+        document_type: str,
+        basis_ref: str,
+        basis: Art6Basis,
+        purposes: frozenset[Purpose],
+        consent_proof_ref: str | None,
+        art14_notice_ref: str | None,
+        actor_external_subject: str | None,
+    ) -> LegalBasisEntry: ...
+
+    async def withdraw_entry(
+        self,
+        *,
+        tenant_id: str,
+        document_type: str,
+        basis_ref: str,
+        actor_external_subject: str | None,
+    ) -> LegalBasisEntry: ...
+
 
 @dataclass(slots=True)
 class InMemoryLegalBasisRegistry:
@@ -153,13 +185,20 @@ class InMemoryLegalBasisRegistry:
     _entries: dict[tuple[str, str, str], LegalBasisEntry] = field(default_factory=dict)
 
     def register(self, entry: LegalBasisEntry) -> None:
-        self._entries[(entry.tenant_id, entry.document_type, entry.basis_ref)] = entry
+        key = (entry.tenant_id, entry.document_type, entry.basis_ref)
+        existing = self._entries.get(key)
+        if existing is not None and not _same_registration(existing, entry):
+            raise Conflict("a different legal basis already uses this reference")
+        if existing is None:
+            self._entries[key] = entry
 
     def withdraw(self, *, tenant_id: str, document_type: str, basis_ref: str, at: datetime) -> None:
         key = (tenant_id, document_type, basis_ref)
         existing = self._entries.get(key)
         if existing is None:
-            raise ValidationFailed("no such registered basis", field="basis_ref")
+            raise NotFound("no such registered legal basis")
+        if existing.withdrawn_at is not None:
+            return
         self._entries[key] = LegalBasisEntry(
             tenant_id=existing.tenant_id,
             document_type=existing.document_type,
@@ -171,6 +210,69 @@ class InMemoryLegalBasisRegistry:
             withdrawn_at=at,
             art14_notice_ref=existing.art14_notice_ref,
         )
+
+    async def entry_for_admin(
+        self,
+        *,
+        tenant_id: str,
+        document_type: str,
+        basis_ref: str,
+        actor_external_subject: str | None,
+    ) -> LegalBasisEntry | None:
+        del actor_external_subject
+        return await self.entry_for(
+            tenant_id=tenant_id, document_type=document_type, basis_ref=basis_ref
+        )
+
+    async def register_entry(
+        self,
+        *,
+        tenant_id: str,
+        document_type: str,
+        basis_ref: str,
+        basis: Art6Basis,
+        purposes: frozenset[Purpose],
+        consent_proof_ref: str | None,
+        art14_notice_ref: str | None,
+        actor_external_subject: str | None,
+    ) -> LegalBasisEntry:
+        del actor_external_subject
+        _assert_basis_ids(document_type, basis_ref)
+        entry = LegalBasisEntry(
+            tenant_id=tenant_id,
+            document_type=document_type,
+            basis_ref=basis_ref,
+            basis=basis,
+            purposes=purposes,
+            registered_at=datetime.now(UTC),
+            consent_proof_ref=consent_proof_ref,
+            art14_notice_ref=art14_notice_ref,
+        )
+        self.register(entry)
+        return self._entries[(tenant_id, document_type, basis_ref)]
+
+    async def withdraw_entry(
+        self,
+        *,
+        tenant_id: str,
+        document_type: str,
+        basis_ref: str,
+        actor_external_subject: str | None,
+    ) -> LegalBasisEntry:
+        del actor_external_subject
+        _assert_basis_ids(document_type, basis_ref)
+        self.withdraw(
+            tenant_id=tenant_id,
+            document_type=document_type,
+            basis_ref=basis_ref,
+            at=datetime.now(UTC),
+        )
+        entry = await self.entry_for(
+            tenant_id=tenant_id, document_type=document_type, basis_ref=basis_ref
+        )
+        if entry is None:
+            raise NotFound("no such registered legal basis")
+        return entry
 
     async def has_basis(self, tenant_id: str, document_type: str) -> bool:
         return any(
@@ -187,10 +289,10 @@ class InMemoryLegalBasisRegistry:
 
 
 _ENTRY_BY_REF: Final = """
-    SELECT document_type, basis_ref, basis, purposes, registered_at,
+    SELECT tenant_id::text AS tenant_id, document_type, basis_ref, basis, purposes, registered_at,
            consent_proof_ref, art14_notice_ref, withdrawn_at
       FROM legal_basis_per_document_type
-     WHERE tenant_id = $1
+     WHERE tenant_id = $1::uuid
        AND document_type = $2
        AND basis_ref = $3
 """
@@ -202,10 +304,86 @@ _ANY_ACTIVE: Final = """
     SELECT EXISTS (
         SELECT 1
           FROM legal_basis_per_document_type
-         WHERE tenant_id = $1
+         WHERE tenant_id = $1::uuid
            AND document_type = $2
            AND withdrawn_at IS NULL
     )
+"""
+
+_REGISTER: Final = """
+    WITH actor AS (
+        SELECT u.user_id
+          FROM users AS u
+          JOIN memberships AS m
+            ON m.tenant_id = u.tenant_id
+           AND m.user_id = u.user_id
+         WHERE u.tenant_id = $1::uuid
+           AND u.external_subject = $7
+           AND u.status = 'active'
+           AND u.erased_at IS NULL
+           AND m.role = 'tenant_admin'
+           AND m.revoked_at IS NULL
+           AND (m.expires_at IS NULL OR m.expires_at > now())
+    )
+    INSERT INTO legal_basis_per_document_type
+                (tenant_id, document_type, basis_ref, basis, purposes,
+                 registered_by_user_id, consent_proof_ref, art14_notice_ref)
+         SELECT $1::uuid, $2, $3, $4, $5, actor.user_id, $6, $8
+           FROM actor
+    ON CONFLICT (tenant_id, document_type, basis_ref) DO NOTHING
+    RETURNING tenant_id::text AS tenant_id, document_type, basis_ref, basis, purposes, registered_at,
+              consent_proof_ref, art14_notice_ref, withdrawn_at
+"""
+
+_ENTRY_FOR_ACTIVE_ADMIN: Final = """
+    WITH actor AS (
+        SELECT u.user_id
+          FROM users AS u
+          JOIN memberships AS m
+            ON m.tenant_id = u.tenant_id
+           AND m.user_id = u.user_id
+         WHERE u.tenant_id = $1::uuid
+           AND u.external_subject = $4
+           AND u.status = 'active'
+           AND u.erased_at IS NULL
+           AND m.role = 'tenant_admin'
+           AND m.revoked_at IS NULL
+           AND (m.expires_at IS NULL OR m.expires_at > now())
+    )
+    SELECT l.tenant_id::text AS tenant_id, l.document_type, l.basis_ref, l.basis,
+           l.purposes, l.registered_at,
+           l.consent_proof_ref, l.art14_notice_ref, l.withdrawn_at
+      FROM legal_basis_per_document_type AS l
+     WHERE l.tenant_id = $1::uuid
+       AND l.document_type = $2
+       AND l.basis_ref = $3
+       AND EXISTS (SELECT 1 FROM actor)
+"""
+
+_WITHDRAW: Final = """
+    WITH actor AS (
+        SELECT u.user_id
+          FROM users AS u
+          JOIN memberships AS m
+            ON m.tenant_id = u.tenant_id
+           AND m.user_id = u.user_id
+         WHERE u.tenant_id = $1::uuid
+           AND u.external_subject = $4
+           AND u.status = 'active'
+           AND u.erased_at IS NULL
+           AND m.role = 'tenant_admin'
+           AND m.revoked_at IS NULL
+           AND (m.expires_at IS NULL OR m.expires_at > now())
+    )
+    UPDATE legal_basis_per_document_type AS l
+       SET withdrawn_at = COALESCE(l.withdrawn_at, now())
+      FROM actor
+     WHERE l.tenant_id = $1::uuid
+       AND l.document_type = $2
+       AND l.basis_ref = $3
+    RETURNING l.tenant_id::text AS tenant_id, l.document_type, l.basis_ref, l.basis,
+              l.purposes, l.registered_at,
+              l.consent_proof_ref, l.art14_notice_ref, l.withdrawn_at
 """
 
 
@@ -227,13 +405,13 @@ class PostgresLegalBasisRegistry:
 
     __slots__ = ("_source",)
 
-    def __init__(self, source: Any) -> None:
+    def __init__(self, source: Callable[[str], Any]) -> None:
         self._source = source
 
     async def has_basis(self, tenant_id: str, document_type: str) -> bool:
         if not tenant_id or not document_type:
             return False
-        async with self._source() as connection:
+        async with self._source(tenant_id) as connection:
             return bool(await connection.fetchval(_ANY_ACTIVE, tenant_id, document_type))
 
     async def entry_for(
@@ -241,24 +419,154 @@ class PostgresLegalBasisRegistry:
     ) -> LegalBasisEntry | None:
         if not tenant_id or not document_type or not basis_ref:
             return None
-        async with self._source() as connection:
+        async with self._source(tenant_id) as connection:
             row = await connection.fetchrow(_ENTRY_BY_REF, tenant_id, document_type, basis_ref)
         if row is None:
             return None
         # Not filtered on withdrawn_at here on purpose: `resolve_basis` distinguishes
         # `basis_withdrawn` from `basis_not_registered`, and collapsing them would tell an
         # uploader the same thing for two situations an operator has to tell apart.
-        return LegalBasisEntry(
+        return _entry_from_row(tenant_id, row)
+
+    async def entry_for_admin(
+        self,
+        *,
+        tenant_id: str,
+        document_type: str,
+        basis_ref: str,
+        actor_external_subject: str | None,
+    ) -> LegalBasisEntry | None:
+        if not tenant_id or not actor_external_subject:
+            return None
+        async with self._source(tenant_id) as connection:
+            row = await connection.fetchrow(
+                _ENTRY_FOR_ACTIVE_ADMIN,
+                tenant_id,
+                document_type,
+                basis_ref,
+                actor_external_subject,
+            )
+        return _entry_from_row(tenant_id, row) if row is not None else None
+
+    async def register_entry(
+        self,
+        *,
+        tenant_id: str,
+        document_type: str,
+        basis_ref: str,
+        basis: Art6Basis,
+        purposes: frozenset[Purpose],
+        consent_proof_ref: str | None,
+        art14_notice_ref: str | None,
+        actor_external_subject: str | None,
+    ) -> LegalBasisEntry:
+        _assert_basis_ids(document_type, basis_ref)
+        if not tenant_id or not actor_external_subject:
+            raise NotFound("tenant administrator is not available")
+        async with self._source(tenant_id) as connection:
+            row = await connection.fetchrow(
+                _REGISTER,
+                tenant_id,
+                document_type,
+                basis_ref,
+                basis.value,
+                [purpose.value for purpose in sorted(purposes, key=lambda item: item.value)],
+                consent_proof_ref,
+                actor_external_subject,
+                art14_notice_ref,
+            )
+            if row is None:
+                row = await connection.fetchrow(
+                    _ENTRY_FOR_ACTIVE_ADMIN,
+                    tenant_id,
+                    document_type,
+                    basis_ref,
+                    actor_external_subject,
+                )
+        if row is None:
+            raise NotFound("tenant administrator or legal basis is not available")
+        existing = _entry_from_row(tenant_id, row)
+        requested = LegalBasisEntry(
             tenant_id=tenant_id,
-            document_type=str(row["document_type"]),
-            basis_ref=str(row["basis_ref"]),
-            basis=Art6Basis(str(row["basis"])),
-            purposes=frozenset(Purpose(p) for p in (row["purposes"] or ())),
-            registered_at=row["registered_at"],
-            consent_proof_ref=row["consent_proof_ref"],
-            withdrawn_at=row["withdrawn_at"],
-            art14_notice_ref=row["art14_notice_ref"],
+            document_type=document_type,
+            basis_ref=basis_ref,
+            basis=basis,
+            purposes=purposes,
+            registered_at=existing.registered_at,
+            consent_proof_ref=consent_proof_ref,
+            art14_notice_ref=art14_notice_ref,
         )
+        if not _same_registration(existing, requested):
+            raise Conflict("a different legal basis already uses this reference")
+        return existing
+
+    async def withdraw_entry(
+        self,
+        *,
+        tenant_id: str,
+        document_type: str,
+        basis_ref: str,
+        actor_external_subject: str | None,
+    ) -> LegalBasisEntry:
+        _assert_basis_ids(document_type, basis_ref)
+        if not tenant_id or not actor_external_subject:
+            raise NotFound("tenant administrator is not available")
+        async with self._source(tenant_id) as connection:
+            row = await connection.fetchrow(
+                _WITHDRAW, tenant_id, document_type, basis_ref, actor_external_subject
+            )
+        if row is None:
+            raise NotFound("no such registered legal basis")
+        return _entry_from_row(tenant_id, row)
+
+
+def _entry_from_row(tenant_id: str, row: Any) -> LegalBasisEntry:
+    if str(row["tenant_id"]) != tenant_id:
+        raise TenantIsolationError(
+            "legal-basis registry returned an entry outside the tenant scope",
+            tenant_id=tenant_id,
+            reason_code="cross_tenant_result",
+        )
+    return LegalBasisEntry(
+        tenant_id=str(row["tenant_id"]),
+        document_type=str(row["document_type"]),
+        basis_ref=str(row["basis_ref"]),
+        basis=Art6Basis(str(row["basis"])),
+        purposes=frozenset(Purpose(p) for p in (row["purposes"] or ())),
+        registered_at=row["registered_at"],
+        consent_proof_ref=row["consent_proof_ref"],
+        withdrawn_at=row["withdrawn_at"],
+        art14_notice_ref=row["art14_notice_ref"],
+    )
+
+
+def _same_registration(left: LegalBasisEntry, right: LegalBasisEntry) -> bool:
+    return (
+        left.tenant_id == right.tenant_id
+        and left.document_type == right.document_type
+        and left.basis_ref == right.basis_ref
+        and left.basis is right.basis
+        and left.purposes == right.purposes
+        and left.consent_proof_ref == right.consent_proof_ref
+        and left.art14_notice_ref == right.art14_notice_ref
+    )
+
+
+def _assert_basis_ids(document_type: str, basis_ref: str) -> None:
+    if (
+        not document_type
+        or not document_type.isascii()
+        or not all(char.islower() or char.isdigit() or char == "_" for char in document_type)
+        or len(document_type) > 64
+    ):
+        raise ValidationFailed("document type is not a code", field="document_type")
+    if (
+        not basis_ref
+        or len(basis_ref) > 64
+        or not basis_ref.isascii()
+        or not all(char.isalnum() or char in "_-" for char in basis_ref)
+    ):
+        raise ValidationFailed("basis reference is not an opaque identifier", field="basis_ref")
 
 
 class CorpusDocumentTypePort(Protocol):

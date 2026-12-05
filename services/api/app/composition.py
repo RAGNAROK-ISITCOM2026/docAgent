@@ -32,7 +32,8 @@ refusal and the refusal still fires for the rest.
 | `run_documents` | **real** under `sql_repositories` — registered only there; absent is safe, partial is not |
 | `acl_version_registry` store | **real** under `sql_repositories` — `acl_versions` |
 | `run_repository`, `report_repository`, `run_command_repository` | provisional — `runs` has no review column; no table |
-| `rights_repository`, `legal_basis_registry` | provisional — owned by `privacy` |
+| `rights_repository` | provisional — owned by `privacy` |
+| `legal_basis_registry` | **real** — PostgreSQL `legal_basis_per_document_type` |
 | `run_access_provider` | **real** — `runs -> jobs -> documents` x `document_acl` |
 | `corpus_document_types` | **real** — `corpus_document_types`, every query tenant-bound |
 | `model_registry`, `provider_repository`, `artifact_store` | provisional — catalogue is a file; no table; no sink |
@@ -3300,11 +3301,17 @@ async def wire(app: Any, settings: Settings) -> None:
     # `resolve_basis` still applies. What is new is only that a tenant can now record a basis and
     # have it honoured, and that a withdrawal takes effect immediately, because the adapter reads
     # per upload instead of holding a snapshot.
-    wiring.register("legal_basis_registry", PostgresLegalBasisRegistry(pool.acquire))
+    wiring.register(
+        "legal_basis_registry",
+        PostgresLegalBasisRegistry(lambda tenant_id: _tenant_scope(pool, tenant_id)),
+    )
     # REAL as of B's `0008_acl_and_corpus`: `corpus_document_types` exists and
     # `CorpusDocumentTypeRepository` binds `tenant_id` in every statement with RLS beneath it.
-    # `pool.acquire` is the `ConnectionSource` — the pool stays here, in the composition root.
-    wiring.register("corpus_document_types", CorpusDocumentTypeRepository(pool.acquire))
+    # `_tenant_scope` sets the transaction-local RLS context — the pool stays here, in the root.
+    wiring.register(
+        "corpus_document_types",
+        CorpusDocumentTypeRepository(lambda tenant_id: _tenant_scope(pool, tenant_id)),
+    )
     # `agui_event_journal`, NOT `run_events`: the latter is the OCR worker's journal and the api
     # role holds SELECT only on it. The sequence moves from a process-wide counter to a per-run
     # one the database assigns, so two replicas cannot mint the same number for one run.

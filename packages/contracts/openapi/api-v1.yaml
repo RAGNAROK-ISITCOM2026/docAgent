@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: DocAgent API
-  version: 1.2.0
+  version: 1.3.0
   description: |
     The only DocAgent HTTP surface. Served behind `edge-auth`; this service is never
     reachable from the internet directly.
@@ -323,6 +323,53 @@ paths:
       summary: List rights requests and their per-store progress
       responses:
         "200": { description: Requests, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/RightsRequestState" } } } } }
+
+  /privacy/legal-basis/{document_type}/{basis_ref}:
+    parameters:
+      - name: document_type
+        in: path
+        required: true
+        schema: { type: string, pattern: "^[a-z0-9_]{1,64}$" }
+      - name: basis_ref
+        in: path
+        required: true
+        schema: { type: string, pattern: "^[A-Za-z0-9_-]{1,64}$" }
+    get:
+      tags: [privacy]
+      summary: Read one tenant legal-basis register entry
+      description: |
+        `tenant_admin` only. Reads the tenant-scoped entry, including withdrawn entries; the
+        caller's legal decision is shown as recorded and is not validated by this API.
+      responses:
+        "200": { description: The recorded entry, content: { application/json: { schema: { $ref: "#/components/schemas/LegalBasisEntry" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [privacy]
+      summary: Record an immutable tenant legal-basis decision
+      description: |
+        `tenant_admin` only. An exact repeat is idempotent. A different decision cannot overwrite
+        the same reference; use a new reference. This records a tenant decision but does not
+        establish that the decision is legally valid.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/LegalBasisRegistration" } } }
+      responses:
+        "200": { description: Recorded (or the matching existing entry), content: { application/json: { schema: { $ref: "#/components/schemas/LegalBasisEntry" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [privacy]
+      summary: Withdraw a legal-basis entry
+      description: |
+        `tenant_admin` only. Sets `withdrawn_at` once and never deletes or reactivates the entry.
+        The upload gate reads the register on every request, so withdrawal blocks new processing
+        immediately.
+      responses:
+        "200": { description: The withdrawn entry, content: { application/json: { schema: { $ref: "#/components/schemas/LegalBasisEntry" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
 
   /privacy/rights-requests/{request_id}:
     parameters: [ { name: request_id, in: path, required: true, schema: { $ref: "#/components/schemas/ResourceId" } } ]
@@ -675,6 +722,46 @@ components:
       required: [items]
       properties:
         items: { type: array, items: { $ref: "#/components/schemas/CorpusMapping" } }
+
+    LegalBasis:
+      type: string
+      enum: [consent, contract, legal_obligation, vital_interests, public_task, legitimate_interests]
+
+    LegalBasisPurpose:
+      type: string
+      enum: [analysis, search, correction, export]
+
+    LegalBasisRegistration:
+      type: object
+      additionalProperties: false
+      required: [basis, purposes]
+      properties:
+        basis: { $ref: "#/components/schemas/LegalBasis" }
+        purposes:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items: { $ref: "#/components/schemas/LegalBasisPurpose" }
+        consent_proof_ref: { type: [string, "null"], maxLength: 64, pattern: "^[A-Za-z0-9_-]{1,64}$" }
+        art14_notice_ref: { type: [string, "null"], maxLength: 64, pattern: "^[A-Za-z0-9_-]{1,64}$" }
+
+    LegalBasisEntry:
+      type: object
+      additionalProperties: false
+      required: [document_type, basis_ref, basis, purposes, registered_at, consent_proof_ref, art14_notice_ref, withdrawn_at]
+      properties:
+        document_type: { type: string, pattern: "^[a-z0-9_]{1,64}$" }
+        basis_ref: { type: string, pattern: "^[A-Za-z0-9_-]{1,64}$" }
+        basis: { $ref: "#/components/schemas/LegalBasis" }
+        purposes:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items: { $ref: "#/components/schemas/LegalBasisPurpose" }
+        registered_at: { type: string, format: date-time }
+        consent_proof_ref: { type: [string, "null"], maxLength: 64, pattern: "^[A-Za-z0-9_-]{1,64}$" }
+        art14_notice_ref: { type: [string, "null"], maxLength: 64, pattern: "^[A-Za-z0-9_-]{1,64}$" }
+        withdrawn_at: { type: [string, "null"], format: date-time }
 
     JobRequest:
       type: object

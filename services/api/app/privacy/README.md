@@ -115,18 +115,21 @@ them so their absence is a reported fact rather than a silent pass.
 - `POST /api/v1/privacy/requests/{access|erasure|rectification|restriction|objection}`.
 - `GET /api/v1/privacy/requests/{request_id}` — status, deadline, decision, proof.
 - `GET/PUT /api/v1/privacy/retention` (no unlimited value accepted) and
-  `GET/PUT /api/v1/privacy/legal-basis` (basis + purpose per document type).
+  `GET/PUT/DELETE /api/v1/privacy/legal-basis/{document_type}/{basis_ref}` (tenant-admin
+  registration, readback and monotonic withdrawal; records the tenant's decision, not its legal
+  validity).
 - In-process gates: `assert_basis_present(document_type)`,
   `allowed_providers(sensitivity, tenant_id)`, `is_frozen(document_id)`.
 
 **Outbound**
-- PostgreSQL: `privacy_requests`, `legal_bases`, `retention_policies`, `erasure_steps`,
+- PostgreSQL: `rights_requests`, `legal_basis_per_document_type`, `retention_policies`, `erasure_steps`,
   `breach_register`, `subprocessors`, `dpia_screenings`, `consent_records`. Links are short-lived.
 - RabbitMQ: `docagent.privacy.erasure.v1`, `docagent.privacy.export.v1` (references only).
 - VersityGW: subject-access archives under `{tenant_id}/privacy/{request_id}/`.
 
-**Events** — `privacy.request.opened`, `privacy.access.blocked`, `privacy.erasure.step.completed`,
-`privacy.erasure.step.failed`, `privacy.erasure.completed`, `privacy.breach.opened`.
+**Events** — `privacy.request.opened`, `privacy.access.blocked`, `privacy.legal_basis.registered`,
+`privacy.legal_basis.withdrawn`, `privacy.erasure.step.completed`, `privacy.erasure.step.failed`,
+`privacy.erasure.completed`, `privacy.breach.opened`.
 
 ### Retention table (proposed durations, tenant-adjustable, never unlimited)
 
@@ -183,6 +186,23 @@ them so their absence is a reported fact rather than a silent pass.
 > deadline is now trackable for all six kinds); the legal-basis gate is no longer
 > `bool(legal_basis_ref)`; and `AclRecord.access_blocked` / `.frozen` now have a setter, so
 > `../policy/acl.py` steps 3a and 3b are reachable.
+>
+> ### Legal-basis configuration — implemented in source; host deployment not verified
+>
+> `GET`, `PUT` and `DELETE /api/v1/privacy/legal-basis/{document_type}/{basis_ref}` are
+> tenant-admin only (`ACL_ADMIN`). The API and PostgreSQL adapter resolve the active
+> tenant-admin membership in the same tenant-scoped SQL statement as each read or write.
+> Registrations are immutable and idempotent for an exact repeat; a conflicting repeat is
+> refused, and a withdrawn reference cannot be reactivated. Withdrawal is a timestamp update,
+> never a delete, and the upload gate reads the register on every upload.
+>
+> Evidence: `tests/unit/test_postgres_legal_basis_registry.py` exercises SQL scoping and
+> registration/withdrawal semantics with a fake connection;
+> `tests/transport/test_privacy_legal_basis_routes.py` exercises authorization, cross-tenant
+> refusal, immutable writes, consent proof validation and the upload gate after withdrawal.
+> These are code-level tests, **not** evidence that the migration or API is deployed against the
+> live database. The endpoint records a tenant decision; it does not supply legal advice, verify
+> the specific purpose or balancing test, or constitute tenant/DPO/operator sign-off.
 >
 > ### Store adapters — written this wave, not yet wired into a deployment
 >

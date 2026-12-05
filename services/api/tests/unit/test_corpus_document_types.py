@@ -32,6 +32,7 @@ class FakeConnection:
         self.rows = rows or {}
         self.actor_available = actor_available
         self.calls: list[tuple[str, tuple[object, ...]]] = []
+        self.scoped_tenants: list[str] = []
 
     async def fetchval(self, query: str, *args: object) -> object:
         self.calls.append((query, args))
@@ -78,7 +79,8 @@ class FakeConnection:
 
 def repo(connection: FakeConnection) -> CorpusDocumentTypeRepository:
     @asynccontextmanager
-    async def source():  # type: ignore[no-untyped-def]
+    async def source(tenant_id: str):  # type: ignore[no-untyped-def]
+        connection.scoped_tenants.append(tenant_id)
         yield connection
 
     return CorpusDocumentTypeRepository(source)
@@ -120,6 +122,7 @@ def test_the_tenant_is_bound_in_the_statement_not_filtered_afterwards() -> None:
     query, args = connection.calls[0]
     assert "tenant_id = $1" in query
     assert args[0] == "tenant-a"
+    assert connection.scoped_tenants == ["tenant-a"]
 
 
 def test_another_tenants_corpus_does_not_resolve() -> None:

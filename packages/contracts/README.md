@@ -106,12 +106,14 @@ schemas/*.json + openapi/api-v1.yaml     # hand-written, reviewed, versioned
 ## 4. Implementation plan
 
 ### P0
-- [x] Create `VERSION` (now `1.2.0`) and the compatibility rules in this README's section 5.
+- [x] Create `VERSION` (now `1.3.0`) and the compatibility rules in this README's section 5.
 - [x] Write `schemas/common/identity.json`, `error.json`, `provenance.json`.
 - [x] Write `document-ir.json` with page, block, heading path, table, language and coordinates, plus
       the `needs_review` page state for doubtful OCR.
 - [x] Write `queues/ocr.jobs.json`, `export.jobs.json`, `privacy.erasure.json` — references only.
 - [x] Write `openapi/api-v1.yaml` for upload, document read, run creation, SSE events and export.
+- [x] Add tenant-admin legal-basis register read, immutable registration and withdrawal operations;
+      see [`../../docs/contracts/review-notes/0003-tenant-legal-basis-admin.md`](../../docs/contracts/review-notes/0003-tenant-legal-basis-admin.md).
 - [x] Write `schemas/agui-event.json` for the P0 lifecycle events.
 - [x] Add `scripts/generate` and `scripts/check-drift`; wire the drift check into CI as a blocking job.
       `scripts/contracts-generate.sh --check` stages and diffs without writing; the

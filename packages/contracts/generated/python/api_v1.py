@@ -335,6 +335,50 @@ class CorpusMappingPage(BaseModel):
     items: list[CorpusMapping]
 
 
+class LegalBasis(StrEnum):
+    consent = "consent"
+    contract = "contract"
+    legal_obligation = "legal_obligation"
+    vital_interests = "vital_interests"
+    public_task = "public_task"
+    legitimate_interests = "legitimate_interests"
+
+
+class LegalBasisPurpose(StrEnum):
+    analysis = "analysis"
+    search = "search"
+    correction = "correction"
+    export = "export"
+
+
+class LegalBasisRegistration(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    basis: LegalBasis
+    purposes: list[LegalBasisPurpose] = Field(..., min_length=1)
+    consent_proof_ref: (
+        constr(pattern=r"^[A-Za-z0-9_-]{1,64}$", max_length=64) | None
+    ) = None
+    art14_notice_ref: constr(pattern=r"^[A-Za-z0-9_-]{1,64}$", max_length=64) | None = (
+        None
+    )
+
+
+class LegalBasisEntry(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    document_type: constr(pattern=r"^[a-z0-9_]{1,64}$")
+    basis_ref: constr(pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    basis: LegalBasis
+    purposes: list[LegalBasisPurpose] = Field(..., min_length=1)
+    registered_at: AwareDatetime
+    consent_proof_ref: constr(pattern=r"^[A-Za-z0-9_-]{1,64}$", max_length=64) | None
+    art14_notice_ref: constr(pattern=r"^[A-Za-z0-9_-]{1,64}$", max_length=64) | None
+    withdrawn_at: AwareDatetime | None
+
+
 class Kind(StrEnum):
     agent = "agent"
 

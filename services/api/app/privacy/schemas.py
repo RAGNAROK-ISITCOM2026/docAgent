@@ -10,7 +10,9 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+
+from .legal_basis import Art6Basis, LegalBasisEntry, Purpose
 
 Identifier = Annotated[
     str, StringConstraints(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_.:-]+$")
@@ -94,7 +96,58 @@ class RightsRequestState(_Model):
     deadline_at: datetime | None = None
 
 
+class LegalBasisRegistration(_Model):
+    basis: Art6Basis
+    purposes: tuple[Purpose, ...] = Field(min_length=1, max_length=4)
+    consent_proof_ref: (
+        Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")]
+        | None
+    ) = None
+    art14_notice_ref: (
+        Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")]
+        | None
+    ) = None
+
+    @model_validator(mode="after")
+    def _valid_purposes_and_consent(self) -> LegalBasisRegistration:
+        if len(set(self.purposes)) != len(self.purposes):
+            raise ValueError("purposes must be unique")
+        if self.basis is Art6Basis.CONSENT and not self.consent_proof_ref:
+            raise ValueError("consent requires a proof reference")
+        return self
+
+
+class LegalBasisRecord(_Model):
+    document_type: Annotated[
+        str, StringConstraints(min_length=1, max_length=64, pattern=r"^[a-z0-9_]+$")
+    ]
+    basis_ref: Annotated[
+        str, StringConstraints(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    ]
+    basis: Art6Basis
+    purposes: tuple[Purpose, ...] = Field(min_length=1, max_length=4)
+    registered_at: datetime
+    consent_proof_ref: str | None = None
+    art14_notice_ref: str | None = None
+    withdrawn_at: datetime | None = None
+
+    @classmethod
+    def from_entry(cls, entry: LegalBasisEntry) -> LegalBasisRecord:
+        return cls(
+            document_type=entry.document_type,
+            basis_ref=entry.basis_ref,
+            basis=entry.basis,
+            purposes=tuple(sorted(entry.purposes, key=lambda purpose: purpose.value)),
+            registered_at=entry.registered_at,
+            consent_proof_ref=entry.consent_proof_ref,
+            art14_notice_ref=entry.art14_notice_ref,
+            withdrawn_at=entry.withdrawn_at,
+        )
+
+
 __all__ = [
+    "LegalBasisRecord",
+    "LegalBasisRegistration",
     "RequestState",
     "RightsKind",
     "RightsRequest",

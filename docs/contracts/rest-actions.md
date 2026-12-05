@@ -51,6 +51,7 @@ exists. Section 4 lists the actions with no operation, which is the part a regis
 | Create an export | Exporter, after validation | Artifact ref and short-lived, user-bound, revocable link | `export:create` (`editor`, `tenant_admin`) | `POST /exports` → `202` `Job` | `403`, `409` result not reviewed | yes |
 | Delete a document | `tenant_admin` or owner + Privacy Service | Erasure job ID, access blocked immediately, per-store status | `document:delete` (`tenant_admin` only) | **none** — reachable only as a rights request of `scope: document` | — | **partial** |
 | Handle a person's erasure request | `tenant_admin` + Privacy Service | Document search, human review, erasure, report | `privacy:request:open` | `POST /privacy/rights-requests` with `kind: erasure` → `202` | Stays `open` until every store reports done **with proof**; an unverifiable store keeps `access_blocked: true` | yes |
+| Configure the tenant legal-basis register | Tenant controller + Privacy Service | Immutable art. 6 basis and permitted-purpose codes for one document type/reference | `acl:admin` and role `tenant_admin` | `GET/PUT/DELETE /privacy/legal-basis/{document_type}/{basis_ref}` | `403` not tenant admin, `404` absent or out-of-tenant entry, `409` conflicting immutable registration; legal validity remains tenant sign-off | yes |
 | Delete an account / a tenant | user or `tenant_admin` / `platform_admin` + Privacy Service | Sessions revoked, data deleted or pseudonymised, report | — | **none** | — | **no** |
 | Export a person's data | user or `tenant_admin` + Privacy Service | JSON/CSV archive and files, temporary link | `privacy:request:open` | `POST /privacy/rights-requests` with `kind: portability` → `202`; **no artifact-delivery operation** | — | **partial** |
 | Rectify a value | `editor` permission + validation | New version; wrong value removed from use and from the index | `document:rectify` (`editor`, `tenant_admin`) — defined, never called | **none**; expressible only as `kind: rectification` | — | **partial** |
@@ -105,7 +106,7 @@ exists. Section 4 lists the actions with no operation, which is the part a regis
 | `WS /ws` | `../../services/api/app/realtime/ws_router.py` | `run:subscribe`, per run |
 
 **Permission actions with no operation:** `document:rectify`, `document:delete`, `qa:ask`,
-`quota:admin`, `acl:admin`, `audit:read`, `platform:operate`. Each is enforceable and unreachable.
+`quota:admin`, `audit:read`, `platform:operate`. Each is enforceable and unreachable.
 
 ## 5. Related
 

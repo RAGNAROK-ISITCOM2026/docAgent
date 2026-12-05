@@ -181,6 +181,24 @@ PUBLIC_CALLS: tuple[Call, ...] = (
         "/api/v1/privacy/rights-requests/req-missing",
         {},
     ),
+    Call(
+        "GET",
+        "/api/v1/privacy/legal-basis/{document_type}/{basis_ref}",
+        "/api/v1/privacy/legal-basis/invoice/lb-missing",
+        {},
+    ),
+    Call(
+        "PUT",
+        "/api/v1/privacy/legal-basis/{document_type}/{basis_ref}",
+        "/api/v1/privacy/legal-basis/invoice/lb-transport",
+        {"json": {"basis": "contract", "purposes": ["analysis"]}},
+    ),
+    Call(
+        "DELETE",
+        "/api/v1/privacy/legal-basis/{document_type}/{basis_ref}",
+        "/api/v1/privacy/legal-basis/invoice/lb-missing",
+        {},
+    ),
     Call("GET", "/api/v1/admin/models", "/api/v1/admin/models", {}),
     # The two reads that make an activation legible. Without them the Admin page renders
     # "activation state not readable" and `/ai-disclosure` cannot name the active provider

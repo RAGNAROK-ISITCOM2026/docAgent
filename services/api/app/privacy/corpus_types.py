@@ -46,7 +46,7 @@ class Connection(Protocol):
 class ConnectionSource(Protocol):
     """Yields a connection. `async with source() as connection:` — the pool stays in the root."""
 
-    def __call__(self) -> Any: ...
+    def __call__(self, tenant_id: str) -> Any: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,7 +148,7 @@ class CorpusDocumentTypeRepository:
         if not CORPUS_ID_SHAPE.match(corpus_id or ""):
             # A malformed corpus id resolves to nothing rather than reaching the database.
             return None
-        async with self._source() as connection:
+        async with self._source(tenant_id) as connection:
             value = await connection.fetchval(_RESOLVE, tenant_id, corpus_id)
         return str(value) if value is not None else None
 
@@ -168,7 +168,7 @@ class CorpusDocumentTypeRepository:
         """
         _assert_corpus_id(corpus_id)
         _assert_document_type(document_type)
-        async with self._source() as connection:
+        async with self._source(tenant_id) as connection:
             existing = await connection.fetchval(_COUNT, tenant_id, corpus_id)
             if int(existing or 0) >= MAX_CORPORA_PER_TENANT:
                 raise ValidationFailed(
@@ -197,7 +197,7 @@ class CorpusDocumentTypeRepository:
     ) -> None:
         """Stop a corpus accepting uploads. The row survives as the record of what was configured."""
         _assert_corpus_id(corpus_id)
-        async with self._source() as connection:
+        async with self._source(tenant_id) as connection:
             result = await connection.fetchval(
                 _DEACTIVATE, tenant_id, corpus_id, actor_external_subject
             )
@@ -213,7 +213,7 @@ class CorpusDocumentTypeRepository:
     async def list_for_tenant(
         self, *, tenant_id: str, limit: int = MAX_CORPORA_PER_TENANT
     ) -> tuple[CorpusMapping, ...]:
-        async with self._source() as connection:
+        async with self._source(tenant_id) as connection:
             rows = await connection.fetch(_LIST, tenant_id, min(limit, MAX_CORPORA_PER_TENANT))
         return tuple(
             CorpusMapping(

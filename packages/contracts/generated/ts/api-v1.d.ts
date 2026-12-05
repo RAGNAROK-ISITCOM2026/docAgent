@@ -888,6 +888,119 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/privacy/legal-basis/{document_type}/{basis_ref}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                document_type: string;
+                basis_ref: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Read one tenant legal-basis register entry
+         * @description `tenant_admin` only. Reads the tenant-scoped entry, including withdrawn entries; the
+         *     caller's legal decision is shown as recorded and is not validated by this API.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    document_type: string;
+                    basis_ref: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The recorded entry */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["LegalBasisEntry"];
+                    };
+                };
+                403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+            };
+        };
+        /**
+         * Record an immutable tenant legal-basis decision
+         * @description `tenant_admin` only. An exact repeat is idempotent. A different decision cannot overwrite
+         *     the same reference; use a new reference. This records a tenant decision but does not
+         *     establish that the decision is legally valid.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    document_type: string;
+                    basis_ref: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["LegalBasisRegistration"];
+                };
+            };
+            responses: {
+                /** @description Recorded (or the matching existing entry) */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["LegalBasisEntry"];
+                    };
+                };
+                403: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+            };
+        };
+        post?: never;
+        /**
+         * Withdraw a legal-basis entry
+         * @description `tenant_admin` only. Sets `withdrawn_at` once and never deletes or reactivates the entry.
+         *     The upload gate reads the register on every request, so withdrawal blocks new processing
+         *     immediately.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    document_type: string;
+                    basis_ref: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The withdrawn entry */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["LegalBasisEntry"];
+                    };
+                };
+                403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/privacy/rights-requests/{request_id}": {
         parameters: {
             query?: never;
@@ -1374,6 +1487,28 @@ export interface components {
         };
         CorpusMappingPage: {
             items: components["schemas"]["CorpusMapping"][];
+        };
+        /** @enum {string} */
+        LegalBasis: "consent" | "contract" | "legal_obligation" | "vital_interests" | "public_task" | "legitimate_interests";
+        /** @enum {string} */
+        LegalBasisPurpose: "analysis" | "search" | "correction" | "export";
+        LegalBasisRegistration: {
+            basis: components["schemas"]["LegalBasis"];
+            purposes: components["schemas"]["LegalBasisPurpose"][];
+            consent_proof_ref?: string | null;
+            art14_notice_ref?: string | null;
+        };
+        LegalBasisEntry: {
+            document_type: string;
+            basis_ref: string;
+            basis: components["schemas"]["LegalBasis"];
+            purposes: components["schemas"]["LegalBasisPurpose"][];
+            /** Format: date-time */
+            registered_at: string;
+            consent_proof_ref: string | null;
+            art14_notice_ref: string | null;
+            /** Format: date-time */
+            withdrawn_at: string | null;
         };
         /**
          * @description Only an **agent** run is created here. The other three job kinds exist, and `Job.kind`
