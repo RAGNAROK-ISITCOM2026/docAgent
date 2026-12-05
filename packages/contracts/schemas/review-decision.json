@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docagent.local/schemas/review-decision.json",
+  "title": "Human review decision",
+  "description": "A person’s decision on a run. Authorization is re-checked when the decision is submitted. The optional note is stored with the review record and must never be logged.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "decision": {
+      "type": "string",
+      "enum": ["approve", "reject", "request_changes"]
+    },
+    "reason_key": {
+      "type": "string",
+      "pattern": "^[a-z0-9.]+$",
+      "maxLength": 128,
+      "description": "An i18n catalogue key, never free text."
+    },
+    "note": {
+      "type": ["string", "null"],
+      "maxLength": 1000,
+      "description": "Optional reviewer note. Stored, never logged."
+    }
+  },
+  "required": ["decision", "reason_key"]
+}
