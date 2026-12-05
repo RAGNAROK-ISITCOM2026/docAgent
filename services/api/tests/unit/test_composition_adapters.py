@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,6 +15,7 @@ from docagent_shared import Sensitivity
 from factories import make_context
 
 from app.composition import (
+    AmqpPublisher,
     InMemoryDocumentRepository,
     RedisUsageCounter,
     _Wiring,
@@ -25,6 +27,7 @@ from app.documents.schemas import Document, DocumentState
 from app.documents.service import DocumentRow, NewDocument
 from app.documents.versions import VersionRecord
 from app.errors import EndpointRefused, InternalError
+from app.jobs.routing import ROUTES
 from app.llm.endpoints import validate_endpoint
 from app.policy.acl import AclRecord, ResourceState
 from app.policy.usage import UsageUnavailable
@@ -78,6 +81,63 @@ def test_a_development_environment_may_run_the_provisional_adapters() -> None:
     wiring = _Wiring(_app())
     wiring.register("document_repository", object(), provisional=True)
     wiring.refuse_if_provisional(load_settings(BASE_ENV))
+
+
+def test_amqp_publisher_declares_every_durable_route(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The first readiness probe must not depend on a worker having created its queue."""
+    topic = object()
+    monkeypatch.setitem(
+        sys.modules,
+        "aio_pika",
+        SimpleNamespace(ExchangeType=SimpleNamespace(TOPIC=topic)),
+    )
+    exchanges: list[tuple[str, object, bool]] = []
+    queues: list[tuple[str, bool]] = []
+    bindings: list[tuple[str, str, str]] = []
+
+    class FakeExchange:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+    class FakeQueue:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        async def bind(self, exchange: FakeExchange, *, routing_key: str) -> None:
+            bindings.append((self.name, exchange.name, routing_key))
+
+    class FakeChannel:
+        closed = False
+
+        async def declare_exchange(
+            self, name: str, exchange_type: object, *, durable: bool
+        ) -> FakeExchange:
+            exchanges.append((name, exchange_type, durable))
+            return FakeExchange(name)
+
+        async def declare_queue(self, name: str, *, durable: bool) -> FakeQueue:
+            queues.append((name, durable))
+            return FakeQueue(name)
+
+        async def close(self) -> None:
+            self.closed = True
+
+    channel = FakeChannel()
+
+    async def fake_channel(_publisher: AmqpPublisher) -> FakeChannel:
+        return channel
+
+    monkeypatch.setattr(AmqpPublisher, "_channel", fake_channel)
+    publisher = AmqpPublisher("amqp://unused")
+    asyncio.run(publisher.ensure_topology())
+
+    routes = tuple(ROUTES.values())
+    assert exchanges == [(route.exchange, topic, True) for route in routes]
+    assert queues == [(route.routing_key, True) for route in routes]
+    assert bindings == [
+        (route.routing_key, route.exchange, route.routing_key) for route in routes
+    ]
+    assert channel.closed
 
 
 def test_no_catalogue_means_no_model_is_offered() -> None:

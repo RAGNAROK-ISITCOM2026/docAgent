@@ -67,8 +67,9 @@ adapter — so `create_app()` builds, the OpenAPI document generates and the who
 with none of them installed, while `wire()` fails closed with `missing_driver` if a deployment
 forgets them.
 
-**Outbound** — PostgreSQL and Redis through `core` clients, RabbitMQ through `jobs`, object storage
-and domain types through `../../shared/`.
+**Outbound** — PostgreSQL and Redis through `core` clients, RabbitMQ through `jobs` (durable routes
+are declared from `jobs.routing.ROUTES` before readiness), object storage and domain types through
+`../../shared/`.
 
 ## 4. Implementation plan
 

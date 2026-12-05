@@ -586,8 +586,8 @@ services:
 
   # ---------------------------------------------------------------------------------------------
   # rabbitmq — durable job queue carrying REFERENCES ONLY, never document content.
-  # Memory high-watermark set here; queue-length limits, TTL and DLQ are declared idempotently by
-  # api at startup from RABBITMQ_MAX_QUEUE_LENGTH / RABBITMQ_MESSAGE_TTL_MS / RABBITMQ_DLQ_SUFFIX.
+  # Memory high-watermark set here; the API declares durable exchanges, queues and bindings
+  # before its readiness probe runs.
   # ---------------------------------------------------------------------------------------------
   rabbitmq:
     <<: *hardening

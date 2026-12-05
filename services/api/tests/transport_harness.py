@@ -60,6 +60,10 @@ class FakePublisher:
 
     def __init__(self) -> None:
         self.published: list[tuple[str, str, dict[str, Any], dict[str, str]]] = []
+        self.topology_ready = False
+
+    async def ensure_topology(self) -> None:
+        self.topology_ready = True
 
     async def publish(
         self, exchange: str, routing_key: str, payload: dict[str, Any], headers: dict[str, str]

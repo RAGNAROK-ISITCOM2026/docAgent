@@ -165,6 +165,11 @@ Schemas live in `packages/contracts/`.
 > cannot conjure the queue it measures), and `core.deps.get_queue_depth` turns a probe failure
 > into a depth over the threshold: an unobservable broker refuses new work.
 >
+> **The API provisions broker topology before readiness.** It declares the durable exchanges,
+> queues and bindings from `jobs.routing.ROUTES` during startup. This avoids a first-deploy cycle:
+> workers wait for the API to become healthy, while the API's passive readiness probe requires the
+> OCR queue to exist.
+>
 > **The quota counts.** Both routes passed `used=0`, so `consume_quota` compared 0 against the
 > limit and no per-period quota could trip. `POST /jobs` and `POST /exports` now call
 > `../policy.consume_usage_quota`, which reserves atomically against a Redis counter and raises

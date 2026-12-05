@@ -85,6 +85,12 @@ def test_readyz_reports_every_probe_by_name(client: TestClient) -> None:
         assert isinstance(probe["duration_ms"], int)
 
 
+def test_broker_topology_is_declared_before_readiness(client: TestClient) -> None:
+    """A fresh broker has no worker-created queues yet when the API starts."""
+    assert client.app.state.publisher.topology_ready is True
+    assert client.get("/readyz").status_code == 200
+
+
 def test_readyz_is_503_when_a_probe_fails() -> None:
     """Unready, not unhealthy: the instance stops receiving traffic and is not restarted."""
     app = build_app()

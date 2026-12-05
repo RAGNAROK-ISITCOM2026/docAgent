@@ -21,7 +21,7 @@ refusal and the refusal still fires for the rest.
 | adapter | state |
 | --- | --- |
 | `tenant_memberships` | **real** — `memberships` x `users` |
-| `publisher` | **real** — aio-pika, publisher confirms, persistent, bounded retry |
+| `publisher` | **real** — aio-pika, declares durable topology at startup, confirmed persistent publishes |
 | `queue_depth_probe` | **real** — passive queue declare, read per request |
 | `fanout` | **real** — Redis pub/sub, best effort by contract |
 | `usage_counter` | **real** — Redis, atomic `INCRBY` + `EXPIRE NX`, window in the key |
@@ -132,7 +132,7 @@ from .documents.versions import HASH_PREFIX as _HASH_PREFIX
 from .documents.versions import VersionRecord
 from .errors import Conflict, InternalError, NotFound, ValidationFailed
 from .jobs.idempotency import IdempotencyRecord
-from .jobs.routing import JobKind, JobState
+from .jobs.routing import ROUTES, JobKind, JobState
 from .jobs.schemas import Analysis, Finding, Job, Report, ReportVersion, Run, RunState
 from .jobs.service import JobRecord
 from .llm.modes import Activation
@@ -387,6 +387,21 @@ class AmqpPublisher:
             if self._connection is None or self._connection.is_closed:
                 self._connection = await aio_pika.connect_robust(self._url)
         return await self._connection.channel(publisher_confirms=True)
+
+    async def ensure_topology(self) -> None:
+        """Declare every durable route before readiness can pass on a fresh broker."""
+        import aio_pika
+
+        channel = await self._channel()
+        try:
+            for route in ROUTES.values():
+                exchange = await channel.declare_exchange(
+                    route.exchange, aio_pika.ExchangeType.TOPIC, durable=True
+                )
+                queue = await channel.declare_queue(route.routing_key, durable=True)
+                await queue.bind(exchange, routing_key=route.routing_key)
+        finally:
+            await channel.close()
 
     async def publish(
         self, exchange: str, routing_key: str, payload: dict[str, Any], headers: dict[str, str]
@@ -3354,6 +3369,9 @@ async def wire(app: Any, settings: Settings) -> None:
     )
 
     wiring.refuse_if_provisional(settings)
+    # Workers wait for this service to become healthy. Provision the queues they consume before
+    # /readyz's passive back-pressure probe checks the OCR queue.
+    await publisher.ensure_topology()
 
     async def database_probe() -> None:
         await pool.fetchval("SELECT 1")

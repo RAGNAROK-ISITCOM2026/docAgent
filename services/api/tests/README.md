@@ -23,7 +23,8 @@ it accepts — which is how `POST /jobs` came to answer 500 for three of its fou
 - `security/` — inter-tenant leaks, 404-not-403, header spoofing, log allowlist, SSRF corpus.
 - `transport/` — `create_app`, middleware order, identity at the boundary, every mounted route,
   the three exception handlers, `/healthz` and `/readyz`, `Idempotency-Key`, the `/internal/v1`
-  trust boundary, and the WebSocket and SSE streams.
+  trust boundary, RabbitMQ topology provisioning before readiness, and the WebSocket and SSE
+  streams.
 - `contracts/` — every hand-written model against its generated counterpart: field names, the
   required set and enum value sets, with a total classification of what is not compared.
 - The fixtures in `conftest.py` that build a `RequestContext` and an `AclRecord`, and

@@ -1,19 +1,8 @@
 #!/usr/bin/env bash
 # Declare the RabbitMQ topology the API publishes into. IDEMPOTENT; declares only.
 #
-# WHY THIS EXISTS
-# ---------------
-# Nothing declared it. `services/api/app/composition.py:AmqpQueueDepth` reads the back-pressure
-# depth with a PASSIVE queue declare, deliberately - "so the probe cannot conjure the queue it is
-# measuring and a missing queue is an error rather than a reassuring zero". That is correct, and
-# it means some other step has to create the queue. No step did: the vhost had zero queues, so
-# the api's /readyz answered
-#   {"ready":false,"probes":[{"name":"database","ok":true},{"name":"broker","ok":false,
-#    "error_code":"unavailable"}]}
-# and the container sat permanently unhealthy behind a working login. Normally the consumer
-# declares its own queue, but neither worker can start today (worker-ocr has no OCRia artefact,
-# worker-agent refuses on the P2 retrieval stack), so the topology had no owner at all.
-#
+# The API declares the topology before readiness; this remains an operator repair utility.
+# -----------------------------------------------------------------------------------------
 # THE SOURCE OF TRUTH IS `ROUTES`
 # -------------------------------
 # services/api/app/jobs/routing.py:ROUTES maps each JobKind to (exchange, routing_key). The table
@@ -21,8 +10,7 @@
 # the api's own back-pressure probe assumes when it passively declares `ocr.extract`.
 #
 # Keep this in step with ROUTES. A routing key with no bound queue means a published job is
-# dropped by the exchange with no error anywhere, which is the one failure mode worse than the
-# unhealthy container this replaced.
+# dropped by the exchange with no error anywhere, which this utility can diagnose or repair.
 set -Eeuo pipefail
 
 SCRIPT_NAME="$(basename "$0")"
