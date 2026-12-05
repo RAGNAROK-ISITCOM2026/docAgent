@@ -42,8 +42,6 @@ class Connection(Protocol):
 
     async def fetch(self, query: str, *args: Any) -> list[Any]: ...
 
-    async def execute(self, query: str, *args: Any) -> Any: ...
-
 
 class ConnectionSource(Protocol):
     """Yields a connection. `async with source() as connection:` — the pool stays in the root."""
@@ -75,24 +73,61 @@ _LIST = """
      LIMIT $2
 """
 
-_COUNT = "SELECT count(*) FROM corpus_document_types WHERE tenant_id = $1"
+_COUNT = """
+    SELECT count(*)
+      FROM corpus_document_types
+     WHERE tenant_id = $1
+       AND corpus_id <> $2
+"""
 
 _UPSERT = """
+    WITH actor AS (
+        SELECT u.user_id
+          FROM users AS u
+          JOIN memberships AS m
+            ON m.tenant_id = u.tenant_id
+           AND m.user_id = u.user_id
+         WHERE u.tenant_id = $1::uuid
+           AND u.external_subject = $4
+           AND u.status = 'active'
+           AND u.erased_at IS NULL
+           AND m.role = 'tenant_admin'
+           AND m.revoked_at IS NULL
+           AND (m.expires_at IS NULL OR m.expires_at > now())
+    )
     INSERT INTO corpus_document_types
                 (tenant_id, corpus_id, document_type, configured_by_user_id, active)
-         VALUES ($1, $2, $3, $4, true)
+         SELECT $1::uuid, $2, $3, actor.user_id, true
+           FROM actor
     ON CONFLICT (tenant_id, corpus_id)
       DO UPDATE SET document_type = EXCLUDED.document_type,
                     configured_by_user_id = EXCLUDED.configured_by_user_id,
                     configured_at = now(),
                     active = true
+    RETURNING corpus_id
 """
 
 _DEACTIVATE = """
-    UPDATE corpus_document_types
-       SET active = false, configured_at = now(), configured_by_user_id = $3
-     WHERE tenant_id = $1
-       AND corpus_id = $2
+    WITH actor AS (
+        SELECT u.user_id
+          FROM users AS u
+          JOIN memberships AS m
+            ON m.tenant_id = u.tenant_id
+           AND m.user_id = u.user_id
+         WHERE u.tenant_id = $1::uuid
+           AND u.external_subject = $3
+           AND u.status = 'active'
+           AND u.erased_at IS NULL
+           AND m.role = 'tenant_admin'
+           AND m.revoked_at IS NULL
+           AND (m.expires_at IS NULL OR m.expires_at > now())
+    )
+    UPDATE corpus_document_types AS c
+       SET active = false, configured_at = now(), configured_by_user_id = actor.user_id
+      FROM actor
+     WHERE c.tenant_id = $1::uuid
+       AND c.corpus_id = $2
+    RETURNING c.corpus_id
 """
 
 
@@ -118,24 +153,34 @@ class CorpusDocumentTypeRepository:
         return str(value) if value is not None else None
 
     async def configure(
-        self, *, tenant_id: str, corpus_id: str, document_type: str, actor_user_id: str | None
+        self,
+        *,
+        tenant_id: str,
+        corpus_id: str,
+        document_type: str,
+        actor_external_subject: str | None,
     ) -> CorpusMapping:
         """Map a corpus to a document type, or re-map it. Idempotent on (tenant, corpus).
 
+        The forwarded subject is resolved to the tenant's UUID user key in the same statement.
         Re-mapping is deliberately allowed and deliberately loud: it changes which legal basis
         governs a corpus, so it is logged as a security event with codes only.
         """
         _assert_corpus_id(corpus_id)
         _assert_document_type(document_type)
         async with self._source() as connection:
-            existing = await connection.fetchval(_COUNT, tenant_id)
+            existing = await connection.fetchval(_COUNT, tenant_id, corpus_id)
             if int(existing or 0) >= MAX_CORPORA_PER_TENANT:
                 raise ValidationFailed(
                     "tenant has too many configured corpora",
                     field="corpus_id",
                     limit=MAX_CORPORA_PER_TENANT,
                 )
-            await connection.execute(_UPSERT, tenant_id, corpus_id, document_type, actor_user_id)
+            configured = await connection.fetchval(
+                _UPSERT, tenant_id, corpus_id, document_type, actor_external_subject
+            )
+            if configured is None:
+                raise NotFound("tenant administrator is not available")
         _log.security(
             "privacy.corpus.document_type_configured",
             tenant_id=tenant_id,
@@ -148,13 +193,15 @@ class CorpusDocumentTypeRepository:
         )
 
     async def deactivate(
-        self, *, tenant_id: str, corpus_id: str, actor_user_id: str | None
+        self, *, tenant_id: str, corpus_id: str, actor_external_subject: str | None
     ) -> None:
         """Stop a corpus accepting uploads. The row survives as the record of what was configured."""
         _assert_corpus_id(corpus_id)
         async with self._source() as connection:
-            result = await connection.execute(_DEACTIVATE, tenant_id, corpus_id, actor_user_id)
-        if _rows_affected(result) == 0:
+            result = await connection.fetchval(
+                _DEACTIVATE, tenant_id, corpus_id, actor_external_subject
+            )
+        if result is None:
             raise NotFound("corpus is not configured for this tenant", corpus_id=corpus_id)
         _log.security(
             "privacy.corpus.document_type_deactivated",
@@ -188,14 +235,6 @@ def _assert_document_type(document_type: str) -> None:
     if not DOCUMENT_TYPE_SHAPE.match(document_type or ""):
         # The shape is what keeps a filename or a sentence out of this column.
         raise ValidationFailed("document type is not a code", field="document_type")
-
-
-def _rows_affected(result: Any) -> int:
-    """asyncpg returns a command tag like `UPDATE 1`; anything else counts as one row."""
-    if isinstance(result, str) and result.split():
-        tail = result.split()[-1]
-        return int(tail) if tail.isdigit() else 1
-    return 1 if result else 0
 
 
 __all__ = [

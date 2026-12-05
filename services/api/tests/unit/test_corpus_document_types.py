@@ -23,14 +23,34 @@ from app.privacy.service import corpus_legal_basis_present
 class FakeConnection:
     """Records every statement and the arguments bound to it."""
 
-    def __init__(self, rows: dict[tuple[str, str], tuple[str, bool]] | None = None) -> None:
+    def __init__(
+        self,
+        rows: dict[tuple[str, str], tuple[str, bool]] | None = None,
+        *,
+        actor_available: bool = True,
+    ) -> None:
         self.rows = rows or {}
+        self.actor_available = actor_available
         self.calls: list[tuple[str, tuple[object, ...]]] = []
 
     async def fetchval(self, query: str, *args: object) -> object:
         self.calls.append((query, args))
         if "count(*)" in query:
-            return sum(1 for (tenant, _) in self.rows if tenant == args[0])
+            return sum(
+                1 for (tenant, corpus_id) in self.rows if tenant == args[0] and corpus_id != args[1]
+            )
+        if "INSERT INTO corpus_document_types" in query:
+            if not self.actor_available:
+                return None
+            self.rows[(str(args[0]), str(args[1]))] = (str(args[2]), True)
+            return str(args[1])
+        if "UPDATE corpus_document_types AS c" in query:
+            key = (str(args[0]), str(args[1]))
+            if not self.actor_available or key not in self.rows:
+                return None
+            kind, _ = self.rows[key]
+            self.rows[key] = (kind, False)
+            return str(args[1])
         entry = self.rows.get((str(args[0]), str(args[1])))
         return entry[0] if entry and entry[1] else None
 
@@ -130,13 +150,47 @@ def test_configuring_a_corpus_makes_it_resolve() -> None:
             tenant_id="tenant-a",
             corpus_id="corpus-main",
             document_type="invoice",
-            actor_user_id="user-1",
+            actor_external_subject="subject-user-1",
         )
     )
     assert (
         run(repo(connection).document_type_for(tenant_id="tenant-a", corpus_id="corpus-main"))
         == "invoice"
     )
+
+
+def test_configuration_resolves_the_pseudonym_to_a_tenant_admin_user() -> None:
+    connection = FakeConnection()
+    run(
+        repo(connection).configure(
+            tenant_id="tenant-a",
+            corpus_id="corpus-main",
+            document_type="invoice",
+            actor_external_subject="subject-user-1",
+        )
+    )
+    query, args = next(
+        call for call in connection.calls if "INSERT INTO corpus_document_types" in call[0]
+    )
+    assert args == ("tenant-a", "corpus-main", "invoice", "subject-user-1")
+    assert "u.tenant_id = $1::uuid" in query
+    assert "u.external_subject = $4" in query
+    assert "m.role = 'tenant_admin'" in query
+    assert "configured_by_user_id, active)" in query
+    assert "SELECT $1::uuid, $2, $3, actor.user_id, true" in query
+
+
+def test_an_unresolvable_actor_cannot_configure_a_corpus() -> None:
+    connection = FakeConnection(actor_available=False)
+    with pytest.raises(NotFound):
+        run(
+            repo(connection).configure(
+                tenant_id="tenant-a",
+                corpus_id="corpus-main",
+                document_type="invoice",
+                actor_external_subject="unknown-subject",
+            )
+        )
 
 
 def test_a_document_type_must_be_a_code_not_free_text() -> None:
@@ -149,7 +203,7 @@ def test_a_document_type_must_be_a_code_not_free_text() -> None:
                     tenant_id="tenant-a",
                     corpus_id="corpus-main",
                     document_type=bad,
-                    actor_user_id="user-1",
+                    actor_external_subject="subject-user-1",
                 )
             )
 
@@ -162,7 +216,7 @@ def test_a_malformed_corpus_id_is_refused_on_write() -> None:
                 tenant_id="tenant-a",
                 corpus_id="corpus main",
                 document_type="invoice",
-                actor_user_id="user-1",
+                actor_external_subject="subject-user-1",
             )
         )
 
@@ -176,18 +230,45 @@ def test_a_tenant_cannot_configure_unbounded_corpora() -> None:
                 tenant_id="tenant-a",
                 corpus_id="corpus-one-too-many",
                 document_type="invoice",
-                actor_user_id="user-1",
+                actor_external_subject="subject-user-1",
             )
         )
+
+
+def test_a_tenant_can_remap_a_corpus_at_its_limit() -> None:
+    rows = {
+        ("tenant-a", f"corpus-{i}"): ("invoice", True) for i in range(MAX_CORPORA_PER_TENANT - 1)
+    }
+    rows[("tenant-a", "corpus-main")] = ("invoice", True)
+    connection = FakeConnection(rows)
+    mapping = run(
+        repo(connection).configure(
+            tenant_id="tenant-a",
+            corpus_id="corpus-main",
+            document_type="contract",
+            actor_external_subject="subject-user-1",
+        )
+    )
+    assert mapping.document_type == "contract"
+    assert len(connection.rows) == MAX_CORPORA_PER_TENANT
 
 
 def test_deactivating_a_corpus_blocks_it_but_keeps_the_record() -> None:
     connection = FakeConnection({("tenant-a", "corpus-main"): ("invoice", True)})
     run(
         repo(connection).deactivate(
-            tenant_id="tenant-a", corpus_id="corpus-main", actor_user_id="u"
+            tenant_id="tenant-a",
+            corpus_id="corpus-main",
+            actor_external_subject="subject-user-1",
         )
     )
+    query, args = next(
+        call for call in connection.calls if "UPDATE corpus_document_types AS c" in call[0]
+    )
+    assert args == ("tenant-a", "corpus-main", "subject-user-1")
+    assert "u.tenant_id = $1::uuid" in query
+    assert "u.external_subject = $3" in query
+    assert "m.role = 'tenant_admin'" in query
     assert (
         run(repo(connection).document_type_for(tenant_id="tenant-a", corpus_id="corpus-main"))
         is None
@@ -201,9 +282,26 @@ def test_deactivating_an_unconfigured_corpus_is_not_found() -> None:
     with pytest.raises(NotFound):
         run(
             repo(connection).deactivate(
-                tenant_id="tenant-a", corpus_id="corpus-main", actor_user_id="u"
+                tenant_id="tenant-a",
+                corpus_id="corpus-main",
+                actor_external_subject="subject-user-1",
             )
         )
+
+
+def test_an_unresolvable_actor_cannot_deactivate_a_corpus() -> None:
+    connection = FakeConnection(
+        {("tenant-a", "corpus-main"): ("invoice", True)}, actor_available=False
+    )
+    with pytest.raises(NotFound):
+        run(
+            repo(connection).deactivate(
+                tenant_id="tenant-a",
+                corpus_id="corpus-main",
+                actor_external_subject="unknown-subject",
+            )
+        )
+    assert connection.rows[("tenant-a", "corpus-main")][1]
 
 
 def test_listing_is_scoped_to_one_tenant() -> None:

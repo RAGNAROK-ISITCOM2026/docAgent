@@ -1149,7 +1149,12 @@ class InMemoryCorpusDocumentTypes:
         return entry[0]
 
     async def configure(
-        self, *, tenant_id: str, corpus_id: str, document_type: str, actor_user_id: str | None
+        self,
+        *,
+        tenant_id: str,
+        corpus_id: str,
+        document_type: str,
+        actor_external_subject: str | None,
     ) -> CorpusMapping:
         self._types[(tenant_id, corpus_id)] = (document_type, True)
         return CorpusMapping(
@@ -1157,7 +1162,7 @@ class InMemoryCorpusDocumentTypes:
         )
 
     async def deactivate(
-        self, *, tenant_id: str, corpus_id: str, actor_user_id: str | None
+        self, *, tenant_id: str, corpus_id: str, actor_external_subject: str | None
     ) -> None:
         entry = self._types.get((tenant_id, corpus_id))
         if entry is None:

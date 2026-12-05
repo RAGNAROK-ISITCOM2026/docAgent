@@ -112,15 +112,16 @@ docs/compliance/
 >
 > **None of that means any of it is in force in a deployed system, and this folder does not claim
 > it is.** What is still missing is precisely the part that touches real data:
-> - **No store adapter exists for any store** — not for erasure, not for the purge. An unwired
->   store reports `unverifiable` (erasure) or `skipped` (purge), which is fail-closed and correct,
->   but it means **nothing is deleted and nothing is purged on schedule yet**. Art. 5(1)(e) and
->   art. 17 remain undemonstrable in a deployed system.
+> - PostgreSQL erasure and purge adapters exist for a subset of registered stores, but the full
+>   cross-store path is not proven. Stores without a wired adapter report `unverifiable`
+>   (erasure) or `skipped` (purge); partial execution cannot be reported as complete.
 > - **No repository persists** `rights_requests`, `rights_request_steps` or `erasure_register`.
-> - **One call site is still unchanged** (it belongs to another unit): the upload path does not yet
->   call the legal-basis gate, so the weak gate is still the one in force. The composition-root ACL
->   wiring for open restriction/erasure flags is implemented and covered by focused tests, but it
->   uses a provisional, in-memory rights repository and is not persisted across restarts.
+> - The upload route calls the legal-basis gate and records the resolved basis and purpose. The
+>   corpus configuration route now resolves the trusted forwarded subject to a tenant-scoped UUID
+>   user key in PostgreSQL; a real-database integration test covers that path. Tenant-specific
+>   legal-basis decisions and all deployment sign-offs remain outstanding. The composition-root
+>   ACL wiring for open restriction/erasure flags is implemented and covered by focused tests, but
+>   it uses a provisional, in-memory rights repository and is not persisted across restarts.
 > - No art. 15 / art. 20 **export assembler** — the checklist is tracked, nothing produces the copy.
 > - Still absent entirely: art. 19 recipient notification; a legal hold on a *subject erasure
 >   request* (the purge has one); art. 22 review linkage; running-job cancellation; the breach

@@ -21,7 +21,7 @@ So this module asserts two different kinds of thing and keeps them visibly apart
   response is right" to "the row is there". A test asserting the row today would simply be
   failing, which tells a reader nothing actionable; a test ignoring the gap would let it rot.
 
-WHY THE FLOW NEEDS A CORPUS MAPPING, AND WHY THE ROUTE CANNOT PROVIDE ONE
+WHY THE FLOW NEEDS A CORPUS MAPPING
 -------------------------------------------------------------------------
 Measured before this module was written: `POST /documents` answers
 `409 corpus_blocked / no_legal_basis` on a fresh tenant, because the real
@@ -29,20 +29,22 @@ Measured before this module was written: `POST /documents` answers
 CLAUDE.md section 4 working exactly as written — "No legal basis and purpose -> corpus blocked"
 — and it is the first time it has been observed against a database rather than a dict.
 
-The documented way to create that mapping is `PUT /api/v1/admin/corpora/{corpus_id}`, and it
-**answers 500 for every caller against a real database**: it binds the forwarded pseudonym into
-a `uuid` column. That is the second finding, pinned as a strict xfail below so it self-destructs
-when fixed. The rest of the flow gets its mapping from `db_seed.mapped_corpus`, which writes the
-same row the route would have — the alternative was a module that only ever tested a 409.
+The documented way to create that mapping is `PUT /api/v1/admin/corpora/{corpus_id}`. A dedicated
+integration test exercises it with a real tenant-admin membership and PostgreSQL; other tests use
+`db_seed.mapped_corpus` when they need only a fixture row.
 """
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
 
-import pytest
 from db_harness import RecordingPublisher, edge_headers, run
-from db_seed import Seeded, mapped_corpus
+from db_seed import (
+    Seeded,
+    mapped_corpus,
+    temporary_corpus_mapping_cleanup,
+    temporary_role,
+)
 from docagent_shared import CorrelationId, RequestContext, Role, RunId, TenantId
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -61,41 +63,31 @@ def _headers(seeded: Seeded, **extra: str) -> dict[str, str]:
     return edge_headers(user=seeded.a.subject, **extra)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "DEFECT, owner W2/A (app/documents/corpora.py::configure_corpus). The route passes "
-        "`actor_user_id=context.user_id` into `CorpusDocumentTypeRepository.configure`, whose "
-        "`_UPSERT` binds $4 to the `uuid` column `configured_by_user_id`. But `context.user_id` "
-        "is the forwarded PSEUDONYM from `Remote-User` (`users.external_subject`), not the "
-        "internal `users.user_id` -- so asyncpg refuses the bind (`invalid UUID ...`) and "
-        "`PUT /api/v1/admin/corpora/{corpus_id}` answers 500 for EVERY caller against a real "
-        "database. A tenant therefore cannot configure a corpus, and with no corpus mapping "
-        "`POST /documents` answers `corpus_blocked` -- so no document can be uploaded at all "
-        "through the public API. Invisible until now because "
-        "`transport_harness.FakeCorpusDocumentTypes` ignores the argument entirely. "
-        "The fix is in `app/` and therefore not W7's to make: requested in handoff.md (W7-1). "
-        "Either resolve the principal to `users.user_id` before the call, or make the column "
-        "hold the pseudonym -- the first, since the column has an FK to `users`. strict=True so "
-        "this turns red the moment it is fixed and this marker has to go."
-    ),
-)
 def test_configuring_a_corpus_through_the_admin_route_works(
     client: TestClient, seeded: Seeded
 ) -> None:
-    """The documented way a tenant makes a corpus uploadable. It does not work.
+    """The trusted subject is resolved to the tenant-scoped UUID author key.
 
-    Kept as an executable obligation rather than a note, and placed first in this module because
-    everything below it depends on the mapping existing: the other tests get the row from
-    `db_seed.mapped_corpus` instead, which writes the same row the route would have written.
+    The route requires a real tenant-admin membership; forwarded role headers are not trusted.
     """
-    response = client.put(
-        f"/api/v1/admin/corpora/{CORPUS}",
-        json={"document_type": DOCUMENT_TYPE},
-        headers=_headers(seeded),
-    )
-    assert response.status_code == 200, response.text
-    assert response.json()["document_type"] == DOCUMENT_TYPE
+    with (
+        temporary_corpus_mapping_cleanup(seeded, seeded.a, CORPUS),
+        temporary_role(seeded, seeded.a, "tenant_admin"),
+    ):
+        response = client.put(
+            f"/api/v1/admin/corpora/{CORPUS}",
+            json={"document_type": DOCUMENT_TYPE},
+            headers=_headers(seeded),
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["document_type"] == DOCUMENT_TYPE
+
+        stopped = client.delete(
+            f"/api/v1/admin/corpora/{CORPUS}",
+            headers=_headers(seeded),
+        )
+        assert stopped.status_code == 200, stopped.text
+        assert stopped.json()["active"] is False
 
 
 def test_the_lifespan_wires_against_the_real_database(client: TestClient) -> None:

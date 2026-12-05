@@ -276,21 +276,7 @@ async def _teardown(connection: Any, tenants: tuple[Tenant, ...]) -> None:
 async def map_corpus(
     connection: Any, tenant: Tenant, *, corpus_id: str, document_type: str
 ) -> None:
-    """Write `corpus_document_types` directly, bypassing `PUT /api/v1/admin/corpora/{id}`.
-
-    WHY NOT THROUGH THE ROUTE. The route is broken against a real database, and that is a
-    FINDING with its own pinned test in `integration/test_headline_flow.py`:
-    `documents/corpora.py::configure_corpus` passes `actor_user_id=context.user_id` — the
-    forwarded PSEUDONYM from `Remote-User` — into `_UPSERT`'s `$4`, which is the `uuid` column
-    `configured_by_user_id`. asyncpg refuses it (`invalid UUID ... unexpected character`) and the
-    route answers 500 every time. Every existing test missed it because
-    `transport_harness.FakeCorpusDocumentTypes` ignores the argument.
-
-    So a fixture that configured the corpus through the route could not exist, and one that
-    worked around it silently would hide the defect. This writes the row and the pinned test
-    holds the route to account; `configured_by_user_id` here is the tenant's real
-    `users.user_id`, which is what the column actually means.
-    """
+    """Seed a corpus mapping directly; the dedicated route test covers production configuration."""
     await connection.execute(
         """
         INSERT INTO corpus_document_types
@@ -304,6 +290,91 @@ async def map_corpus(
         document_type,
         tenant.user_id,
     )
+
+
+@contextmanager
+def temporary_role(seeded: Seeded, tenant: Tenant, role: str) -> Iterator[None]:
+    """Grant a synthetic membership role for one route test, then prove it was removed."""
+
+    async def insert() -> None:
+        connection = await _connect(seeded.database)
+        try:
+            await connection.execute(
+                """
+                INSERT INTO memberships (tenant_id, user_id, role)
+                VALUES ($1::uuid, $2::uuid, $3)
+                """,
+                tenant.tenant_id,
+                tenant.user_id,
+                role,
+            )
+        finally:
+            await connection.close()
+
+    async def remove() -> None:
+        connection = await _connect(seeded.database)
+        try:
+            result = await connection.execute(
+                """
+                DELETE FROM memberships
+                 WHERE tenant_id = $1::uuid
+                   AND user_id = $2::uuid
+                   AND role = $3
+                """,
+                tenant.tenant_id,
+                tenant.user_id,
+                role,
+            )
+            if result != "DELETE 1":
+                raise AssertionError(f"temporary membership cleanup failed: {result}")
+        finally:
+            await connection.close()
+
+    run(insert())
+    try:
+        yield
+    finally:
+        run(remove())
+
+
+@contextmanager
+def temporary_corpus_mapping_cleanup(
+    seeded: Seeded, tenant: Tenant, corpus_id: str
+) -> Iterator[None]:
+    """Keep the route-created mapping scoped to this test and prove cleanup."""
+
+    async def clear() -> None:
+        connection = await _connect(seeded.database)
+        try:
+            await connection.execute(
+                """
+                DELETE FROM corpus_document_types
+                 WHERE tenant_id = $1::uuid
+                   AND corpus_id = $2
+                """,
+                tenant.tenant_id,
+                corpus_id,
+            )
+            remaining = await connection.fetchval(
+                """
+                SELECT count(*)
+                  FROM corpus_document_types
+                 WHERE tenant_id = $1::uuid
+                   AND corpus_id = $2
+                """,
+                tenant.tenant_id,
+                corpus_id,
+            )
+            if remaining:
+                raise AssertionError("temporary corpus mapping survived cleanup")
+        finally:
+            await connection.close()
+
+    run(clear())
+    try:
+        yield
+    finally:
+        run(clear())
 
 
 @contextmanager

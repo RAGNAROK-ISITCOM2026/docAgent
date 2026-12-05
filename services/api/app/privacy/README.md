@@ -221,11 +221,10 @@ them so their absence is a reported fact rather than a silent pass.
 >
 > **Still not demonstrable, and why:**
 >
-> - **Nothing is wired.** `composition.py` registers no eraser and no purger, so
->   `build_erasers()` / `build_purgers()` return `{}` and all 17 stores still report `unverifiable`
->   / `skipped`. An erasure run today still **proves nothing was erased** rather than falsely
->   reporting success — fail-closed and correct, but not erasure. Registration is requested in
->   `handoff.md`; `composition.py` belongs to another unit.
+> - **Only a subset is wired.** `composition.py` registers PostgreSQL erasers and purgers for the
+>   stores with supported SQL proofs, plus an explicit not-provisioned result where no store
+>   exists. Other stores remain `unverifiable` / `skipped`; a partial run cannot be reported as
+>   complete, and the purge-run repository and schedule are still absent.
 > - **No adapter exists for 8 of the 17 stores** — object storage (documents and exports),
 >   Qdrant, worker temp, logs, Tinyauth, backups, the provider and already-exported copies. Each
 >   needs a credential or a client this unit does not hold. `unwired_stores()` names them and they
@@ -272,8 +271,10 @@ them so their absence is a reported fact rather than a silent pass.
 >
 > ### Still absent — and this is the part that touches real data
 >
-> - **One call site belongs to another unit and is not yet changed**: the upload path does not yet
->   call the legal-basis gate, so the weak gate is still in force.
+> - The upload path calls the legal-basis gate and persists the resolved basis and purpose.
+>   Corpus configuration resolves the forwarded subject to a tenant-scoped UUID author in the
+>   same PostgreSQL statement; the real-database route test covers this fix. Tenant sign-off and
+>   deployment evidence remain separate requirements.
 > - `models.py`, `roles.py`, `sensitivity_policy.py`, `rights/access_export.py`,
 >   `rights/automated_decision.py`, `breach.py`, `dossier/` — all still absent. There is no art. 15
 >   or art. 20 **export assembler**, no art. 19 recipient notification, no running-job

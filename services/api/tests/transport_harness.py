@@ -137,7 +137,12 @@ class FakeCorpusDocumentTypes:
         return found[0] if found is not None and found[1] else None
 
     async def configure(
-        self, *, tenant_id: str, corpus_id: str, document_type: str, actor_user_id: str | None
+        self,
+        *,
+        tenant_id: str,
+        corpus_id: str,
+        document_type: str,
+        actor_external_subject: str | None,
     ) -> Any:
         from app.privacy.corpus_types import CorpusMapping
 
@@ -147,7 +152,7 @@ class FakeCorpusDocumentTypes:
         )
 
     async def deactivate(
-        self, *, tenant_id: str, corpus_id: str, actor_user_id: str | None
+        self, *, tenant_id: str, corpus_id: str, actor_external_subject: str | None
     ) -> None:
         from app.errors import NotFound
 

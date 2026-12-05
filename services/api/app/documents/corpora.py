@@ -124,8 +124,8 @@ async def configure_corpus(
         tenant_id=str(context.tenant_id),
         corpus_id=corpus_id,
         document_type=body.document_type,
-        # Who changed the governance of this corpus. A pseudonymous id, as everywhere.
-        actor_user_id=context.user_id,
+        # The repository resolves this trusted subject to the tenant-scoped UUID user key.
+        actor_external_subject=context.user_id,
     )
     _log.info(
         "admin.corpus.configured",
@@ -157,7 +157,9 @@ async def deactivate_corpus(
     """
     _authorize(context)
     await repository.deactivate(  # type: ignore[attr-defined]
-        tenant_id=str(context.tenant_id), corpus_id=corpus_id, actor_user_id=context.user_id
+        tenant_id=str(context.tenant_id),
+        corpus_id=corpus_id,
+        actor_external_subject=context.user_id,
     )
     mappings = await repository.list_for_tenant(tenant_id=str(context.tenant_id))  # type: ignore[attr-defined]
     stopped = next((mapping for mapping in mappings if mapping.corpus_id == corpus_id), None)

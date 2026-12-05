@@ -135,6 +135,11 @@ Provenance reference, for illustration only:
 > `assert_sources_readable` is also here, and belongs here: it is the download-time half of the
 > export rule, and it is `read_document` applied to each source an artefact records rather than a
 > second implementation of the ACL.
+
+> The corpus admin route accepts the trusted forwarded subject, not a database UUID. The PostgreSQL
+> repository resolves it to an active `tenant_admin` membership and writes that user UUID as the
+> configuration author in the same tenant-scoped statement. The real-database route test covers this
+> boundary; forwarded role headers are not used to establish the membership.
 >
 > Still not implemented: `models.py` and the PostgreSQL repository (blocked on migrations — the
 > `documents` table has no `corpus_id`, no ACL relation, a `NOT NULL original_filename` this plane
