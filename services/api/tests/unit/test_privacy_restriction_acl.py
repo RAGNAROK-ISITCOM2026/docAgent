@@ -8,18 +8,22 @@ record -> watch the ACL refuse.
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 
 import pytest
 from docagent_shared import AuthorizationError, Role
 from factories import make_context, make_record
 
+from app.composition import InMemoryRightsRepository, _apply_privacy_flags
+from app.errors import InternalError
 from app.policy.acl import evaluate, with_privacy_flags
 from app.policy.decisions import Reason
 from app.policy.permissions import FROZEN_DOCUMENT_FORBIDDEN, Action
-from app.policy.service import authorize_object
+from app.policy.service import authorize_object, filter_results
 from app.privacy.rights import NO_RESTRICTION, open_request, restriction_effects
 from app.privacy.schemas import RightsKind, RightsRequest, RightsScope
+from app.privacy.service import RightsRepositoryUnavailable
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -121,3 +125,60 @@ def test_the_overlay_adds_nothing_else_to_the_record() -> None:
     overlaid = with_privacy_flags(base, access_blocked=True, frozen=True)
     unchanged = overlaid.model_dump(exclude={"access_blocked", "frozen"})
     assert unchanged == base.model_dump(exclude={"access_blocked", "frozen"})
+
+
+@pytest.mark.parametrize(
+    ("kind", "action", "reason"),
+    [
+        (RightsKind.RESTRICTION, Action.DOCUMENT_READ, Reason.ACCESS_BLOCKED),
+        (RightsKind.ERASURE, Action.DOCUMENT_READ, Reason.ACCESS_BLOCKED),
+    ],
+)
+def test_composition_applies_open_privacy_flags_before_acl_evaluation(
+    kind: RightsKind, action: Action, reason: Reason
+) -> None:
+    """The live document ACL assembly must apply both open-rights denial types."""
+    context = make_context(roles={Role.READER})
+    repository = InMemoryRightsRepository()
+    state = open_request(
+        RightsRequest(kind=kind, scope=RightsScope.DOCUMENT, document_id="doc-1"),
+        request_id="req-live-assembly",
+        now=NOW,
+    )
+    asyncio.run(
+        repository.save_request(tenant_id=str(context.tenant_id), state=state, document_id="doc-1")
+    )
+
+    record = asyncio.run(_apply_privacy_flags(make_record(), rights_repository=repository))
+    decision = evaluate(context, record, action)
+    assert not decision.allow and decision.reason is reason
+    assert filter_results(context, [record], action) == ()
+
+
+def test_composition_does_not_apply_another_documents_restriction() -> None:
+    context = make_context(roles={Role.READER})
+    repository = InMemoryRightsRepository()
+    state = open_request(
+        RightsRequest(kind=RightsKind.RESTRICTION, scope=RightsScope.DOCUMENT, document_id="doc-2"),
+        request_id="req-other-document",
+        now=NOW,
+    )
+    asyncio.run(
+        repository.save_request(tenant_id=str(context.tenant_id), state=state, document_id="doc-2")
+    )
+
+    record = asyncio.run(
+        _apply_privacy_flags(make_record(resource_id="doc-1"), rights_repository=repository)
+    )
+    assert not record.access_blocked and not record.frozen
+    assert evaluate(context, record, Action.DOCUMENT_READ).allow
+
+
+def test_composition_refuses_acl_assembly_when_the_rights_register_is_unavailable() -> None:
+    class Unavailable:
+        async def list(self, *, filters: object) -> None:
+            raise RightsRepositoryUnavailable("unavailable")
+
+    with pytest.raises(InternalError) as excinfo:
+        asyncio.run(_apply_privacy_flags(make_record(), rights_repository=Unavailable()))
+    assert excinfo.value.details["reason_code"] == "restriction_unavailable"

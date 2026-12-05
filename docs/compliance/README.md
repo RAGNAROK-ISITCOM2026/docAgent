@@ -117,9 +117,10 @@ docs/compliance/
 >   but it means **nothing is deleted and nothing is purged on schedule yet**. Art. 5(1)(e) and
 >   art. 17 remain undemonstrable in a deployed system.
 > - **No repository persists** `rights_requests`, `rights_request_steps` or `erasure_register`.
-> - **Two call sites are still unchanged** (they belong to another unit): the upload path does not
->   yet call the legal-basis gate, so the weak gate is still the one in force; and the ACL record
->   assembly does not yet apply the restriction flags.
+> - **One call site is still unchanged** (it belongs to another unit): the upload path does not yet
+>   call the legal-basis gate, so the weak gate is still the one in force. The composition-root ACL
+>   wiring for open restriction/erasure flags is implemented and covered by focused tests, but it
+>   uses a provisional, in-memory rights repository and is not persisted across restarts.
 > - No art. 15 / art. 20 **export assembler** — the checklist is tracked, nothing produces the copy.
 > - Still absent entirely: art. 19 recipient notification; a legal hold on a *subject erasure
 >   request* (the purge has one); art. 22 review linkage; running-job cancellation; the breach

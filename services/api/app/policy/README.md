@@ -92,10 +92,12 @@ A decision object, for illustration only:
 > `.frozen` never had: `privacy.rights.restriction_effects` derives the two flags from an object's
 > open rights requests and the overlay stamps them on before `evaluate` runs. It is **monotonic** —
 > it only ever adds a restriction — so two independent sources of a denial cannot cancel out.
-> Steps 3a and 3b of the predicate are therefore reachable for the first time, proved by
-> `tests/unit/test_privacy_restriction_acl.py` (12 tests, including that a `tenant_admin` is
-> refused a restricted document). **Still open:** the `AclRecord` assembly in `composition.py`
-> does not yet call it, so the effect is reachable from a test and not yet from a request.
+> `composition.py` now applies it to shared SQL document `get`/`list` records and run-access
+> records before evaluation and result re-checks. Register lookup failure refuses the ACL check;
+> the overlay never broadens access. Focused proof: `tests/unit/test_privacy_restriction_acl.py`
+> (17 tests, including both open erasure/restriction, an unaffected document, postfilter denial,
+> and an unavailable-register refusal). **Deployment limitation:** the rights repository remains
+> provisional and in-memory, so this wiring does not establish durable or deployed enforcement.
 >
 > `acl.py` (the canonical predicate plus `postfilter`), `acl_versions.py` (the per-tenant ACL
 > version registry behind an `AclVersionStore` port, with the bump, the cache invalidation and the

@@ -21,13 +21,15 @@ import pytest
 from docagent_shared import AuthorizationError, Role, Sensitivity
 from factories import make_context
 
-from app.composition import PostgresRunAccess, resource_state_of
+from app.composition import InMemoryRightsRepository, PostgresRunAccess, resource_state_of
 from app.errors import ValidationFailed
 from app.jobs.routing import JobKind
 from app.jobs.service import _documents_named, create_job
 from app.policy.acl import ResourceState, evaluate
 from app.policy.permissions import Action
 from app.policy.quotas import DEFAULT_POLICY
+from app.privacy.rights import open_request
+from app.privacy.schemas import RightsKind, RightsRequest, RightsScope
 from app.realtime.authorization import authorize_subscribe
 
 NOW = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
@@ -67,7 +69,7 @@ class _Pool:
 
 
 def _access(rows: list[dict[str, Any]], *, context: Any = None) -> Any:
-    provider = PostgresRunAccess(_Pool(rows))
+    provider = PostgresRunAccess(_Pool(rows), rights_repository=InMemoryRightsRepository())
     return asyncio.run(provider(context or make_context(), RUN))
 
 
@@ -82,7 +84,9 @@ def test_no_run_rows_is_none_so_the_route_answers_not_found() -> None:
 def test_the_query_is_scoped_by_tenant_and_run() -> None:
     """The tenant reaches the WHERE clause, not a filter applied afterwards."""
     pool = _Pool([_row()])
-    asyncio.run(PostgresRunAccess(pool)(make_context(), RUN))
+    asyncio.run(
+        PostgresRunAccess(pool, rights_repository=InMemoryRightsRepository())(make_context(), RUN)
+    )
     assert pool.args == (TENANT, RUN)
 
 
@@ -92,6 +96,25 @@ def test_a_granted_document_is_returned_and_subscribable() -> None:
     access = _access([_row()], context=context)
     assert [record.resource_id for record in access.documents] == ["doc-1"]
     authorize_subscribe(context, access)
+
+
+def test_run_access_assembly_applies_an_open_restriction_before_authorization() -> None:
+    context = make_context(roles={Role.READER})
+    rights = InMemoryRightsRepository()
+    state = open_request(
+        RightsRequest(kind=RightsKind.RESTRICTION, scope=RightsScope.DOCUMENT, document_id="doc-1"),
+        request_id="req-run-restriction",
+        now=NOW,
+    )
+    asyncio.run(
+        rights.save_request(tenant_id=str(context.tenant_id), state=state, document_id="doc-1")
+    )
+
+    access = asyncio.run(PostgresRunAccess(_Pool([_row()]), rights_repository=rights)(context, RUN))
+    assert access is not None
+    assert access.documents[0].access_blocked and access.documents[0].frozen
+    with pytest.raises(AuthorizationError):
+        authorize_subscribe(context, access)
 
 
 # --- the subtle one: a missing grant must DENY, not disappear ---------------------------------

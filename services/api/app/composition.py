@@ -137,7 +137,7 @@ from .jobs.schemas import Analysis, Finding, Job, Report, ReportVersion, Run, Ru
 from .jobs.service import JobRecord
 from .llm.modes import Activation
 from .llm.registry import ModelEntry, ModelRegistry
-from .policy.acl import AclRecord, ResourceState
+from .policy.acl import AclRecord, ResourceState, with_privacy_flags
 from .policy.acl_versions import AclVersionRegistry
 from .policy.usage import UsageUnavailable
 from .privacy.corpus_types import CorpusDocumentTypeRepository, CorpusMapping
@@ -146,6 +146,7 @@ from .privacy.key_provisioning import select_key_custody
 from .privacy.legal_basis import PostgresLegalBasisRegistry
 from .privacy.purge_stores import build_purgers, unpurged_stores
 from .privacy.schemas import RightsRequestState
+from .privacy.service import RightsRepositoryUnavailable, restriction_for_object
 from .realtime.authorization import RunAccess
 from .realtime.service import MAX_RESUME_EVENTS
 
@@ -329,7 +330,7 @@ class RedisUsageCounter:
             # on every request would slide the window and never let the allowance reset.
             pipe.expire(key, window_seconds, nx=True)
             result = await pipe.execute()
-        except Exception as exc:
+        except RightsRepositoryUnavailable as exc:
             raise UsageUnavailable("usage_counter_error") from exc
         return int(result[0])
 
@@ -1180,10 +1181,11 @@ class InMemoryCorpusDocumentTypes:
 class InMemoryRightsRepository:
     """`RightsRepository`. Provisional — see the module docstring."""
 
-    __slots__ = ("_states",)
+    __slots__ = ("_document_ids", "_states")
 
     def __init__(self) -> None:
         self._states: dict[tuple[str, str], RightsRequestState] = {}
+        self._document_ids: dict[tuple[str, str], str | None] = {}
 
     async def get(self, *, filters: Mapping[str, Any]) -> RightsRequestState | None:
         tenant_id = str(filters.get("tenant_id", ""))
@@ -1192,10 +1194,28 @@ class InMemoryRightsRepository:
 
     async def list(self, *, filters: Mapping[str, Any]) -> Sequence[RightsRequestState]:
         tenant_id = str(filters.get("tenant_id", ""))
-        return [state for (held, _), state in self._states.items() if held == tenant_id]
+        document_id = filters.get("document_id")
+        return [
+            state
+            for key, state in self._states.items()
+            if key[0] == tenant_id
+            and (
+                document_id is None
+                or self._document_ids.get(key) is None
+                or self._document_ids.get(key) == str(document_id)
+            )
+        ]
 
     async def save(self, *, tenant_id: str, state: RightsRequestState) -> None:
         self._states[(tenant_id, str(state.request_id))] = state
+
+    async def save_request(
+        self, *, tenant_id: str, state: RightsRequestState, document_id: str | None
+    ) -> None:
+        """Retain the request's object scope for the ACL lookup without widening the public state."""
+        key = (tenant_id, str(state.request_id))
+        self._states[key] = state
+        self._document_ids[key] = document_id
 
 
 class InMemoryEventJournal:
@@ -1820,10 +1840,11 @@ class PostgresRunAccess:
     `run_documents` table.
     """
 
-    __slots__ = ("_pool",)
+    __slots__ = ("_pool", "_rights_repository")
 
-    def __init__(self, pool: Any) -> None:
+    def __init__(self, pool: Any, *, rights_repository: Any) -> None:
         self._pool = pool
+        self._rights_repository = rights_repository
 
     async def __call__(self, context: Any, run_id: str) -> RunAccess | None:
         tenant_id = str(context.tenant_id)
@@ -1839,23 +1860,24 @@ class PostgresRunAccess:
                 # The run's job names no document. Nothing to authorise against, so nothing is
                 # authorised; the empty set below denies.
                 continue
-            documents.append(
-                AclRecord(
-                    resource_id=str(row["document_id"]),
-                    tenant_id=tenant_id,
-                    corpus_id=str(row["corpus_id"] or ""),
-                    # No grant row -> no acl_version to match -> stale -> deny. The document
-                    # stays in the set so that denial actually happens.
-                    acl_version=str(row["acl_version"] or ""),
-                    state=resource_state_of(row),
-                    sensitivity=Sensitivity.resolve(row["sensitivity"]),
-                    principals=frozenset(row["principals"] or ()),
-                    roles_allowed=frozenset(
-                        _role_or_none(value) for value in (row["roles_allowed"] or ())
-                    )
-                    - {None},  # type: ignore[arg-type]
-                    rag_enabled=bool(row["rag_enabled"]),
+            record = AclRecord(
+                resource_id=str(row["document_id"]),
+                tenant_id=tenant_id,
+                corpus_id=str(row["corpus_id"] or ""),
+                # No grant row -> no acl_version to match -> stale -> deny. The document
+                # stays in the set so that denial actually happens.
+                acl_version=str(row["acl_version"] or ""),
+                state=resource_state_of(row),
+                sensitivity=Sensitivity.resolve(row["sensitivity"]),
+                principals=frozenset(row["principals"] or ()),
+                roles_allowed=frozenset(
+                    _role_or_none(value) for value in (row["roles_allowed"] or ())
                 )
+                - {None},  # type: ignore[arg-type]
+                rag_enabled=bool(row["rag_enabled"]),
+            )
+            documents.append(
+                await _apply_privacy_flags(record, rights_repository=self._rights_repository)
             )
         if not documents:
             _log.warn(
@@ -2271,6 +2293,28 @@ def _as_document_row(row: Mapping[str, Any]) -> DocumentRow:
     return DocumentRow(acl=acl, metadata=metadata)
 
 
+async def _apply_privacy_flags(record: AclRecord, *, rights_repository: Any) -> AclRecord:
+    """Apply the tenant-scoped open-rights effect before any ACL evaluation or post-check."""
+    try:
+        effects = await restriction_for_object(
+            tenant_id=str(record.tenant_id),
+            document_id=str(record.resource_id),
+            repository=rights_repository,
+        )
+    except Exception as exc:
+        _log.error(
+            "composition.document_restriction.unavailable",
+            document_id=record.resource_id,
+            reason_code="restriction_unavailable",
+        )
+        raise InternalError(
+            "the restriction register could not be read",
+            reason_code="restriction_unavailable",
+            document_id=record.resource_id,
+        ) from exc
+    return with_privacy_flags(record, access_blocked=effects.access_blocked, frozen=effects.frozen)
+
+
 _ROLE_VALUES: Final = frozenset(role.value for role in Role)
 
 
@@ -2292,12 +2336,20 @@ class PostgresDocumentRepository:
       schema rather than by a check someone has to remember.
     """
 
-    __slots__ = ("_document_bucket", "_pool", "_quarantine_bucket")
+    __slots__ = ("_document_bucket", "_pool", "_quarantine_bucket", "_rights_repository")
 
-    def __init__(self, pool: Any, *, document_bucket: str, quarantine_bucket: str) -> None:
+    def __init__(
+        self,
+        pool: Any,
+        *,
+        document_bucket: str,
+        quarantine_bucket: str,
+        rights_repository: Any,
+    ) -> None:
         self._pool = pool
         self._document_bucket = document_bucket
         self._quarantine_bucket = quarantine_bucket
+        self._rights_repository = rights_repository
 
     async def insert(self, record: NewDocument) -> None:
         metadata = record.row.metadata
@@ -2413,7 +2465,13 @@ class PostgresDocumentRepository:
                 _state_filter(filters),
             )
         _recheck(tenant_id, rows)
-        return _as_document_row(rows[0]) if rows else None
+        if not rows:
+            return None
+        row = _as_document_row(rows[0])
+        return DocumentRow(
+            acl=await _apply_privacy_flags(row.acl, rights_repository=self._rights_repository),
+            metadata=row.metadata,
+        )
 
     async def list(
         self, *, filters: Mapping[str, Any], limit: int, cursor: str | None
@@ -2433,9 +2491,15 @@ class PostgresDocumentRepository:
         # One row beyond the page is fetched purely to decide whether a cursor is owed, so an
         # exact multiple of `limit` does not hand out a cursor to an empty next page.
         has_more = len(rows) > limit
-        return [_as_document_row(row) for row in rows[:limit]], (
-            str(start + limit) if has_more else None
-        )
+        documents = [_as_document_row(row) for row in rows[:limit]]
+        documents = [
+            DocumentRow(
+                acl=await _apply_privacy_flags(row.acl, rights_repository=self._rights_repository),
+                metadata=row.metadata,
+            )
+            for row in documents
+        ]
+        return documents, (str(start + limit) if has_more else None)
 
     async def versions(self, *, filters: Mapping[str, Any]) -> Sequence[Any]:
         tenant_id = _scoped_tenant(filters)
@@ -3202,12 +3266,16 @@ async def wire(app: Any, settings: Settings) -> None:
     # to boot and names them. Forgetting the flag is a refusal to start, not a silent run on
     # dicts.
     sql = settings.sql_repositories
+    rights_repository = wiring.register(
+        "rights_repository", InMemoryRightsRepository(), provisional=True
+    )
     wiring.register(
         "document_repository",
         PostgresDocumentRepository(
             pool,
             document_bucket=settings.document_bucket,
             quarantine_bucket=settings.quarantine_bucket,
+            rights_repository=rights_repository,
         )
         if sql
         else InMemoryDocumentRepository(),
@@ -3218,7 +3286,6 @@ async def wire(app: Any, settings: Settings) -> None:
         PostgresJobRepository(pool) if sql else InMemoryJobRepository(),
         provisional=not sql,
     )
-    wiring.register("rights_repository", InMemoryRightsRepository(), provisional=True)
     # REAL as of `0016_legal_basis_register`. The comment here used to say the table "does not
     # exist yet", and that stayed true long enough to become the platform's state: an empty
     # in-memory register answered False for every document, so every upload was quarantined with
@@ -3259,7 +3326,10 @@ async def wire(app: Any, settings: Settings) -> None:
     # REAL: the `runs -> jobs -> documents` join, with `document_acl` beside it. Its absence
     # refused every subscribe, so the whole realtime surface authorised through a tuple that was
     # always empty. `default_run_access` stays in the module for a stack with no database.
-    wiring.register("run_access_provider", PostgresRunAccess(pool))
+    wiring.register(
+        "run_access_provider",
+        PostgresRunAccess(pool, rights_repository=rights_repository),
+    )
     # REAL as of `0018_run_outputs`. All three were provisional for one reason -- "no
     # `findings`, `run_analyses` or `report_versions` table exists" -- and that absence reached
     # further than the adapters: `/analysis/{document_id}` and `/audit/{run_id}` had nothing to

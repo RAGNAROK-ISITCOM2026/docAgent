@@ -166,9 +166,17 @@ them so their absence is a reported fact rather than a silent pass.
 > | **Erasure executor: per-store action, per-store proof, per-store persistence, timeout, budget, bounded retry** | `erasure.py` | `test_privacy_erasure_executor.py` (16) |
 > | **`docagent.privacy.erasure.v1` consumer; never acks an unproven erasure** | `erasure_queue.py` | `test_privacy_erasure_queue.py` (33) |
 > | **Retention purge: walks the table, verifies, writes `retention_purge_runs`, alerts, legal hold** | `purge_job.py` | `test_retention_purge_job.py` (20) |
-> | **Art. 18/21 restriction and art. 17 block reach the ACL** | `rights.restriction_effects` + `../policy/acl.with_privacy_flags` | `test_privacy_restriction_acl.py` (12) |
+> | **Art. 18/21 restriction and art. 17 block reach the live API ACL assembly** | `rights.restriction_effects` + `composition._apply_privacy_flags` + `../policy/acl.with_privacy_flags` | `test_privacy_restriction_acl.py` (17) |
 > | **Per-tenant provider-key custody, with real AES-256-GCM sealing**: one key name per tenant per provider, per-tenant/per-version derived data key, fresh nonce, AAD-bound so the cipher refuses a cross-tenant blob, rotation | `key_custody.py` | `test_provider_key_custody.py` (43) |
 > | Cross-tenant refusal of a rights request | `service.py` | `tests/security/test_inter_tenant.py` |
+>
+> The open-rights overlay is now wired into the shared SQL document `get`/`list` records and the
+> realtime run-access records, before their ACL evaluation or post-check. Restriction and erasure
+> flags are added monotonically; a failed rights-register lookup refuses assembly with
+> `restriction_unavailable`. The provisional in-memory repository retains document scope for
+> document-scoped requests, so another document in the same tenant is unaffected. This is
+> in-process evidence only: the rights repository is still provisional and does not persist across
+> restarts.
 >
 > Three defects named in the previous audit are fixed: an access, portability or objection request
 > no longer completes on the spot (`recompute` leaves an empty checklist **open**, so the statutory
@@ -264,10 +272,8 @@ them so their absence is a reported fact rather than a silent pass.
 >
 > ### Still absent — and this is the part that touches real data
 >
-> - **Two call sites belong to another unit and are not yet changed**: the upload path does not yet
->   call the legal-basis gate, and the `AclRecord` assembly does not yet call `with_privacy_flags`.
->   Until the first lands the weak gate is still in force; until the second lands the restriction
->   machinery is reachable from a test but not from a request.
+> - **One call site belongs to another unit and is not yet changed**: the upload path does not yet
+>   call the legal-basis gate, so the weak gate is still in force.
 > - `models.py`, `roles.py`, `sensitivity_policy.py`, `rights/access_export.py`,
 >   `rights/automated_decision.py`, `breach.py`, `dossier/` — all still absent. There is no art. 15
 >   or art. 20 **export assembler**, no art. 19 recipient notification, no running-job

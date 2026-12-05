@@ -1,8 +1,8 @@
 # infra/compose/healthchecks.md — probes, timings and startup order
 
-> Status: **specified**, not deployed. **No probe in this document has ever executed.** The repo
-> is pre-code and no image is built, so every "requires" below is a request to the image author,
-> not an observation.
+> Status: **specified**, not deployed. No probe has run in its target container image. The Alloy
+> Bash probe logic was exercised against a local test HTTP server; the repository has no deployed
+> stack, so every other "requires" below remains a request to the image author, not an observation.
 
 ## 1. Probe table
 
@@ -18,7 +18,7 @@
 | `redis` | `redis-cli -h 127.0.0.1 ping` piped to `grep -q PONG` | 10s | 3s | 3 | 10s | 40s |
 | `rabbitmq` | `rabbitmq-diagnostics -q ping` | 30s | 10s | 5 | 60s | 210s |
 | `versitygw` | `nc -z 127.0.0.1 $VGW_HEALTH_PORT` — **TODO(probe)**, see §3 | 15s | 5s | 4 | 20s | 80s |
-| `alloy` | `wget` on `http://127.0.0.1:12345/-/ready` | 30s | 5s | 3 | 20s | 110s |
+| `alloy` | Bash TCP request to `/-/ready`; require HTTP 200 | 30s | 5s | 3 | 20s | 110s |
 | `qdrant` *(profile)* | `wget` on `http://127.0.0.1:6333/readyz` | 30s | 5s | 3 | 30s | 120s |
 | `migrations` | none — one-shot; success is exit code 0 | — | — | — | — | — |
 | `obs-external-preflight` | none — one-shot; success is exit code 0 | — | — | — | — | — |
@@ -40,7 +40,8 @@ attack surface for no benefit, so each probe uses something the image already ne
   `/readyz` (readiness, touches the stores), because `depends_on` must gate on readiness.
 - `web` — the Node runtime (`node -e`, `http.get`).
 - `postgres`, `redis`, `rabbitmq` — the store's own client/diagnostic binary.
-- `edge-auth`, `alloy`, `qdrant`, `versitygw` — BusyBox `wget` / `nc`.
+- `edge-auth`, `qdrant`, `versitygw` — BusyBox `wget` / `nc`.
+- `alloy` — `/bin/bash`'s `/dev/tcp`; the pinned image does not include `wget`.
 
 ### Probe binaries each image must provide — the contract with `infra/docker/`
 
@@ -51,7 +52,8 @@ attack surface for no benefit, so each probe uses something the image already ne
 | `docagent/worker-ocr` | `sh`, `date`, `stat` (coreutils), and a loop that touches `WORKER_HEARTBEAT_PATH` |
 | `docagent/worker-agent` | same as `worker-ocr` |
 | `docagent/edge-auth-{caddy,nginx}` | BusyBox `wget`; a `/healthz` route on plaintext 8080, unauthenticated, revealing nothing |
-| third-party (`tinyauth`, `alloy`, `qdrant`, `versitygw`) | `wget` or `nc` — **unverified**; if absent, the probe must be replaced, not dropped |
+| third-party (`tinyauth`, `qdrant`, `versitygw`) | `wget` or `nc` — **unverified**; if absent, the probe must be replaced, not dropped |
+| `grafana/alloy:v1.10.0` | `/bin/bash`; probe its `/-/ready` endpoint over Bash `/dev/tcp`, requiring HTTP 200 |
 
 If a pinned third-party image lacks its probe binary, the fix is a different probe (or an
 `api`-side startup check), never `test: ["NONE"]`.

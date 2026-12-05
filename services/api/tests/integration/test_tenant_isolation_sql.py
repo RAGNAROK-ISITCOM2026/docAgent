@@ -276,7 +276,7 @@ def test_a_run_belonging_to_another_tenant_is_not_found_by_the_real_repository(
     """
     import asyncpg
 
-    from app.composition import PostgresRunAccess
+    from app.composition import InMemoryRightsRepository, PostgresRunAccess
 
     with seeded_tenants(database, count=2) as fixture:
         a, b = fixture.a, fixture.b
@@ -284,7 +284,7 @@ def test_a_run_belonging_to_another_tenant_is_not_found_by_the_real_repository(
         async def check() -> None:
             pool = await asyncpg.create_pool(database.dsn, min_size=1, max_size=2)
             try:
-                provider = PostgresRunAccess(pool)
+                provider = PostgresRunAccess(pool, rights_repository=InMemoryRightsRepository())
                 context_a = _context(a.tenant_id, a.user_id)
                 own = await provider(context_a, a.run_ids[0])
                 assert own is not None, "tenant A cannot reach its own run"

@@ -611,6 +611,24 @@ def limits(spec):
 
 emit("compose-has-services", bool(services), "rendered document declares no service")
 
+if is_prod:
+    alloy_healthcheck = ((services.get("alloy") or {}).get("healthcheck") or {})
+    alloy_probe = alloy_healthcheck.get("test") or []
+    probe_command = " ".join(str(part) for part in alloy_probe)
+    alloy_probe_ok = (
+        len(alloy_probe) == 4
+        and alloy_probe[:3] == ["CMD", "/bin/bash", "-ec"]
+        and "/dev/tcp/127.0.0.1/12345" in probe_command
+        and "GET /-/ready" in probe_command
+        and "HTTP/1.1 200" in probe_command
+        and "HTTP/1.0 200" in probe_command
+    )
+    emit(
+        "compose-alloy-readiness-probe",
+        alloy_probe_ok,
+        "Alloy must use Bash TCP and require HTTP 200 from /-/ready",
+    )
+
 # Only edge-auth is exposed, and only on 443 (plus 80 for the redirect).
 offenders = []
 for name, spec in services.items():

@@ -117,11 +117,12 @@ Provenance reference, for illustration only:
 > registered basis answers False and the document stays quarantined — the fail-closed direction —
 > but a `document_type` field (an OpenAPI change) or a corpus→type register is the real answer.
 >
-> An open art. 18/21 restriction now reaches the predicate: `read_document` and `list_versions`
-> take a `rights_repository` and pass the record through `policy.acl.with_privacy_flags` before
-> `evaluate`, which is what makes steps 3a/3b of the predicate reachable at all. A register that
-> cannot answer refuses the read (`restriction_unavailable`) rather than evaluating without the
-> overlay.
+> Open art. 18/21 restrictions and art. 17 erasure blocks now reach the predicate through the
+> composition-root shared SQL document `get`/`list` ACL records, before `evaluate` and the
+> post-check; realtime run-access records use the same overlay. `read_document` also checks the
+> rights repository directly, which keeps export-source checks covered. A register that cannot
+> answer refuses the ACL assembly/read (`restriction_unavailable`). The current repository is
+> provisional and in-memory, so the code path is tested but not durable across restarts.
 >
 > **The configuration path exists.** `corpora.py` is the `tenant_admin` surface over B's
 > `CorpusDocumentTypeRepository`, and without it the legal-basis gate was unreachable in the

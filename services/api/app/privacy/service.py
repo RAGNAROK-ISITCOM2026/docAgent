@@ -45,6 +45,10 @@ class RightsRepository(Protocol):
     async def save(self, *, tenant_id: str, state: RightsRequestState) -> None: ...
 
 
+class RightsRepositoryUnavailable(RuntimeError):
+    """The rights register could not be read; callers must refuse the ACL check."""
+
+
 async def assert_basis_present(
     registry: LegalBasisRegistry, *, tenant_id: str, document_type: str
 ) -> None:
@@ -211,7 +215,15 @@ async def open_rights_request(
     require_permission(context, Action.PRIVACY_REQUEST_OPEN)
 
     state = open_request(request, request_id=request_id, now=now)
-    await repository.save(tenant_id=str(context.tenant_id), state=state)
+    save_request = getattr(repository, "save_request", None)
+    if save_request is None:
+        await repository.save(tenant_id=str(context.tenant_id), state=state)
+    else:
+        await save_request(
+            tenant_id=str(context.tenant_id),
+            state=state,
+            document_id=request.document_id,
+        )
     _log.info(
         "privacy.request.opened",
         request_id=request_id,
@@ -260,6 +272,7 @@ __all__ = [
     "LegalBasisRegistry",
     "Purpose",
     "RightsRepository",
+    "RightsRepositoryUnavailable",
     "allowed_provider_scope",
     "assert_basis_present",
     "assert_upload_allowed",
