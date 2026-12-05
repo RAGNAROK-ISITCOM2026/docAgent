@@ -134,9 +134,7 @@ def test_amqp_publisher_declares_every_durable_route(monkeypatch: pytest.MonkeyP
     routes = tuple(ROUTES.values())
     assert exchanges == [(route.exchange, topic, True) for route in routes]
     assert queues == [(route.routing_key, True) for route in routes]
-    assert bindings == [
-        (route.routing_key, route.exchange, route.routing_key) for route in routes
-    ]
+    assert bindings == [(route.routing_key, route.exchange, route.routing_key) for route in routes]
     assert channel.closed
 
 
