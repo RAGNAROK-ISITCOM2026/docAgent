@@ -56,6 +56,13 @@ class Settings:
 
     # The queue the back-pressure probe measures. One queue, because `admit()` takes one depth.
     broker_backpressure_queue: str = "ocr.extract"
+    # Job-queue topology declared by the API before readiness. The dead-letter path is a property
+    # of the *queue* in RabbitMQ: a worker's `nack(requeue=False)` routes to the DLX named here,
+    # so omitting these arguments would silently discard every failed delivery instead.
+    rabbitmq_max_queue_length: int = 1000
+    rabbitmq_message_ttl_ms: int = 3_600_000
+    rabbitmq_dlq_suffix: str = ".dlq"
+    rabbitmq_dlq_ttl_ms: int = 7 * 24 * 3_600_000
     # A JSON array of `llm.registry.ModelEntry`. Absent means an empty registry: no model is
     # offered for activation until someone has recorded its governance facts.
     model_catalogue_path: str | None = None
@@ -171,6 +178,47 @@ class Settings:
             raise ValidationFailed(
                 "antivirus timeout must be in (0, 120]s", setting="AV_SCANNER_TIMEOUT_SECONDS"
             )
+        if self.realtime_ping_interval_seconds < 1:
+            raise ValidationFailed(
+                "realtime ping interval must be at least 1s", setting="REALTIME_PING_INTERVAL"
+            )
+        if self.realtime_idle_timeout_seconds <= self.realtime_ping_interval_seconds:
+            # A connection closed between two pings would look dead while healthy.
+            raise ValidationFailed(
+                "realtime idle timeout must exceed the ping interval",
+                setting="REALTIME_IDLE_TIMEOUT",
+            )
+        if (
+            min(
+                self.realtime_max_connections_per_user,
+                self.realtime_max_connections_per_tenant,
+                self.realtime_max_connections_per_process,
+            )
+            < 1
+        ):
+            raise ValidationFailed(
+                "realtime connection caps must be at least 1",
+                setting="REALTIME_MAX_CONNECTIONS_PER_USER",
+            )
+        if self.upload_session_ttl_seconds < 1:
+            raise ValidationFailed(
+                "upload session TTL must be positive", setting="DOCUMENTS_UPLOAD_SESSION_TTL"
+            )
+        if self.rabbitmq_max_queue_length < 1:
+            raise ValidationFailed(
+                "queue length limit must be positive", setting="RABBITMQ_MAX_QUEUE_LENGTH"
+            )
+        if self.rabbitmq_message_ttl_ms < 1 or self.rabbitmq_dlq_ttl_ms < 1:
+            raise ValidationFailed(
+                "queue message TTLs must be positive", setting="RABBITMQ_MESSAGE_TTL_MS"
+            )
+        if not re.fullmatch(r"\.[A-Za-z0-9_-]{1,32}", self.rabbitmq_dlq_suffix):
+            # The suffix becomes part of a queue name; a free-form value would let a setting
+            # rename a queue into another route's namespace.
+            raise ValidationFailed(
+                "DLQ suffix must be a dotted queue-name fragment",
+                setting="RABBITMQ_DLQ_SUFFIX",
+            )
 
 
 def load_settings(env: dict[str, str] | None = None) -> Settings:
@@ -233,6 +281,10 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
         antivirus_port=_int(source, "AV_SCANNER_PORT", 3310),
         antivirus_timeout_seconds=_float(source, "AV_SCANNER_TIMEOUT_SECONDS", 20.0),
         broker_backpressure_queue=source.get("QUEUE_BACKPRESSURE_QUEUE") or "ocr.extract",
+        rabbitmq_max_queue_length=_int(source, "RABBITMQ_MAX_QUEUE_LENGTH", 1000),
+        rabbitmq_message_ttl_ms=_int(source, "RABBITMQ_MESSAGE_TTL_MS", 3_600_000),
+        rabbitmq_dlq_suffix=source.get("RABBITMQ_DLQ_SUFFIX") or ".dlq",
+        rabbitmq_dlq_ttl_ms=_int(source, "RABBITMQ_DLQ_TTL_MS", 7 * 24 * 3_600_000),
         model_catalogue_path=source.get("LLM_MODEL_CATALOGUE_PATH") or None,
     )
 

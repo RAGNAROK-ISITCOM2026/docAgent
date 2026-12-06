@@ -474,6 +474,7 @@ async def report_run(
         ),
         journal=get_adapter(request, "event_journal"),
         fanout=getattr(request.app.state, "fanout", None),
+        hub=getattr(request.app.state, "realtime_hub", None),
     )
     _log.info(
         "internal.run.reported",
@@ -527,6 +528,7 @@ async def report_progress(
         ),
         journal=get_adapter(request, "event_journal"),
         fanout=getattr(request.app.state, "fanout", None),
+        hub=getattr(request.app.state, "realtime_hub", None),
     )
     return CallbackAccepted(sequence=sequence)
 
@@ -680,6 +682,7 @@ async def report_ocr(
         ),
         journal=get_adapter(request, "event_journal"),
         fanout=getattr(request.app.state, "fanout", None),
+        hub=getattr(request.app.state, "realtime_hub", None),
     )
     _log.info(
         "internal.ocr.reported",

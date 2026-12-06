@@ -202,6 +202,7 @@ async def _announce_run(
             ),
             journal=journal,
             fanout=getattr(request.app.state, "fanout", None),
+            hub=getattr(request.app.state, "realtime_hub", None),
         )
     except Exception as exc:  # noqa: BLE001 - see the docstring.
         _log.warn(

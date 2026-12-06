@@ -34,18 +34,35 @@ class Fanout(Protocol):
 
 
 async def emit(
-    context: RequestContext, event: AguiEvent, *, journal: EventJournal, fanout: Fanout | None
+    context: RequestContext,
+    event: AguiEvent,
+    *,
+    journal: EventJournal,
+    fanout: Fanout | None,
+    hub: object | None = None,
 ) -> int:
+    """Append to the journal, then notify live subscribers.
+
+    The journal write is the contract and happens first. The two delivery paths are deliberately
+    independent: `fanout` is the cross-replica Redis publish, and `hub` is this process's registry.
+    The same event may therefore arrive twice (once locally, once through Redis), which is why the
+    client-side pump deduplicates by `sequence`; losing it is the outcome worth avoiding, not an
+    extra frame.
+    """
     sequence = await journal.append(journal_row(event, tenant_id=str(context.tenant_id)))
+    stamped = event.model_copy(update={"sequence": sequence})
+    payload = stamped.model_dump_json(exclude_none=True)
+    channel = fanout_channel(str(context.tenant_id), event.run_id)
     if fanout is not None:
         # Fan-out failure is not an error: the journal already holds the truth.
         try:
-            await fanout.publish(
-                fanout_channel(str(context.tenant_id), event.run_id),
-                event.model_copy(update={"sequence": sequence}).model_dump_json(exclude_none=True),
-            )
+            await fanout.publish(channel, payload)
         except Exception:  # noqa: BLE001
             _log.warn("realtime.fanout.degraded", run_id=event.run_id, sequence=sequence)
+    if hub is not None:
+        publish = getattr(hub, "publish", None)
+        if callable(publish):
+            publish(channel, payload)
     _log.info(
         "realtime.event.appended",
         run_id=event.run_id,

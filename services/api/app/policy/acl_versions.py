@@ -63,6 +63,18 @@ class AclCacheInvalidator(Protocol):
     async def invalidate_tenant(self, context: RequestContext, namespace: str) -> int: ...
 
 
+class AclChangeNotifier(Protocol):
+    """Told after a version bump. `realtime.RealtimeHub` is the implementation that matters.
+
+    Best effort by design: the bump is already durable and the cache already invalidated, so a
+    notifier that cannot answer must not turn a successful ACL change into a failed request. The
+    connection it failed to revoke still denies on its next authorization check, because every
+    subscribe re-runs `authorize_subscribe` against the server-side version.
+    """
+
+    async def acl_changed(self, tenant_id: str, version: str) -> None: ...
+
+
 class AclVersionUnavailable(InternalError):
     """The registry could not be read. Fail closed: no version means no authorized read."""
 
@@ -91,17 +103,19 @@ def _as_counter(version: str, *, reason_code: str) -> int:
 class AclVersionRegistry:
     """Owns the current ACL version of each tenant and the invalidation that follows a change."""
 
-    __slots__ = ("_cache", "_namespaces", "_store")
+    __slots__ = ("_cache", "_namespaces", "_notifier", "_store")
 
     def __init__(
         self,
         store: AclVersionStore,
         invalidator: AclCacheInvalidator | None = None,
         *,
+        notifier: AclChangeNotifier | None = None,
         namespaces: tuple[str, ...] = ACL_DEPENDENT_NAMESPACES,
     ) -> None:
         self._store = store
         self._cache = invalidator
+        self._notifier = notifier
         self._namespaces = namespaces
 
     async def current(self, tenant_id: str) -> str:
@@ -172,6 +186,10 @@ class AclVersionRegistry:
         # and repopulate the cache under the old version; this order makes every request after the
         # write miss, because the key embeds the version it was evaluated against.
         invalidated = await self._invalidate(context)
+        # Then tell the live connections. This is not part of the durability of the change: a
+        # notifier failure is logged and tolerated because the version is already stored, the cache
+        # is already purged, and every later subscribe re-checks the stored value.
+        await self._notify(tenant_id, str(held))
         _log.security(
             "acl.changed",
             tenant_id=tenant_id,
@@ -188,6 +206,21 @@ class AclVersionRegistry:
             decision = deny(context, Action.ACL_ADMIN, Reason.ROLE_DENIED)
             audit.record(decision, context)
             decision.raise_if_denied()
+
+    async def _notify(self, tenant_id: str, version: str) -> None:
+        """Best effort. The version is already committed; a failed notification is a stale socket,
+        not a failed ACL change, and the socket's next authorization check still denies."""
+        if self._notifier is None:
+            return
+        try:
+            await self._notifier.acl_changed(tenant_id, version)
+        except Exception:  # noqa: BLE001
+            _log.warn(
+                "acl.notify.failed",
+                reason_code="acl_notify_failed",
+                tenant_id=tenant_id,
+                acl_version=version,
+            )
 
     async def _invalidate(self, context: RequestContext) -> int:
         if self._cache is None:
@@ -212,6 +245,7 @@ __all__ = [
     "INITIAL_VERSION",
     "AclCacheInvalidator",
     "AclCacheNotInvalidated",
+    "AclChangeNotifier",
     "AclVersionNotMonotonic",
     "AclVersionRegistry",
     "AclVersionStore",

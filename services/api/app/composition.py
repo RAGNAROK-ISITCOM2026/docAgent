@@ -152,7 +152,9 @@ from .privacy.rights_repository import PostgresRightsRepository
 from .privacy.schemas import RightsRequestState
 from .privacy.service import RightsRepositoryUnavailable, restriction_for_object
 from .realtime.authorization import RunAccess
+from .realtime.fanout import RedisFanoutSubscriber
 from .realtime.service import MAX_RESUME_EVENTS
+from .realtime.subscriptions import ConnectionLimits, RealtimeHub
 
 _log = StructuredLogger()
 
@@ -376,14 +378,42 @@ class AmqpPublisher:
 
     The connection is made once (aio-pika reconnects underneath) and the channel is per publish,
     because a channel is cheap and a channel error must not poison later publishes.
+
+    The queue topology carries the dead-letter path: each work queue is declared with
+    `x-dead-letter-exchange`, so a worker's `nack(requeue=False)` routes the message to
+    `<queue><suffix>` instead of dropping it. The API owns this declaration because it is the unit
+    that is up before any worker is, and a queue created by a consumer would have no DLX.
     """
 
-    __slots__ = ("_connection", "_lock", "_url")
+    # The exchange every work queue dead-letters through. One exchange, many routing keys.
+    DLX_EXCHANGE = "docagent.dlx"
 
-    def __init__(self, url: str) -> None:
+    __slots__ = (
+        "_connection",
+        "_dlq_ttl_ms",
+        "_lock",
+        "_max_queue_length",
+        "_message_ttl_ms",
+        "_suffix",
+        "_url",
+    )
+
+    def __init__(
+        self,
+        url: str,
+        *,
+        max_queue_length: int = 1000,
+        message_ttl_ms: int = 3_600_000,
+        dlq_suffix: str = ".dlq",
+        dlq_ttl_ms: int = 7 * 24 * 3_600_000,
+    ) -> None:
         self._url = url
         self._connection: Any = None
         self._lock = asyncio.Lock()
+        self._max_queue_length = max_queue_length
+        self._message_ttl_ms = message_ttl_ms
+        self._suffix = dlq_suffix
+        self._dlq_ttl_ms = dlq_ttl_ms
 
     async def _channel(self) -> Any:
         import aio_pika
@@ -394,17 +424,38 @@ class AmqpPublisher:
         return await self._connection.channel(publisher_confirms=True)
 
     async def ensure_topology(self) -> None:
-        """Declare every durable route before readiness can pass on a fresh broker."""
+        """Declare every durable route and its dead-letter path before readiness passes."""
         import aio_pika
 
         channel = await self._channel()
         try:
+            dead_letters = await channel.declare_exchange(
+                self.DLX_EXCHANGE, aio_pika.ExchangeType.TOPIC, durable=True
+            )
             for route in ROUTES.values():
                 exchange = await channel.declare_exchange(
                     route.exchange, aio_pika.ExchangeType.TOPIC, durable=True
                 )
-                queue = await channel.declare_queue(route.routing_key, durable=True)
+                dead_letter_key = f"{route.routing_key}{self._suffix}"
+                queue = await channel.declare_queue(
+                    route.routing_key,
+                    durable=True,
+                    arguments={
+                        "x-max-length": self._max_queue_length,
+                        "x-message-ttl": self._message_ttl_ms,
+                        "x-dead-letter-exchange": self.DLX_EXCHANGE,
+                        "x-dead-letter-routing-key": dead_letter_key,
+                    },
+                )
                 await queue.bind(exchange, routing_key=route.routing_key)
+                # The DLQ is bounded by time, not by count: 7 days is long enough for an operator
+                # to drain it and short enough that a broken worker cannot fill the disk.
+                dlq = await channel.declare_queue(
+                    dead_letter_key,
+                    durable=True,
+                    arguments={"x-message-ttl": self._dlq_ttl_ms},
+                )
+                await dlq.bind(dead_letters, routing_key=dead_letter_key)
         finally:
             await channel.close()
 
@@ -3917,6 +3968,21 @@ async def wire(app: Any, settings: Settings) -> None:
 
     pool = await open_pool(settings)
     app.state.db_pool = pool
+    # The realtime registry is created before the ACL registry so an ACL bump can revoke the
+    # sockets that were authorized under the old version. The connection caps and heartbeat
+    # intervals come from `Settings`, which validated them at boot.
+    realtime_hub = wiring.register(
+        "realtime_hub",
+        RealtimeHub(
+            limits=ConnectionLimits(
+                per_user=settings.realtime_max_connections_per_user,
+                per_tenant=settings.realtime_max_connections_per_tenant,
+                per_process=settings.realtime_max_connections_per_process,
+            ),
+            ping_interval=float(settings.realtime_ping_interval_seconds),
+            idle_timeout=float(settings.realtime_idle_timeout_seconds),
+        ),
+    )
     wiring.register("tenant_memberships", PostgresTenantMemberships(pool))
     # The registry, not the bare store: `AclVersionSource.current` must return a `str`, and only
     # the registry turns an absent row into `INITIAL_VERSION` and refuses a store that errors.
@@ -3938,18 +4004,35 @@ async def wire(app: Any, settings: Settings) -> None:
     wiring.register(
         "acl_version_registry",
         AclVersionRegistry(
-            PostgresAclVersions(pool) if settings.sql_repositories else InMemoryAclVersions()
+            PostgresAclVersions(pool) if settings.sql_repositories else InMemoryAclVersions(),
+            notifier=realtime_hub,
         ),
         provisional=not settings.sql_repositories,
     )
 
     # --- real adapters -----------------------------------------------------------------------
-    publisher = wiring.register("publisher", AmqpPublisher(settings.rabbitmq_url.resolve()))
+    publisher = wiring.register(
+        "publisher",
+        AmqpPublisher(
+            settings.rabbitmq_url.resolve(),
+            max_queue_length=settings.rabbitmq_max_queue_length,
+            message_ttl_ms=settings.rabbitmq_message_ttl_ms,
+            dlq_suffix=settings.rabbitmq_dlq_suffix,
+            dlq_ttl_ms=settings.rabbitmq_dlq_ttl_ms,
+        ),
+    )
     depth = wiring.register(
         "queue_depth_probe",
         AmqpQueueDepth(settings.rabbitmq_url.resolve(), settings.broker_backpressure_queue),
     )
     fanout = wiring.register("fanout", RedisFanout(settings.redis_url.resolve()))
+    # The read side of the same transport. Started by the lifespan, not here: `wire()` is also
+    # called by suites that never run one, and a background task created on a loop that ends is a
+    # cancelled task, not a subscriber.
+    realtime_subscriber = wiring.register(
+        "realtime_subscriber",
+        RedisFanoutSubscriber(settings.redis_url.resolve(), realtime_hub),
+    )
     # `policy.usage.UsageCounterPort`, requested by teammate B in handoff.md: the
     # predicate is theirs, the storage is the composition root's.
     usage = wiring.register("usage_counter", RedisUsageCounter(settings.redis_url.resolve()))
@@ -4216,7 +4299,7 @@ async def wire(app: Any, settings: Settings) -> None:
         await depth()
 
     app.state.readiness_probes = {"database": database_probe, "broker": broker_probe}
-    app.state.closeables = [publisher, depth, fanout, usage]
+    app.state.closeables = [publisher, depth, fanout, realtime_subscriber, usage]
     _log.info(
         "composition.wired",
         kind=settings.env,

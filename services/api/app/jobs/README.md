@@ -186,17 +186,30 @@ Schemas live in `packages/contracts/`.
 > `POST /privacy/rights-requests` (`../privacy/router.py`) is still a gate-without-deduplication;
 > that router belongs to the privacy module.
 >
-> Still not implemented: the DLQ path, `models.py`, and the PostgreSQL `JobRepository` — the last
+> Still not implemented: `models.py`, and the PostgreSQL `JobRepository` — the last
 > one is blocked on migrations (`jobs.job_id` and `jobs.correlation_id` are `sa.Uuid()` while the
 > API mints ADR-0019 opaque ids, and `jobs.idempotency_key` is `NOT NULL` but is not threaded
 > through `create_job`). `router.py` and `schemas.py` are still imported by no test.
+>
+> **The dead-letter path is now built.** `composition.AmqpPublisher.ensure_topology` declares each
+> work queue with `x-dead-letter-exchange` (`docagent.dlx`), `x-dead-letter-routing-key`
+> (`<queue><RABBITMQ_DLQ_SUFFIX>`), `x-max-length` (`RABBITMQ_MAX_QUEUE_LENGTH`) and
+> `x-message-ttl` (`RABBITMQ_MESSAGE_TTL_MS`), and declares one durable DLQ per route bound to the
+> DLX with a 7-day TTL (`RABBITMQ_DLQ_TTL_MS`). The API owns this because it is up before any
+> worker: a queue a consumer creates has no DLX, and `nack(requeue=False)` would then discard every
+> failed delivery instead of routing it. The three env names were already in `infra/env/api.env`
+> and are now read and validated by `core.settings`.
 
 ### P0
 - [x] Job and run tables with explicit status transitions and a terminal-state guard
 - [x] Idempotency key per `(tenant_id, operation, client_key)`, replaying the stored response
-- [~] Publisher with publisher confirms, bounded retry, and a dead-letter path *(confirms,
-      persistence and a 3-attempt bounded retry are in `composition.AmqpPublisher`; the
-      dead-letter path is not built — a final failure flags the row and surfaces the error.)*
+- [x] Publisher with publisher confirms, bounded retry, and a dead-letter path *(confirms,
+      persistence and a 3-attempt bounded retry are in `composition.AmqpPublisher`; the DLX/DLQ
+      topology is declared from `RABBITMQ_MAX_QUEUE_LENGTH` / `RABBITMQ_MESSAGE_TTL_MS` /
+      `RABBITMQ_DLQ_SUFFIX` / `RABBITMQ_DLQ_TTL_MS` before readiness, so a worker's
+      `nack(requeue=False)` routes to the DLQ instead of discarding. A final API publish failure
+      still flags the row and surfaces the error — the broker cannot dead-letter a message it never
+      received.)*
 - [x] Routing table with per-type concurrency caps (OCR = 1 to start)
 - [x] Back-pressure threshold with a clear rejection status, not a silent queue
 - [ ] Integration test: publish, consume, ack, retry, dead-letter

@@ -177,17 +177,41 @@ assumed.
 > became unavoidable rather than merely desirable: the row carries an aware `datetime` for
 > `emitted_at`, which `json.dumps` cannot serialise.
 >
-> Still open: the handshake refusal and the SSE generator are now covered by
-> `tests/transport/test_realtime_transport.py`, but heartbeat, back-pressure accounting and the
-> Redis *subscriber* are not implemented. The event-type enum matches the contract; the P1 item
-> below listing `run.started` / `finding.created` / `suggestion.created` is stale README prose,
-> not a code gap.
+> **Heartbeat, back-pressure, connection caps, the subscription registry and the Redis
+> subscriber are now implemented (2026-12-06).** The socket is three tasks — receive, send,
+> heartbeat — and one `RealtimeHub` per process:
 >
-> Not implemented at all: heartbeat (`REALTIME_PING_INTERVAL` / `REALTIME_IDLE_TIMEOUT` are read
-> into `Settings` and then used by nothing), per-connection back-pressure accounting, the
-> connection caps, the subscription registry with its ACL-version re-check, and the Redis
-> *subscriber* (the publisher exists; nothing consumes the channel yet, so the SSE path still
-> polls the journal — which is the documented degraded mode, not a new gap).
+> * `subscriptions.RealtimeHub` registers each connection, enforces
+>   `REALTIME_MAX_CONNECTIONS_PER_USER` / `..._PER_TENANT` / `..._PER_PROCESS` (a refused upgrade
+>   closes `1013` with `reason_code=connection_limit`), tracks which run each connection may
+>   receive, stamps the `acl_version` it was authorized under, and owns one bounded `SendQueue`
+>   per connection.
+> * `backpressure.SendQueue` is a bounded deque plus an `asyncio.Event`, not an `asyncio.Queue`:
+>   `close()` must wake a consumer parked in `get()` (every close path does), and no frame may be
+>   lost to a timeout race because the sender never cancels its read. A full queue is a **slow
+>   consumer**, closed with `1013`; the drop is logged as `realtime.slow_consumer`.
+> * `heartbeat.Heartbeat` pings every `REALTIME_PING_INTERVAL` and closes a peer that sent nothing
+>   for `REALTIME_IDLE_TIMEOUT` with `1001`. Both are monotonic-clock measurements; only an
+>   *inbound* frame resets the idle clock, so a vanished peer cannot look alive. A client `ping`
+>   is answered `pong`; a malformed frame is refused as `validation_failed` without dropping the
+>   socket.
+> * `fanout.RedisFanoutSubscriber` consumes `rt:*` and routes into the hub. It retries forever and
+>   is best effort by contract: while it is down the client still replays from PostgreSQL, and
+>   every later subscribe re-authorizes against the stored ACL version. The SSE fallback still
+>   polls the journal — that is the documented degraded mode, not a new gap.
+> * An ACL bump notifies the hub (`AclVersionRegistry(..., notifier=hub)`): every connection on the
+>   tenant stamped with an older version has its subscriptions dropped and is closed `1008`, so a
+>   socket opened before a revocation cannot keep receiving after it.
+>
+> Every outbound frame — replay, ack, refusal, ping — goes through the one bounded queue, so a
+> slow client cannot make one path grow memory while another is bounded. The send loop dedupes by
+> `(run_id, sequence)`: a local publish and the Redis copy of the same event arrive twice, and the
+> second is dropped.
+>
+> The event-type enum matches the contract; the P1 item below listing `run.started` /
+> `finding.created` / `suggestion.created` is stale README prose, not a code gap.
+
+The counter-intuitive part is worth keeping in mind when extending it: `_decide` denies only on
 >
 > **`run_access_provider` is now real** (`composition.PostgresRunAccess`): `runs -> jobs ->
 documents` with `document_acl` beside it. Its absence was not a missing feature but a broken
@@ -209,17 +233,22 @@ today is a run naming more than one document, because `jobs` has a single `docum
 > the migrations listed in `../composition.py`.
 
 ### P0
-- [ ] Authenticate the handshake from trusted-proxy identity headers only; reject anonymous
-      upgrades and log the attempt as a security event.
-- [ ] Authorize per run on `subscribe`, and re-check on every ACL version change broadcast by
-      `../policy`; drop subscriptions that no longer pass.
+- [x] Authenticate the handshake from trusted-proxy identity headers only; reject anonymous
+      upgrades and log the attempt as a security event. *(`core.identity` middleware, before the
+      router; `test_an_upgrade_from_an_untrusted_peer_is_closed_with_1008`.)*
+- [x] Authorize per run on `subscribe`, and re-check on every ACL version change broadcast by
+      `../policy`; drop subscriptions that no longer pass. *(`authorization.authorize_subscribe` on
+      every subscribe; `AclVersionRegistry(notifier=hub)` closes stale connections with `1008`.)*
 - [x] Append every event to `run_events` **before** publishing to Redis; the journal is the contract.
 - [x] Monotonic `sequence` per `run_id`; clients reconnect with `last_sequence` and get the gap.
-- [ ] Heartbeat with `REALTIME_PING_INTERVAL` / `REALTIME_IDLE_TIMEOUT`; close cleanly with a code
-      the client can distinguish from a network failure.
-- [ ] Backpressure: bounded per-connection send queue; a slow consumer is disconnected with a
-      resumable code rather than allowed to grow API memory.
-- [ ] Connection limits: `REALTIME_MAX_CONNECTIONS_PER_USER`, `..._PER_TENANT`, `..._PER_PROCESS`.
+- [x] Heartbeat with `REALTIME_PING_INTERVAL` / `REALTIME_IDLE_TIMEOUT`; close cleanly with a code
+      the client can distinguish from a network failure. *(`heartbeat.py`; idle close is `1001`, a
+      client `ping` is answered `pong`.)*
+- [x] Backpressure: bounded per-connection send queue; a slow consumer is disconnected with a
+      resumable code rather than allowed to grow API memory. *(`backpressure.py`; close `1013`.)*
+- [x] Connection limits: `REALTIME_MAX_CONNECTIONS_PER_USER`, `..._PER_TENANT`, `..._PER_PROCESS`.
+      *(`subscriptions.RealtimeHub.open`; refused upgrade closes `1013` with
+      `reason_code=connection_limit`.)*
 - [x] Commands validated with Pydantic, authorized through `../policy`, and idempotent by
       `command_id`; `approve` re-checks permission **at approval time**. *(`commands.py`;
       `test_a_replayed_approve_approves_exactly_once`, `test_three_retries_still_execute_once`,

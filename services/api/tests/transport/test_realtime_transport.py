@@ -18,6 +18,7 @@ from datetime import UTC, datetime
 
 import pytest
 from factories import make_record
+from starlette.websockets import WebSocketDisconnect
 from transport_harness import TENANT_A, build_app, edge_headers, make_client, run
 
 from app.core.context import DEFAULT_CORPUS
@@ -31,7 +32,9 @@ CORRELATION_ID = "cid-0123456789abcdef"
 EMITTED_AT = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 
 
-def seeded_app(*, state: RunState = RunState.RUNNING, review_required: bool = False) -> object:
+def seeded_app(
+    *, state: RunState = RunState.RUNNING, review_required: bool = False, **settings: object
+) -> object:
     """An app with one run this tenant may read, and one journal event against it.
 
     `run_access_provider` is overridden, and the reason is worth recording: the wired
@@ -41,8 +44,11 @@ def seeded_app(*, state: RunState = RunState.RUNNING, review_required: bool = Fa
     but it means that with the provisional adapter every subscribe -- SSE and WebSocket alike --
     is refused `acl_denied`, so the streaming surface cannot be exercised through it at all.
     This override supplies the `AclRecord` the real adapter will supply once the join exists.
+
+    `**settings` reaches `build_app`, so a test can shorten the heartbeat interval or set the
+    connection caps without duplicating the rest of the wiring.
     """
-    app = build_app()
+    app = build_app(**settings)
 
     async def provide(context: object, run_id: str) -> RunAccess | None:
         held = await app.state.run_repository.get(
@@ -277,8 +283,6 @@ def test_an_extra_field_on_a_command_is_refused_not_ignored() -> None:
 
 def test_an_upgrade_from_an_untrusted_peer_is_closed_with_1008() -> None:
     """The middleware refuses the upgrade before the handler is reached."""
-    from starlette.websockets import WebSocketDisconnect
-
     client = make_client(build_app(), peer=("203.0.113.9", 4000))
     with (
         pytest.raises(WebSocketDisconnect) as refusal,
@@ -287,6 +291,84 @@ def test_an_upgrade_from_an_untrusted_peer_is_closed_with_1008() -> None:
         pass
 
     assert refusal.value.code == 1008
+
+
+def test_a_ping_frame_is_answered_with_a_pong() -> None:
+    """A `pong`-driven client keeps its own clock fed through the server's control frame."""
+    app = seeded_app()
+
+    with make_client(app).websocket_connect("/api/v1/ws", headers=edge_headers()) as socket:
+        socket.send_json({"type": "ping"})
+        answer = socket.receive_json()
+
+    assert answer == {"type": "pong"}
+
+
+def test_a_non_json_frame_is_refused_without_closing_the_socket() -> None:
+    """A malformed frame is a refusal, not a reason to drop a working connection."""
+    app = seeded_app()
+
+    with make_client(app).websocket_connect("/api/v1/ws", headers=edge_headers()) as socket:
+        socket.send_text("this is not json")
+        refusal = socket.receive_json()
+        # Still usable.
+        socket.send_json({"type": "ping"})
+        answer = socket.receive_json()
+
+    assert refusal == {
+        "type": "command_rejected",
+        "error_code": "validation_failed",
+        "retryable": False,
+    }
+    assert answer == {"type": "pong"}
+
+
+def test_a_missing_hub_is_closed_with_1011_rather_than_hanging() -> None:
+    """A wiring failure is not a client error; the socket is closed, not left open."""
+    app = seeded_app()
+    del app.state.realtime_hub  # type: ignore[attr-defined]
+
+    with (
+        pytest.raises(WebSocketDisconnect) as refusal,
+        make_client(app).websocket_connect("/api/v1/ws", headers=edge_headers()),
+    ):
+        pass
+
+    assert refusal.value.code == 1011
+
+
+def test_the_connection_cap_refuses_the_extra_socket_with_a_resumable_code() -> None:
+    """`REALTIME_MAX_CONNECTIONS_PER_USER`: the second tab is told to retry, not that it is bad."""
+    app = seeded_app(realtime_max_connections_per_user=1)
+    client = make_client(app)
+
+    refusal: WebSocketDisconnect | None = None
+    with (
+        client.websocket_connect("/api/v1/ws", headers=edge_headers()),
+        client.websocket_connect("/api/v1/ws", headers=edge_headers()) as second,
+    ):
+        try:
+            # The handshake is accepted before the cap is checked, so the refusal arrives as a
+            # close on the first read rather than as a failed upgrade.
+            second.receive_json()
+        except WebSocketDisconnect as closed:
+            refusal = closed
+
+    assert refusal is not None
+    assert refusal.code == 1013
+    assert refusal.reason == "connection_limit"
+
+
+def test_the_heartbeat_pings_and_then_closes_an_idle_socket_with_1001() -> None:
+    """The ping and the idle close are distinguishable from a network failure by their codes."""
+    app = seeded_app(realtime_ping_interval_seconds=1, realtime_idle_timeout_seconds=2)
+
+    with make_client(app).websocket_connect("/api/v1/ws", headers=edge_headers()) as socket:
+        assert socket.receive_json() == {"type": "ping"}
+        with pytest.raises(WebSocketDisconnect) as closed:
+            socket.receive_json()
+
+    assert closed.value.code == 1001
 
 
 def test_a_command_on_a_terminal_run_is_refused() -> None:

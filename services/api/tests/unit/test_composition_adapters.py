@@ -84,7 +84,12 @@ def test_a_development_environment_may_run_the_provisional_adapters() -> None:
 
 
 def test_amqp_publisher_declares_every_durable_route(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The first readiness probe must not depend on a worker having created its queue."""
+    """The first readiness probe must not depend on a worker having created its queue.
+
+    The queue arguments are part of the assertion, not incidental: a work queue declared without
+    `x-dead-letter-exchange` turns a worker's `nack(requeue=False)` into a discard, which is the
+    failure the dead-letter path exists to prevent.
+    """
     topic = object()
     monkeypatch.setitem(
         sys.modules,
@@ -92,7 +97,7 @@ def test_amqp_publisher_declares_every_durable_route(monkeypatch: pytest.MonkeyP
         SimpleNamespace(ExchangeType=SimpleNamespace(TOPIC=topic)),
     )
     exchanges: list[tuple[str, object, bool]] = []
-    queues: list[tuple[str, bool]] = []
+    queues: list[tuple[str, bool, dict[str, object]]] = []
     bindings: list[tuple[str, str, str]] = []
 
     class FakeExchange:
@@ -115,8 +120,10 @@ def test_amqp_publisher_declares_every_durable_route(monkeypatch: pytest.MonkeyP
             exchanges.append((name, exchange_type, durable))
             return FakeExchange(name)
 
-        async def declare_queue(self, name: str, *, durable: bool) -> FakeQueue:
-            queues.append((name, durable))
+        async def declare_queue(
+            self, name: str, *, durable: bool, arguments: dict[str, object] | None = None
+        ) -> FakeQueue:
+            queues.append((name, durable, arguments or {}))
             return FakeQueue(name)
 
         async def close(self) -> None:
@@ -128,13 +135,30 @@ def test_amqp_publisher_declares_every_durable_route(monkeypatch: pytest.MonkeyP
         return channel
 
     monkeypatch.setattr(AmqpPublisher, "_channel", fake_channel)
-    publisher = AmqpPublisher("amqp://unused")
+    publisher = AmqpPublisher("amqp://unused", message_ttl_ms=1000, dlq_ttl_ms=9999)
     asyncio.run(publisher.ensure_topology())
 
     routes = tuple(ROUTES.values())
-    assert exchanges == [(route.exchange, topic, True) for route in routes]
-    assert queues == [(route.routing_key, True) for route in routes]
-    assert bindings == [(route.routing_key, route.exchange, route.routing_key) for route in routes]
+    # The DLX is declared once, before any work exchange.
+    assert exchanges[0] == (AmqpPublisher.DLX_EXCHANGE, topic, True)
+    assert exchanges[1:] == [(route.exchange, topic, True) for route in routes]
+
+    work = {name: arguments for name, _, arguments in queues if not name.endswith(".dlq")}
+    for route in routes:
+        arguments = work[route.routing_key]
+        assert arguments["x-max-length"] == 1000
+        assert arguments["x-message-ttl"] == 1000
+        assert arguments["x-dead-letter-exchange"] == AmqpPublisher.DLX_EXCHANGE
+        assert arguments["x-dead-letter-routing-key"] == f"{route.routing_key}.dlq"
+
+    dlqs = {name: arguments for name, _, arguments in queues if name.endswith(".dlq")}
+    assert set(dlqs) == {f"{route.routing_key}.dlq" for route in routes}
+    assert all(arguments["x-message-ttl"] == 9999 for arguments in dlqs.values())
+    dlq_bindings = [binding for binding in bindings if binding[1] == AmqpPublisher.DLX_EXCHANGE]
+    assert dlq_bindings == [
+        (f"{route.routing_key}.dlq", AmqpPublisher.DLX_EXCHANGE, f"{route.routing_key}.dlq")
+        for route in routes
+    ]
     assert channel.closed
 
 

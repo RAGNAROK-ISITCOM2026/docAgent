@@ -97,6 +97,7 @@ def build_executor(app: Any) -> Any:
         journal = _require(state, "event_journal")
         runs: RunRepository = _require(state, "run_repository")
         fanout = getattr(state, "fanout", None)
+        hub = getattr(state, "realtime_hub", None)
         filters = {"tenant_id": str(context.tenant_id), "run_id": access.run_id}
         now = datetime.now(UTC)
 
@@ -151,6 +152,7 @@ def build_executor(app: Any) -> Any:
             ),
             journal=journal,
             fanout=fanout,
+            hub=hub,
         )
         _log.info(
             "realtime.command.executed",

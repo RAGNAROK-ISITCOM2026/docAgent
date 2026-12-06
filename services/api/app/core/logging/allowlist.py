@@ -65,6 +65,7 @@ _OUTCOME: Final[frozenset[str]] = frozenset(
         "role_count",
         "result_count",
         "dropped_count",
+        "connection_count",  # live sockets in the process; a count, never an identifier
         # Agent-run outputs and the LLM binding: counts and a boolean, never content.
         "section_count",
         "claim_count",

@@ -40,6 +40,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # connection pool: building the app object must stay synchronous and side-effect free so
         # the OpenAPI document can be generated without a database.
         await wire(app, resolved)
+        subscriber = getattr(app.state, "realtime_subscriber", None)
+        if subscriber is not None:
+            # The hub already delivers this process's emits directly; the subscriber adds the
+            # frames published by another replica. It is deliberately best effort.
+            await subscriber.start()
         log.info("api.started", kind=resolved.env)
         try:
             yield
