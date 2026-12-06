@@ -30,6 +30,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from ipaddress import ip_address
 from typing import Any, Final, Self
 from urllib.parse import urlsplit
 
@@ -58,6 +59,14 @@ ALLOWED_SCHEMES: Final[frozenset[str]] = frozenset({"http", "https"})
 # `InternalApiSettings`. The operator must list it in the API's agent-surface allowlist.
 DEFAULT_SERVICE_ID: Final = "worker-agent"
 _SERVICE_ID_RE: Final[re.Pattern[str]] = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+
+
+def _is_ip_address(value: str) -> bool:
+    try:
+        ip_address(value.strip())
+    except ValueError:
+        return False
+    return True
 
 
 def _assert_base_url(raw: str) -> str:
@@ -104,6 +113,18 @@ class InternalApiSettings:
     service_id: str = DEFAULT_SERVICE_ID
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
     connect_timeout_seconds: float = DEFAULT_CONNECT_TIMEOUT_SECONDS
+    # The address this worker ORIGINATES internal calls from. Unset in production, where the
+    # separation is a real one: the worker sits on `docagent-internal` and the edge on
+    # `docagent-edge`, so their peer addresses cannot collide and `API_INTERNAL_PEER_CIDRS` can
+    # exclude the proxy network by construction.
+    #
+    # It exists for the single-host developer stack, where the API, the web BFF and this worker
+    # all run on loopback and would otherwise present the SAME peer address. `internal_principal`
+    # refuses that by design -- the two CIDR sets may not overlap -- so without a way to choose a
+    # source address the worker is indistinguishable from the browser plane and every callback is
+    # refused `untrusted_peer`. Binding a second loopback address restores the distinction the
+    # network provides in production, and it narrows this worker rather than widening the API.
+    local_address: str | None = None
 
     def __repr__(self) -> str:
         return (
@@ -121,11 +142,18 @@ class InternalApiSettings:
             raise AdapterUnavailable("runtime_adapter_unavailable", reason="service_id_invalid")
         if self.timeout_seconds <= 0 or self.connect_timeout_seconds <= 0:
             raise AdapterUnavailable("runtime_adapter_unavailable", reason="timeout_not_positive")
+        if self.local_address is not None and not _is_ip_address(self.local_address):
+            # A hostname here would be resolved at connect time and could pick an address this
+            # operator did not intend. An IP literal is the only unambiguous answer.
+            raise AdapterUnavailable(
+                "runtime_adapter_unavailable", reason="local_address_is_not_an_ip"
+            )
         return InternalApiSettings(
             base_url=_assert_base_url(self.base_url),
             service_id=self.service_id,
             timeout_seconds=self.timeout_seconds,
             connect_timeout_seconds=self.connect_timeout_seconds,
+            local_address=self.local_address,
         )
 
     def log_fields(self) -> dict[str, object]:
@@ -147,11 +175,14 @@ class InternalApiClient:
 
         self._settings = settings.validated()
         self._logger = logger
+        local = self._settings.local_address
         self._client = httpx.Client(
             base_url=f"{self._settings.base_url}/{API_VERSION}",
             timeout=httpx.Timeout(
                 self._settings.timeout_seconds, connect=self._settings.connect_timeout_seconds
             ),
+            # Unset in production; see `InternalApiSettings.local_address`.
+            transport=None if local is None else httpx.HTTPTransport(local_address=local),
             follow_redirects=False,
             headers={
                 # The API's `internal_principal` reads this and refuses anything not in the

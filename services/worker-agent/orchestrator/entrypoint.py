@@ -76,6 +76,9 @@ EX_OK = 0
 ENV_BROKER_URL = "RABBITMQ_URL"
 ENV_INTERNAL_API_URL = "INTERNAL_API_URL"
 ENV_INTERNAL_API_SERVICE_ID = "INTERNAL_API_SERVICE_ID"
+# Unset in production, where the worker and the edge sit on different docker networks. Set on a
+# single-host developer stack so this worker's peer address differs from the browser plane's.
+ENV_INTERNAL_API_LOCAL_ADDRESS = "INTERNAL_API_LOCAL_ADDRESS"
 # BM25 scores are normalised to [0, 1]; below this a block is not evidence. Lower than the vector
 # default because a lexical score is spread thinner across a question's words.
 ENV_LEXICAL_MIN_SCORE = "AGENT_LEXICAL_MIN_SCORE"
@@ -261,6 +264,7 @@ def consume(
         InternalApiSettings(
             base_url=env[ENV_INTERNAL_API_URL],
             service_id=env.get(ENV_INTERNAL_API_SERVICE_ID) or DEFAULT_SERVICE_ID,
+            local_address=(env.get(ENV_INTERNAL_API_LOCAL_ADDRESS) or "").strip() or None,
         ),
         logger=logger,
     )

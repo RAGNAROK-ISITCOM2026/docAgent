@@ -86,10 +86,18 @@ Smallest reversible step first.
    automatically after the push but pauses here until a reviewer approves; this is intentionally
    not an unattended deploy while the existing protection is configured.
 4. Deploy uses `compose.yaml` + `compose.observability.yaml` + `compose.prod.yaml`, including
-   always-on Alloy. It does not activate the `workers` or `qdrant` profile, does not build/pull
-   DocAgent images. The workflow reclaims unused Docker builder cache but does not remove orphan
-   containers. If `worker-agent` or Qdrant is already running under this Compose project, the
-   deploy fails without changing containers so an operator can review the state.
+   always-on Alloy **and `worker-agent`**, which has no profile since in-document lexical
+   retrieval replaced the missing vector stack. It does not activate the `qdrant` profile and
+   does not build or pull DocAgent images. The workflow reclaims unused Docker builder cache but
+   does not remove orphan containers.
+
+   **A running Qdrant fails the deploy before anything is touched.** The gate refuses rather
+   than stopping it, so a Qdrant started by hand blocks every subsequent deploy with
+   `disabled service(s) are already running: qdrant` until an operator removes it. The same
+   combination is asserted on the hosted side: the `gates` job fails if the production render
+   contains Qdrant or omits `worker-agent`. Enabling it is therefore a reviewed change to this
+   workflow and to `infra/capacity/budget.md`, never a flag — see
+   [`14-move-qdrant-or-observability.md`](./14-move-qdrant-or-observability.md).
 5. Every included unit must become healthy (or a successful one-shot migration) within the
    configured health timeout. `scripts/smoke-test.sh` then runs automatically. Expected
    observation: TLS >= 1.2 on 443, 80
@@ -119,6 +127,27 @@ docker compose -p docagent -f infra/compose/compose.yaml -f infra/compose/compos
 
 `--no-deps` is deliberate: it stops Compose from restarting PostgreSQL because `api` depends on
 it. Re-run `scripts/smoke-test.sh` afterwards even for one unit.
+
+### E. A deploy succeeded but runs do not move
+
+The stack is healthy, the smoke test passed, and a run still reads `accepted` with no steps and
+no tool calls. That is one of five distinct faults, and the browser cannot tell them apart: the
+publish never reached the broker, no queue was bound, `worker-agent` is not consuming, the api
+refused the worker on `/internal/v1`, or the run reached the review gate and is waiting for a
+person. Ask the host rather than guessing:
+
+```
+bash scripts/run-pipeline-probe.sh                      # all five links
+bash scripts/run-pipeline-probe.sh --run-id run-<id>    # plus that run's row and last events
+```
+
+It is read-only: it declares nothing, publishes nothing and restarts nothing, and it prints
+states, counts and reason codes only — never a payload, a subject or a credential. The two
+faults it is written to catch are the silent ones: a queue with messages and **zero consumers**
+(the worker died or refused to start, and `agent.run` just fills up), and an api whose
+`API_INTERNAL_PEER_CIDRS` or `API_INTERNAL_AGENT_SERVICE_IDS` is empty — both default to closed,
+so every worker callback is refused and the run never settles. `awaiting_review` is not a fault:
+the run worked and the gate is doing its job.
 
 ### D. Migrations
 
