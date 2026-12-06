@@ -119,6 +119,7 @@ API_ONLY: dict[str, str] = {
     "FinishBody": "/internal/v1 surface (internal_exports.py); not published by design",
     "FinishAnswer": "/internal/v1 surface (internal_exports.py); not published by design",
     "RunLedgerFinish": "/internal/v1 surface; not published in api-v1.yaml by design",
+    "RunProgress": "/internal/v1 surface; not published in api-v1.yaml by design",
     # The findings envelope and the report patch surface were declared in api-v1.yaml 1.4.0
     # (review note docs/contracts/review-notes/0004-report-editor-and-findings.md) and are now
     # compared like every other model.
