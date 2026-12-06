@@ -92,6 +92,12 @@ PATCH /internal/v1/runs/{run_id}          (two ports, told apart by `terminal`)
       200 -> {accepted: true, sequence}    409 path/body run_id disagree   404 other tenant
       also appends one AG-UI event: state, review_required, reason_key, error_code, metrics
 
+POST  /internal/v1/runs/{run_id}/progress  (RunProgressPort.node)
+      body {tenant_id, correlation_id, run_id, job_id, caller_kind,
+            event: step_started|step_finished|step_failed, step_id, error_code?}
+      200 -> {accepted: true, sequence}    409 path/body disagree   404 unknown run / other tenant
+      journals one AG-UI event; the run row is not touched
+
 PATCH /internal/v1/documents/{document_id}/versions/{version_id}/ocr
       body: the shared envelope + payload = PipelineResult.callback_payload()
       200 -> {accepted: true, sequence}
@@ -155,6 +161,7 @@ from .realtime.events import CorrelationId as StreamCorrelationId
 from .realtime.events import ErrorCode as StreamErrorCode
 from .realtime.events import Identifier as StreamIdentifier
 from .realtime.events import ReasonKey as StreamReasonKey
+from .realtime.events import StepId as StreamStepId
 
 router = APIRouter(prefix=INTERNAL_PREFIX, tags=["internal"], include_in_schema=False)
 _log = StructuredLogger()
@@ -235,6 +242,19 @@ class RunCallback(_WorkerIdentity):
     steps_used: int | None = Field(default=None, ge=0)
     tool_calls_used: int | None = Field(default=None, ge=0)
     section_count: int | None = Field(default=None, ge=0)
+
+
+class RunProgress(_WorkerIdentity):
+    """`POST /runs/{run_id}/progress` — one graph node starting, finishing or failing.
+
+    Narrates only: the run row is not touched, so a lost progress call changes nothing the API
+    vouches for. A step key and a code, never content.
+    """
+
+    run_id: StreamIdentifier
+    event: Literal["step_started", "step_finished", "step_failed"]
+    step_id: StreamStepId
+    error_code: StreamErrorCode | None = None
 
 
 class OcrResult(_Model):
@@ -415,7 +435,13 @@ async def report_run(
     scoped = _scoped(_tenant_of(request, declared), run_id=run_id)
 
     runs = get_adapter(request, "run_repository")
-    updated = await runs.record_state(filters=scoped, state=_run_state(body.status))
+    updated = await runs.record_state(
+        filters=scoped,
+        state=_run_state(body.status),
+        # Persisted, not only narrated: `GET /runs/{id}` reads the row, so a count carried only
+        # on the stream event read back as 0 on every reload.
+        tool_calls_used=body.tool_calls_used if isinstance(body, RunCallback) else None,
+    )
     if updated is None:
         raise NotFound("run not found", run_id=run_id)
     if isinstance(body, RunLedgerFinish):
@@ -457,6 +483,50 @@ async def report_run(
         state=body.status,
         error_code=error_code,
         sequence=sequence,
+    )
+    return CallbackAccepted(sequence=sequence)
+
+
+@router.post(
+    "/runs/{run_id}/progress",
+    response_model=CallbackAccepted,
+    status_code=status.HTTP_200_OK,
+    summary="Agent run node progress (worker-agent RunProgressPort)",
+)
+async def report_progress(
+    request: Request,
+    run_id: Annotated[str, Path(max_length=64)],
+    body: RunProgress,
+) -> CallbackAccepted:
+    """Journal one per-node event, so the stream moves while the run is working.
+
+    Until this existed the worker reported only its outcome, and the run page and the pipeline
+    view stayed on "no events" for the whole length of a run. The run must exist in the caller's
+    tenant, the same 404 as every other route here.
+    """
+    principal = _principal(request, request.app.state.settings.internal_agent_service_ids)
+    if body.run_id != run_id:
+        raise Conflict("run id in the path and the body disagree", run_id=run_id)
+    scoped = _scoped(_tenant_of(request, body.tenant_id), run_id=run_id)
+    held = await get_adapter(request, "run_repository").get(filters=scoped)
+    if held is None:
+        raise NotFound("run not found", run_id=run_id)
+    event_type = EventType(body.event)
+    sequence = await realtime.emit(
+        _service_context(principal, scoped["tenant_id"], run_id, body.correlation_id),
+        AguiEvent(
+            event=event_type,
+            run_id=run_id,
+            job_id=body.job_id,
+            correlation_id=body.correlation_id,
+            sequence=UNASSIGNED_SEQUENCE,
+            emitted_at=datetime.now(UTC),
+            step_id=body.step_id,
+            progress=1.0 if event_type is EventType.STEP_FINISHED else None,
+            error_code=_failure_code(event_type, body.error_code),
+        ),
+        journal=get_adapter(request, "event_journal"),
+        fanout=getattr(request.app.state, "fanout", None),
     )
     return CallbackAccepted(sequence=sequence)
 
@@ -792,5 +862,6 @@ __all__ = [
     "RunCallback",
     "RunCommandEnvelope",
     "RunLedgerFinish",
+    "RunProgress",
     "router",
 ]

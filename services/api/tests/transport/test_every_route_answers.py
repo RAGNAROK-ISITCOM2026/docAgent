@@ -301,6 +301,20 @@ INTERNAL_CALLS: tuple[InternalCall, ...] = (
         {"json": {"attempt": 1}, "headers": {"X-Tenant-Id": TENANT_A}},
     ),
     InternalCall(
+        "POST",
+        "/internal/v1/runs/{run_id}/progress",
+        "/internal/v1/runs/run-missing/progress",
+        AGENT_SERVICE,
+        {
+            "json": {
+                **_WORKER_ENVELOPE,
+                "run_id": "run-missing",
+                "event": "step_started",
+                "step_id": "retrieve",
+            }
+        },
+    ),
+    InternalCall(
         "PATCH",
         "/internal/v1/documents/{document_id}/versions/{version_id}/ocr",
         "/internal/v1/documents/doc-missing/versions/v-1/ocr",

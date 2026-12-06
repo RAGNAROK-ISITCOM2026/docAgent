@@ -18,7 +18,8 @@ export const POST = withSessionAndParams<{ runId: string }>(async (session, para
 
   // The API is the authority on the reviewer role and re-decides. Refusing here first means a
   // caller without the role never reaches the decision endpoint at all.
-  if (!session.roles.includes("reviewer")) {
+  // The same any-of the API applies (`api_v1.review_run`): `reviewer` or `tenant_admin`.
+  if (!session.roles.includes("reviewer") && !session.roles.includes("tenant_admin")) {
     return refuse("authorization_denied", 403, session.correlationId);
   }
 

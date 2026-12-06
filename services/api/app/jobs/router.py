@@ -30,12 +30,15 @@ from ..core.deps import (
     get_settings,
     get_usage_counter,
 )
+from ..core.logging import StructuredLogger
 from ..core.settings import Settings
 from ..documents import service as documents
 from ..documents.schemas import Document
 from ..errors import NotFound, ReviewRequired, ValidationFailed
 from ..policy import Action, QuotaKind, consume_usage_quota, require_permission
+from ..realtime import service as realtime
 from ..realtime.authorization import authorize_export
+from ..realtime.events import UNASSIGNED_SEQUENCE, AguiEvent, EventType
 from ..realtime.ws_router import _run_access
 from . import service
 from .findings import _assert_document_readable
@@ -50,6 +53,7 @@ from .schemas import ExportRequest, Job, JobPage, JobRequest, RunState
 _QUOTA_FOR: dict[JobKind, QuotaKind] = {JobKind.AGENT: QuotaKind.JOBS_PER_HOUR}
 
 router = APIRouter(tags=["jobs"])
+_log = StructuredLogger()
 
 # One constant per route, so the same client key on two different routes derives two keys.
 _JOB_ROUTE = "POST /jobs"
@@ -150,6 +154,7 @@ async def create_job(
     await _store_run_command(
         request, context, body, run_id=run_id, job_id=record.job_id, document=document
     )
+    await _announce_run(request, context, run_id=run_id, job_id=record.job_id)
     job = Job(
         job_id=record.job_id,
         kind=record.kind,
@@ -169,6 +174,41 @@ async def create_job(
         store=store,  # type: ignore[arg-type]
     )
     return job
+
+
+async def _announce_run(
+    request: Request, context: RequestContext, *, run_id: str, job_id: str
+) -> None:
+    """Journal `run_accepted`, so a client subscribing right away has a first frame.
+
+    Nothing was journalled at creation, so the stream stayed silent until the worker finished.
+    Best effort: the run row and the job already exist, and a journal fault must not turn an
+    accepted run into a 500 the client would retry into a second job.
+    """
+    journal = getattr(request.app.state, "event_journal", None)
+    if journal is None:
+        return
+    try:
+        await realtime.emit(
+            context,
+            AguiEvent(
+                event=EventType.RUN_ACCEPTED,
+                run_id=run_id,
+                job_id=job_id,
+                correlation_id=str(context.correlation_id),
+                sequence=UNASSIGNED_SEQUENCE,
+                emitted_at=datetime.now(UTC),
+                state=RunState.ACCEPTED,
+            ),
+            journal=journal,
+            fanout=getattr(request.app.state, "fanout", None),
+        )
+    except Exception as exc:  # noqa: BLE001 - see the docstring.
+        _log.warn(
+            "jobs.run_accepted_not_journalled",
+            run_id=run_id,
+            error_class=type(exc).__name__,
+        )
 
 
 async def _store_run_command(

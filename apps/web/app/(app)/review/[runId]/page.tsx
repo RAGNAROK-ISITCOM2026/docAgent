@@ -4,7 +4,7 @@ import { ErrorPanel } from "@/components/Panels";
 import { DecisionForm } from "@/components/review/DecisionForm";
 import { ExportForm } from "@/components/review/ExportForm";
 import { ReportView } from "@/components/review/ReportView";
-import { read, serverSession, serverViewer } from "@/lib/bff/server";
+import { read, readWorkingReport, serverSession, serverViewer } from "@/lib/bff/server";
 import { i18n } from "@/lib/i18n";
 import { directionOf } from "@/lib/i18n/config";
 import type { Report, Run } from "@/lib/contracts";
@@ -40,7 +40,8 @@ export default async function ReviewPage({
 
   const [run, report, baseline] = await Promise.all([
     read<Run>(session, `/runs/${encodeURIComponent(runId)}`),
-    read<Report>(session, `/reports/${encodeURIComponent(runId)}`),
+    // The working copy while the decision is pending: this page is where it gets made.
+    readWorkingReport(session, runId),
     baselineId === null
       ? Promise.resolve(null)
       : read<Report>(session, `/reports/${baselineId}`),
@@ -100,7 +101,7 @@ export default async function ReviewPage({
         </p>
       </div>
 
-      {run.ok && run.data.review_required ? (
+      {run.ok && (run.data.review_required || run.data.state === "awaiting_review") ? (
         <p className="review-policy motion-fade">
           <svg viewBox="0 0 16 16" aria-hidden="true" className="review-glyph">
             <path

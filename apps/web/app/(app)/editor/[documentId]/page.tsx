@@ -5,7 +5,7 @@ import { AgentPanel } from "@/components/agents/AgentPanel";
 import { PatchWorkbench } from "@/components/editor/PatchWorkbench";
 import { QuarantineBanner } from "@/components/ui";
 import { latestRunId } from "@/lib/bff/runs";
-import { read, serverSession, serverViewer } from "@/lib/bff/server";
+import { read, readWorkingReport, serverSession, serverViewer } from "@/lib/bff/server";
 import { i18n, type Translate } from "@/lib/i18n";
 import { formatDateTime, shortHash } from "@/lib/format";
 import type {
@@ -114,9 +114,8 @@ export default async function EditorPage({
     // and `tool_calls_used`, and a reload must show the state the API vouches for rather than
     // waiting for the first frame of a stream that may already be over.
     runId === null ? Promise.resolve(null) : read<Run>(session, `/runs/${encodeURIComponent(runId)}`),
-    runId === null
-      ? Promise.resolve(null)
-      : read<Report>(session, `/reports/${encodeURIComponent(runId)}`),
+    // The working copy while a review is pending: editing it is part of reaching the decision.
+    runId === null ? Promise.resolve(null) : readWorkingReport(session, runId),
     baselineId === null
       ? Promise.resolve(null)
       : read<Report>(session, `/reports/${encodeURIComponent(baselineId)}`),

@@ -12,6 +12,7 @@ The endpoints:
     PATCH /internal/v1/runs/{run_id}                  -> 2xx  (RunCallbackPort, ledger finish)
     GET   /internal/v1/runs/{run_id}/evidence-blocks  -> EvidenceBlocks (lexical retrieval)
     PUT   /internal/v1/runs/{run_id}/outputs          -> 2xx  (RunOutputPort.publish)
+    POST  /internal/v1/runs/{run_id}/progress         -> 2xx  (RunProgressPort.node)
 
 The last two are the only routes on this surface that carry document content: the blocks the
 run may read, and the report, claims and findings it produced. Both bodies are kept out of every
@@ -348,6 +349,40 @@ class InternalRunCallback:
             run_id=RunId(run_id),
             tenant_id=TenantId(tenant_id),
             json=dict(payload),
+        )
+
+
+class InternalRunProgress:
+    """`RunProgressPort`: one AG-UI frame per graph node, through `POST /runs/{id}/progress`.
+
+    Narration, not state: the API journals the frame and touches no row. The payload is the run's
+    identity, an event name, the node name and an optional code — never content.
+    """
+
+    def __init__(self, client: InternalApiClient) -> None:
+        self._client = client
+
+    def node(
+        self,
+        identity: Mapping[str, object],
+        *,
+        event: str,
+        step_id: str,
+        error_code: str | None = None,
+    ) -> None:
+        run_id = identity.get("run_id")
+        tenant_id = identity.get("tenant_id")
+        if not isinstance(run_id, str) or not isinstance(tenant_id, str):
+            raise RunContractError("progress_payload_has_no_scope")
+        body: dict[str, object] = {**identity, "event": event, "step_id": step_id}
+        if error_code is not None:
+            body["error_code"] = error_code
+        self._client.request(
+            "POST",
+            f"/runs/{run_id}/progress",
+            run_id=RunId(run_id),
+            tenant_id=TenantId(tenant_id),
+            json=body,
         )
 
 

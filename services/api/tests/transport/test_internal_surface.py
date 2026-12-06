@@ -332,6 +332,90 @@ def test_a_header_and_body_tenant_disagreement_is_a_conflict(worker_client: Test
     assert response.json()["details"]["reason_code"] == "tenant_mismatch"
 
 
+def test_the_reported_tool_call_count_is_persisted_on_the_run() -> None:
+    """The count rides the callback; it must land on the row `GET /runs/{id}` reads, not only on
+    the stream event, or every reload shows 0. A later ledger finish must not reset it."""
+    from app.jobs.schemas import Run, RunState
+
+    app = build_app()
+    client = make_client(app, peer=WORKER_PEER)
+    app.state.run_repository.add(TENANT_A, Run(run_id="run-1", state=RunState.RUNNING))
+    filters = {"tenant_id": TENANT_A, "run_id": "run-1"}
+
+    reported = client.patch(
+        RUN_CALLBACK,
+        json={**RUN_BODY, "steps_used": 9, "tool_calls_used": 3},
+        headers=worker_headers(AGENT_SERVICE),
+    )
+    assert reported.status_code == 200, reported.text[:200]
+    held = run_coro(app.state.run_repository.get(filters=filters))
+    assert held.tool_calls_used == 3
+
+    settled = client.patch(
+        RUN_CALLBACK,
+        json={"terminal": True, "status": "completed"},
+        headers=worker_headers(AGENT_SERVICE, **{"X-Tenant-Id": TENANT_A}),
+    )
+    assert settled.status_code == 200, settled.text[:200]
+    held = run_coro(app.state.run_repository.get(filters=filters))
+    assert held.tool_calls_used == 3
+
+
+def test_node_progress_is_journalled_and_leaves_the_run_row_alone() -> None:
+    from app.jobs.schemas import Run, RunState
+
+    app = build_app()
+    client = make_client(app, peer=WORKER_PEER)
+    app.state.run_repository.add(TENANT_A, Run(run_id="run-1", state=RunState.RUNNING))
+    body = {**RUN_BODY, "event": "step_started", "step_id": "retrieve"}
+    body.pop("status")
+
+    response = client.post(
+        "/internal/v1/runs/run-1/progress", json=body, headers=worker_headers(AGENT_SERVICE)
+    )
+
+    assert response.status_code == 200, response.text[:200]
+    assert response.json()["accepted"] is True
+    held = run_coro(
+        app.state.run_repository.get(filters={"tenant_id": TENANT_A, "run_id": "run-1"})
+    )
+    assert held.state is RunState.RUNNING
+
+
+def test_node_progress_for_an_unknown_run_is_404() -> None:
+    app = build_app()
+    client = make_client(app, peer=WORKER_PEER)
+    body = {**RUN_BODY, "event": "step_finished", "step_id": "retrieve"}
+    body.pop("status")
+
+    response = client.post(
+        "/internal/v1/runs/run-1/progress", json=body, headers=worker_headers(AGENT_SERVICE)
+    )
+
+    assert response.status_code == 404
+
+
+def test_awaiting_review_raises_the_run_review_flag() -> None:
+    from app.jobs.schemas import Run, RunState
+
+    app = build_app()
+    client = make_client(app, peer=WORKER_PEER)
+    app.state.run_repository.add(TENANT_A, Run(run_id="run-1", state=RunState.RUNNING))
+
+    response = client.patch(
+        RUN_CALLBACK,
+        json={**RUN_BODY, "status": "awaiting_review"},
+        headers=worker_headers(AGENT_SERVICE),
+    )
+
+    assert response.status_code == 200, response.text[:200]
+    held = run_coro(
+        app.state.run_repository.get(filters={"tenant_id": TENANT_A, "run_id": "run-1"})
+    )
+    assert held.state is RunState.AWAITING_REVIEW
+    assert held.review_required is True
+
+
 def test_a_worker_payload_that_grew_a_content_field_is_refused(worker_client: TestClient) -> None:
     """`extra="forbid"` on every model: a payload that grew a text field fails loudly.
 

@@ -252,6 +252,7 @@ def test_the_public_surface_is_exactly_the_declared_one() -> None:
         "RunInputPort",
         "RunLedgerPort",
         "RunOutputPort",
+        "RunProgressPort",
     }
     for name in ports_module.__all__:
         assert hasattr(ports_module, name)

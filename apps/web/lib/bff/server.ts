@@ -1,6 +1,7 @@
 import "../server-only";
 import { headers } from "next/headers";
 import { readSession, toViewer, type Session, type Viewer } from "../session";
+import type { Report, ReportHistory, ReportVersion } from "../contracts";
 import { call, type Result } from "./client";
 
 /**
@@ -27,4 +28,26 @@ export async function read<T>(
   query?: URLSearchParams,
 ): Promise<Result<T>> {
   return call<T>({ session, path, ...(query ? { query } : {}) });
+}
+
+/**
+ * The report a reviewer or an editor works on, even while it awaits the decision.
+ *
+ * `GET /reports/{id}` is the deliverable and answers 409 `review_required` until a human has
+ * decided; the version history is the working copy and is readable before that. A surface that
+ * exists to make the decision reads the head version when the deliverable is held, otherwise the
+ * reviewer could never see what they are asked to approve. Any other error is returned as is.
+ */
+export async function readWorkingReport(
+  session: Session,
+  runId: string,
+): Promise<Result<Report>> {
+  const path = `/reports/${encodeURIComponent(runId)}`;
+  const report = await read<Report>(session, path);
+  if (report.ok || report.error.code !== "review_required") return report;
+  const history = await read<ReportHistory>(session, `${path}/versions`);
+  if (!history.ok) return report;
+  const head = await read<ReportVersion>(session, `${path}/versions/${String(history.data.head)}`);
+  if (!head.ok) return report;
+  return { ok: true, status: head.status, data: head.data.report };
 }

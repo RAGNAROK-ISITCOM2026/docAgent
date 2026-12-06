@@ -15,8 +15,15 @@ export type StreamStatus = "connecting" | "live" | "reconnecting" | "closed";
 const MAX_ATTEMPTS = 6;
 const BASE_DELAY_MS = 500;
 const MAX_DELAY_MS = 15_000;
-/** No frame and no heartbeat for this long means the connection is gone, not merely quiet. */
-const IDLE_TIMEOUT_MS = 45_000;
+/**
+ * No frame for this long means the connection is gone, not merely quiet.
+ *
+ * The API's heartbeat is an SSE comment (`: keepalive`), which `EventSource` never dispatches, so
+ * it cannot reset this timer. At 45 s every quiet stretch of a run (one LLM call is enough) closed
+ * and reopened the stream and flickered "reconnecting". The server recycles the stream itself at
+ * 900 s, so this only has to catch a connection that went silent past that.
+ */
+const IDLE_TIMEOUT_MS = 960_000;
 
 /**
  * Subscribes to the run's AG-UI stream through the BFF. Reconnects with backoff, and the

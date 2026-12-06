@@ -165,12 +165,37 @@ test("a replayed or out-of-order frame is idempotent", () => {
   assert.equal(after.steps[0]?.state, "running");
 });
 
-test("a missing sequence is disclosed as a gap, not silently absorbed", () => {
+test("a forward jump in the shared journal sequence is not reported as a gap", () => {
+  // `sequence` is one identity column for every run, so another run's frames sit in between.
   let view: RunView = EMPTY_RUN_VIEW;
   view = applyAguiFrame(view, decodeAguiFrame(frame({ step_id: "a", sequence: 0 }))!);
-  assert.equal(view.gapDetected, false);
   view = applyAguiFrame(view, decodeAguiFrame(frame({ step_id: "b", sequence: 4 }))!);
-  assert.equal(view.gapDetected, true, "sequence jumped 0 -> 4");
+  assert.equal(view.gapDetected, false);
+  assert.equal(view.sequence, 4);
+});
+
+test("the run state is read from the event name when the journal row carries none", () => {
+  const cases: Array<[Record<string, unknown>, string]> = [
+    [{ event: "run_accepted" }, "accepted"],
+    [{ event: "step_started", step_id: "retrieve" }, "running"],
+    [{ event: "approval_required" }, "awaiting_review"],
+    [{ event: "run_completed" }, "completed"],
+    [{ event: "run_cancelled" }, "cancelled"],
+    [{ event: "step_failed", error_code: "unhandled_worker_error" }, "failed"],
+  ];
+  for (const [extra, expected] of cases) {
+    const view = applyAguiFrame(EMPTY_RUN_VIEW, decodeAguiFrame(frame(extra))!);
+    assert.equal(view.runState, expected, JSON.stringify(extra));
+  }
+});
+
+test("a node's own failure does not mark the whole run failed", () => {
+  const view = applyAguiFrame(
+    EMPTY_RUN_VIEW,
+    decodeAguiFrame(frame({ event: "step_failed", step_id: "extract_claims" }))!,
+  );
+  assert.equal(view.steps[0]?.state, "failed");
+  assert.equal(view.runState, null);
 });
 
 test("step_failed marks the step but does not end the run", () => {

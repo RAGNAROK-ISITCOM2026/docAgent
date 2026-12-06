@@ -121,7 +121,7 @@ export function toViewer(session: Session): Viewer {
     can: {
       upload: has("editor") || has("tenant_admin"),
       run: has("editor") || has("tenant_admin"),
-      review: has("reviewer"),
+      review: has("reviewer") || has("tenant_admin"),
       export: has("reviewer") || has("tenant_admin"),
       patch: has("editor") || has("reviewer") || has("tenant_admin"),
       admin: has("tenant_admin"),

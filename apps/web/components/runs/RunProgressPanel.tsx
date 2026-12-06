@@ -62,11 +62,17 @@ export function RunProgressPanel({ run, locale }: { run: Run; locale: Locale }) 
         : (view.runState ?? run.state));
 
   useEffect(() => {
-    // The durable journal intentionally omits run state from replayed rows. A failed worker
-    // outcome is therefore followed by an authoritative run read when it arrives after reconnect.
+    // The durable journal intentionally omits run state from replayed rows. A settling event is
+    // therefore followed by an authoritative run read, so the counters and the review flag the
+    // page shows are the API's, not the ones it was first rendered with.
+    const settling =
+      view.lastEvent === "step_failed" ||
+      view.lastEvent === "approval_required" ||
+      view.lastEvent === "run_completed" ||
+      view.lastEvent === "run_cancelled";
     if (
       view.runId !== run.run_id ||
-      view.lastEvent !== "step_failed" ||
+      !settling ||
       view.sequence < 0 ||
       refreshedFailureSequence.current === view.sequence
     ) {

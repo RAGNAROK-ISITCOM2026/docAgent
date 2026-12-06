@@ -46,6 +46,7 @@ from .adapters import (
     InternalRunInput,
     InternalRunLedger,
     InternalRunOutputs,
+    InternalRunProgress,
     missing_runtime_clients,
 )
 from .adapters.anthropic_extractor import AnthropicExtractor
@@ -277,6 +278,7 @@ def consume(
             logger=logger,
             callback=InternalRunCallback(api),
             outputs=InternalRunOutputs(api),
+            progress=InternalRunProgress(api),
         )
         _install_signal_handlers(worker, logger, startup)
         with broker:

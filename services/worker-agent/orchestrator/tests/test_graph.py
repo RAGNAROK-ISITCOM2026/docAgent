@@ -124,6 +124,35 @@ def test_graph_runs_end_to_end(
     assert state.status is RunStatus.PENDING  # the input state was not mutated
 
 
+def test_every_node_is_narrated_started_then_finished(
+    ports: Ports, limits: RunLimits, state: SupervisorState
+) -> None:
+    frames: list[tuple[str, str, str | None]] = []
+
+    def record(event: str, step_id: str, error_code: str | None) -> None:
+        frames.append((event, step_id, error_code))
+
+    build_graph(ports=replace(ports, progress=record), limits=limits).invoke(state)
+
+    expected = [
+        frame
+        for node in (*PIPELINE, REVIEW_GATE)
+        for frame in (("step_started", node, None), ("step_finished", node, None))
+    ]
+    assert frames == expected
+
+
+def test_a_failing_progress_call_never_fails_the_run(
+    ports: Ports, limits: RunLimits, state: SupervisorState, logger: RecordingLogger
+) -> None:
+    def broken(event: str, step_id: str, error_code: str | None) -> None:
+        raise ConnectionError("api down")
+
+    final = build_graph(ports=replace(ports, progress=broken), limits=limits).invoke(state)
+
+    assert final.status is RunStatus.COMPLETED
+
+
 # --- human review ------------------------------------------------------------------------------
 
 

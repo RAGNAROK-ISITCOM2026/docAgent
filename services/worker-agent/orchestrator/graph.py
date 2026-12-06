@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import re
 import threading
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -152,9 +153,22 @@ class SequentialGraph:
         if self._ports.monotonic() >= deadline:
             raise RunDeadlineExceeded("agent_run_timeout_seconds_reached")
 
+    def _narrate(self, event: str, name: str, error_code: str | None = None) -> None:
+        """Tell the stream about a node. A lost frame is logged; it never fails the run."""
+        progress = self._ports.progress
+        if progress is None:
+            return
+        try:
+            progress(event, name, error_code)
+        except Exception as exc:  # noqa: BLE001 - narration must not change the outcome.
+            self._ports.logger.warn(
+                "graph.progress_not_reported", node=name, error_class=type(exc).__name__
+            )
+
     def _run_node(self, name: str, state: SupervisorState, deadline: float) -> NodeResult:
         node: Node = NODE_REGISTRY[name]
         attempt = 0
+        self._narrate("step_started", name)
 
         while True:
             attempt += 1
@@ -170,6 +184,7 @@ class SequentialGraph:
                     error_class=type(exc).__name__,
                     **state.log_fields(),
                 )
+                self._narrate("step_failed", name, _error_code_of(exc))
                 raise
             except Exception as exc:  # noqa: BLE001 - any port fault is bounded by the budget
                 # Only the class name is kept: an exception message can echo document content.
@@ -183,6 +198,7 @@ class SequentialGraph:
                     **state.log_fields(),
                 )
                 if attempt > self._limits.max_node_retries:
+                    self._narrate("step_failed", name, "node_retry_budget_exhausted")
                     raise NodeFailed(f"node_retry_budget_exhausted:{name}") from None
                 continue
 
@@ -190,6 +206,7 @@ class SequentialGraph:
             self._ports.logger.info(
                 "graph.node_completed", node=name, attempt=attempt, **state.log_fields()
             )
+            self._narrate("step_finished", name)
             return NodeResult(state, result.outcome)
 
     def _trace(
@@ -207,6 +224,15 @@ class SequentialGraph:
             duration_ms=max(0, int((self._ports.monotonic() - started) * 1000)),
             error_class=error_class,
         )
+
+
+_ERROR_CODE_SHAPE = re.compile(r"^[a-z_]{1,64}$")
+
+
+def _error_code_of(exc: BaseException) -> str | None:
+    """The exception's own code when it has a stream-safe one; otherwise none, never a message."""
+    code = getattr(exc, "code", None)
+    return code if isinstance(code, str) and _ERROR_CODE_SHAPE.match(code) else None
 
 
 def _expand(steps: Sequence[WorkflowStep]) -> tuple[str, ...]:

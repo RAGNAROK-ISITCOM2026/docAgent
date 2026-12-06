@@ -15,10 +15,11 @@ RabbitMQ, so refusing a run under pressure is correct — in-process queueing is
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import threading
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -66,6 +67,7 @@ from .ports import (
     RunInputPort,
     RunLedgerPort,
     RunOutputPort,
+    RunProgressPort,
 )
 from .projection import project_outputs
 from .runs import AgentRunJob
@@ -329,6 +331,7 @@ class AgentRunWorker:
         heartbeat: Heartbeat | None = None,
         engine: GraphEngine | None = None,
         outputs: RunOutputPort | None = None,
+        progress: RunProgressPort | None = None,
     ) -> None:
         self.config = config
         self.logger = logger
@@ -337,6 +340,7 @@ class AgentRunWorker:
         self._ledger = ledger
         self._callback = callback
         self._outputs = outputs
+        self._progress = progress
         self._engine = engine
         self.heartbeat = heartbeat or Heartbeat(
             config.heartbeat_path,
@@ -401,6 +405,8 @@ class AgentRunWorker:
         )
 
         ports = self._ports_factory(ctx, run_input)
+        if self._progress is not None:
+            ports = dataclasses.replace(ports, progress=self._narrator(job))
         # What the worker actually built, never what the stored command claims: the Decision
         # Maker routes to a claim-grounded workflow only when `extract_claims` is bound.
         policy = run_input.policy.model_copy(
@@ -572,6 +578,17 @@ class AgentRunWorker:
             return RunOutcome(
                 status=RunStatus.FAILED, error_code="unhandled_worker_error", requeue=False
             )
+
+    def _narrator(self, job: AgentRunJob) -> Callable[[str, str, str | None], None]:
+        """Bind the progress port to this run's identity, the same projection `_report` sends."""
+        port = self._progress
+        identity = job.identity.log_fields()
+
+        def narrate(event: str, step_id: str, error_code: str | None) -> None:
+            if port is not None:
+                port.node(identity, event=event, step_id=step_id, error_code=error_code)
+
+        return narrate
 
     def _report(self, job: AgentRunJob, outcome: RunOutcome) -> None:
         if self._callback is None:

@@ -284,10 +284,10 @@ _RUN_ACCESS: Final = """
        AND r.run_id = $2
 """
 
-# `runs.state` is ("running", "succeeded", "failed", "cancelled", "timed_out"). Everything that
-# is not "running" is terminal, so a state added later is treated as terminal and refuses a
-# command rather than accepting one against a finished run.
-_LIVE_RUN_STATES: Final = frozenset({"running"})
+# The post-0015 vocabulary. This was {"running"} from the pre-0015 one, which made `accepted`,
+# `planning` and `awaiting_review` terminal: every review of a run awaiting review answered 409.
+# A state added later is still treated as terminal and refuses a command.
+_LIVE_RUN_STATES: Final = frozenset({"accepted", "planning", "running", "awaiting_review"})
 
 
 class RedisUsageCounter:
@@ -758,12 +758,24 @@ class InMemoryRunRepository:
         self._runs[key] = updated
         return updated
 
-    async def record_state(self, *, filters: Mapping[str, Any], state: RunState) -> Run | None:
+    async def record_state(
+        self,
+        *,
+        filters: Mapping[str, Any],
+        state: RunState,
+        tool_calls_used: int | None = None,
+    ) -> Run | None:
         key = _run_key(filters)
         run = self._runs.get(key)
         if run is None:
             return None
-        updated = run.model_copy(update={"state": state})
+        update: dict[str, Any] = {
+            "state": state,
+            "review_required": run.review_required or state is RunState.AWAITING_REVIEW,
+        }
+        if tool_calls_used is not None:
+            update["tool_calls_used"] = tool_calls_used
+        updated = run.model_copy(update=update)
         self._runs[key] = updated
         return updated
 
@@ -1500,7 +1512,13 @@ _RECORD_RUN_STATE: Final = """
            -- transition and does not invent a cause, so a bare failure carries the one honest
            -- code available: that the run failed without the worker saying why.
            error_code = CASE WHEN $3 = 'failed' AND error_code IS NULL
-                             THEN 'run_failed_without_report' ELSE error_code END
+                             THEN 'run_failed_without_report' ELSE error_code END,
+           -- The worker's own count, carried by its outcome callback. NULL (the ledger's finish,
+           -- a cancel) keeps what is stored: without this the column never left its DEFAULT 0.
+           tool_calls_used = COALESCE($4::integer, tool_calls_used),
+           -- Raised when the run halts for a person, never lowered here: only `record_review`
+           -- clears it. Without this the column stayed false and the report gate was inert.
+           review_required = review_required OR $3 = 'awaiting_review'
      WHERE tenant_id = $1::uuid AND run_id = $2
  RETURNING tenant_id::text AS tenant_id,
            run_id, state, structure_id, template_id, tool_calls_used, review_required
@@ -1600,11 +1618,21 @@ class PostgresRunRepository:
         _recheck(tenant_id, rows)
         return _as_run(rows[0]) if rows else None
 
-    async def record_state(self, *, filters: Mapping[str, Any], state: RunState) -> Run | None:
+    async def record_state(
+        self,
+        *,
+        filters: Mapping[str, Any],
+        state: RunState,
+        tool_calls_used: int | None = None,
+    ) -> Run | None:
         tenant_id = _scoped_tenant(filters)
         async with _tenant_scope(self._pool, tenant_id) as connection:
             rows = await connection.fetch(
-                _RECORD_RUN_STATE, tenant_id, str(filters.get("run_id", "")), state.value
+                _RECORD_RUN_STATE,
+                tenant_id,
+                str(filters.get("run_id", "")),
+                state.value,
+                tool_calls_used,
             )
         _recheck(tenant_id, rows)
         return _as_run(rows[0]) if rows else None

@@ -60,7 +60,13 @@ class RunRepository(Protocol):
         reviewed_by: str,
     ) -> Run | None: ...
 
-    async def record_state(self, *, filters: dict[str, Any], state: RunState) -> Run | None: ...
+    async def record_state(
+        self,
+        *,
+        filters: dict[str, Any],
+        state: RunState,
+        tool_calls_used: int | None = None,
+    ) -> Run | None: ...
 
 
 # One command -> one event. `reject` is not a cancellation and `approve` is not a completion: the

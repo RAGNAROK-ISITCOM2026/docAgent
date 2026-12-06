@@ -149,6 +149,20 @@ class RunOutputPort(Protocol):
     ) -> None: ...
 
 
+@runtime_checkable
+class RunProgressPort(Protocol):
+    """POST /internal/v1/runs/{run_id}/progress: one frame per graph node. Best effort."""
+
+    def node(
+        self,
+        identity: Mapping[str, object],
+        *,
+        event: str,
+        step_id: str,
+        error_code: str | None = None,
+    ) -> None: ...
+
+
 # The runtime image binds the real retrieval, rendering and logging adapters per run, because the
 # corpus policy and the ACL scope are run-scoped. Keeping this a factory is what keeps the
 # consumer free of any knowledge of `rag/`, `export/` or a vector client.
@@ -165,4 +179,5 @@ __all__ = [
     "RunInputPort",
     "RunLedgerPort",
     "RunOutputPort",
+    "RunProgressPort",
 ]

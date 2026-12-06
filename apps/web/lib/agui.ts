@@ -137,11 +137,44 @@ export const EMPTY_RUN_VIEW: RunView = {
   gapDetected: false,
 };
 
+/**
+ * The run state an event implies, for frames that carry none.
+ *
+ * The durable journal stores the event name but not `state` (composition `PostgresEventJournal`),
+ * so over SSE `frame.runState` is always null. Reading the state from the name is what lets a
+ * surface see that a run halted for review or failed without waiting for a reload. A run-level
+ * `step_failed` is the one with no step id: a node's own failure names its node.
+ */
+function impliedRunState(frame: AguiFrame): Run["state"] | null {
+  switch (frame.name) {
+    case "run_accepted":
+      return "accepted";
+    case "approval_required":
+      return "awaiting_review";
+    case "run_completed":
+      return "completed";
+    case "run_cancelled":
+      return "cancelled";
+    case "step_failed":
+      return frame.stepId === null ? "failed" : null;
+    case "step_started":
+    case "step_progress":
+    case "step_finished":
+      return "running";
+    default:
+      return null;
+  }
+}
+
 /** Pure reducer, so every transition is unit-testable without a socket. */
 export function applyAguiFrame(view: RunView, frame: AguiFrame): RunView {
-  // Replayed frames are idempotent; a jump forward is a gap the surface must disclose.
+  // Replayed frames are idempotent.
   if (frame.sequence <= view.sequence && view.sequence >= 0) return view;
-  const gapDetected = view.gapDetected || (view.sequence >= 0 && frame.sequence > view.sequence + 1);
+  // A forward jump is NOT a gap: `sequence` is one identity column shared by every run of every
+  // tenant, so a run's own frames are spaced by whatever else was journalled in between. Treating
+  // `+1` as the only legal step raised "frames were missed" whenever two runs overlapped. A
+  // reconnect resumes from the last applied cursor, so nothing is skipped on the client's side.
+  const gapDetected = view.gapDetected;
 
   const steps: RunStep[] = view.steps.map((step) => ({ ...step }));
   const touch = (state: StepState, progress?: number) => {
@@ -180,7 +213,7 @@ export function applyAguiFrame(view: RunView, frame: AguiFrame): RunView {
     steps,
     approvalRequired: frame.name === "approval_required" ? true : view.approvalRequired,
     terminal: TERMINAL_EVENTS.includes(frame.name) ? frame.name : view.terminal,
-    runState: frame.runState ?? view.runState,
+    runState: frame.runState ?? impliedRunState(frame) ?? view.runState,
     errorCode: frame.errorCode ?? view.errorCode,
     reasonKey: frame.reasonKey ?? view.reasonKey,
     sequence: frame.sequence,

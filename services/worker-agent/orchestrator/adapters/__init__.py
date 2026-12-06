@@ -26,6 +26,7 @@ from .internal_api import (
     InternalRunInput,
     InternalRunLedger,
     InternalRunOutputs,
+    InternalRunProgress,
 )
 
 __all__ = [
@@ -41,5 +42,6 @@ __all__ = [
     "InternalRunInput",
     "InternalRunLedger",
     "InternalRunOutputs",
+    "InternalRunProgress",
     "missing_runtime_clients",
 ]

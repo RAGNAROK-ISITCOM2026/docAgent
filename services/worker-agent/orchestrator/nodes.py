@@ -292,6 +292,9 @@ class Ports:
     audit_claims: AuditClaimsPort | None = None
     write_section: WriteSectionPort | None = None
     verify_section: VerifySectionPort | None = None
+    # Narration only: (event, node name, error code). Bound per run by the consumer; the graph
+    # treats a failing call as a lost frame, never as a failed node.
+    progress: Callable[[str, str, str | None], None] | None = None
 
 
 def default_ports(
@@ -920,6 +923,9 @@ def audit_claims_node(state: SupervisorState, ports: Ports) -> NodeResult:
         state.with_review_floor(
             result.outcome.needs_review or result.requires_human_review,
             findings=result.findings,
+            # The Auditor holds a tool allowlist, and `_step_context` handed it the remaining run
+            # budget: what it spent is charged back, or the next step would get that budget again.
+            tool_calls_used=state.tool_calls_used + report.tool_calls,
             agent_steps=(*state.agent_steps, report),
         ),
         NodeOutcome.OK,
