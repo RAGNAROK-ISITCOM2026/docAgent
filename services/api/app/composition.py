@@ -4074,7 +4074,7 @@ async def wire(app: Any, settings: Settings) -> None:
         PostgresReportVersionRepository(pool) if sql else InMemoryReportVersionRepository(),
         provisional=not sql,
     )
-    # REAL as of `0020_run_command_payload_and_activations`: `POST /jobs` now writes the command
+    # REAL as of `0020_run_payload_activations`: `POST /jobs` now writes the command
     # inline, and the worker reads it back over /internal/v1. Nothing wrote it before.
     wiring.register(
         "run_command_repository",

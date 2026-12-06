@@ -46,7 +46,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "0021_report_version_attribution"
-down_revision = "0020_run_command_payload_and_activations"
+down_revision = "0020_run_payload_activations"
 branch_labels = None
 depends_on = None
 

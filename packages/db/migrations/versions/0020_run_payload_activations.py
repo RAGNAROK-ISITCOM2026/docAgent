@@ -57,7 +57,7 @@ import sqlalchemy as sa
 from alembic import op
 from tenancy_rls import ROLE_WORKER, grant
 
-revision = "0020_run_command_payload_and_activations"
+revision = "0020_run_payload_activations"
 down_revision = "0019_rights_request_intake"
 branch_labels = None
 depends_on = None

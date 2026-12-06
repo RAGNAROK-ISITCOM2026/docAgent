@@ -714,3 +714,13 @@ def test_every_revision_downgrades_after_upgrading(version_files, monkeypatch) -
     for path in version_files:
         module, *_ = run_upgrade(path, monkeypatch)
         module.downgrade()
+
+
+def test_every_revision_id_fits_the_alembic_version_column(version_files) -> None:  # type: ignore[no-untyped-def]
+    """`alembic_version.version_num` is VARCHAR(32). A longer id passes every offline check and
+    fails only on a real database, at the UPDATE that records it: the 2026-12-06 deploy of
+    `0020_run_command_payload_and_activations` (40 characters) was rolled back for exactly that.
+    """
+    for path in version_files:
+        module = load_migration(path)
+        assert len(module.revision) <= 32, f"{path.name}: revision id longer than 32 characters"
