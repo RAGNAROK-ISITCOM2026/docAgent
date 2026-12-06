@@ -182,6 +182,11 @@ class PolicySnapshot(BaseModel):
     purpose: str | None = None
     # A corpus cap. It can only LOWER a role ceiling, never raise one.
     max_sensitivity: Sensitivity | None = None
+    # Whether this run has a bound extraction port (an activated LLM target AND a wired adapter).
+    # Set by the worker from what it actually built, never trusted from the stored command, so a
+    # command cannot claim an extractor the worker does not have. None means "not decided" and
+    # keeps the original rule table unchanged; see `DecisionMaker._workflow_for`.
+    llm_extraction_enabled: bool | None = None
 
     @property
     def has_corpus_grounds(self) -> bool:
@@ -378,6 +383,24 @@ class DecisionMaker:
         return plan
 
     def _workflow_for(self, subject: Subject) -> WorkflowName:
+        """The rule table, then one adjustment for whether claims can be extracted at all.
+
+        With an extractor bound, the baseline is upgraded to `cited_analysis`: the question is
+        answered by cited claims the Verifier checks, which is strictly more scrutiny than a
+        structure over raw passages, and the review reason chosen by `_review_reason` is kept.
+        Without one, a claim-grounded workflow would be refused at `extract_claims` with
+        `NodePortUnbound`, so it falls back to the baseline; the review floor is unaffected
+        because `_review_reason` does not depend on the workflow.
+        """
+        workflow = self._rule_table(subject)
+        enabled = self._policy.llm_extraction_enabled
+        if enabled is True and workflow is WorkflowName.SUBJECT_REPORT:
+            return WorkflowName.CITED_ANALYSIS
+        if enabled is False and workflow is not WorkflowName.SUBJECT_REPORT:
+            return WorkflowName.SUBJECT_REPORT
+        return workflow
+
+    def _rule_table(self, subject: Subject) -> WorkflowName:
         """First matching rule wins; the order is the whole specification of the routing.
 
         Deterministic by construction: the inputs are the subject's classification and the policy

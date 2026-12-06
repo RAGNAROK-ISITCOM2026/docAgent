@@ -181,9 +181,15 @@ only same-origin fonts. Arabic falls back to the Noto Arabic faces in the same s
 
 `workspace/[documentId]` is the reader: the extracted content on a paper plane, and what the
 agents did to it in the margin. `?run=<run id>` names which run's work to show, shape-validated
-so the value cannot be shaped into an upstream path. There is no "latest run for a
-document" endpoint — `Job` carries `run_id` but no `document_id`, and `/jobs` takes no filter —
-so the run is addressed explicitly rather than guessed.
+so the value cannot be shaped into an upstream path. Without it, the newest agent run on the
+document is shown: `lib/bff/runs.ts` reads `GET /jobs?document_id=` (tenant-scoped and gated on
+the document being readable upstream). The Editor resolves its run the same way.
+
+After an upload is accepted the uploader opens the document, and `RefreshWhilePending` refreshes
+the server-rendered page every 4 s while the document is quarantined, scanning, accepted or
+extracting (paused while the tab is hidden, stopped after 10 minutes). "Run analysis" and the
+Composer both return to the document with `?run=` set, because `Run` has no `document_id` and
+`/runs/{id}` cannot link back.
 
 `components/reader/Composer.tsx` sends the reader's own question as `JobRequest.subject`. The
 contract is explicit that the subject must come from the user and is never logged, so nothing
@@ -266,8 +272,8 @@ development server; production returns 404.
 
 Two surfaces are smaller than planned for a contract reason: there is no retention table (no
 endpoint publishes durations, and a hardcoded duration would be an unverified claim about how
-long data is kept), and per-block accept/reject on the diff is local state only, because no
-patch schema exists to submit it against.
+long data is kept), and per-block accept/reject on the review page's diff is local state only;
+decisions are recorded in the Editor, through the patch contract (api-v1.yaml 1.4.0).
 
 Deliberate deviations from the plan above, each for a contract reason:
 
@@ -332,7 +338,7 @@ of it. A uuid-shaped check used to sit in eleven places and refused every id the
 | `GET /api/runs/{id}/events?last_sequence=N` | `GET /runs/{run_id}/events?last_sequence=N` (SSE pass-through) |
 | `POST /api/runs/{id}/review` | `POST /runs/{run_id}/review` |
 | `GET /api/reports/{id}` | `GET /reports/{run_id}` |
-| `POST /api/exports` | `POST /exports` — called from `components/review/ExportForm` |
+| `POST /api/exports` | `POST /exports` — called from `components/review/ExportForm`; refuses `include_citations: false` (400) before any upstream call. The form writes the job id into `?export=` and `ExportArtifact` polls the manifest with back-off while it answers a retryable 409 |
 | `GET`/`POST` `/api/privacy/rights-requests` | `GET`/`POST` `/privacy/rights-requests` |
 | `GET /api/privacy/rights-requests/{id}` | `GET /privacy/rights-requests/{request_id}` |
 | `GET /api/admin/models` | `GET /admin/models` |
@@ -480,10 +486,10 @@ identifier, because the container healthcheck must not become a way to learn abo
       replay, whose stored shape intentionally omits the live-only state field.
 - [x] Run-progress timeline bound to AG-UI step states. *Cancel is not built* — the contract's
       `cancel` is a client command on the WebSocket, and there is no REST cancel path.
-- [ ] Editor: block diff viewer, per-block accept/reject, rationale, version restore.
-      Partially built on the review surface: `components/review/SectionDiff.tsx` diffs this
-      run's report against a baseline run per `section_id`, with per-block accept/reject held
-      in local state. Submitting per-block patches needs a patch schema in `packages/contracts`.
+- [x] Editor: block diff viewer, per-section accept/reject, report version restore.
+      `components/editor/PatchWorkbench.tsx` saves decisions (`POST /reports/{run_id}/patch`) and
+      restores versions (`/restore`); the diff against `?baseline=` reuses `SectionDiff`.
+      Rationale is a catalogue `reason_key`; the free-text `note` is not offered in the UI yet.
 - [ ] Audit Center: findings with severity, evidence drawer and resolution state.
       Nothing built: no `app/(app)/audit/` route and no `components/audit/`. The schema exists
       (`packages/contracts/schemas/finding.json`) but no endpoint in `openapi/api-v1.yaml` returns
@@ -579,13 +585,13 @@ each is a different kind of not-started:
 | Surface | Why not |
 | --- | --- |
 | **Analysis Center** | No endpoint returns entities, dates or amounts, and no document Q&A endpoint exists. `components/reader/Assistant.tsx` is the partial surrogate and stays that way. |
-| **Editor** (per-block accept/reject, version restore) | `DiffView` and `components/review/SectionDiff.tsx` are built and reachable from the review page, but **no patch schema exists** to submit a per-block decision against, so acceptance stays local state. A route that collected decisions it could not send would be a worse answer than the current one. |
-| **Audit Center** | `packages/contracts/schemas/finding.json` exists and the auditor agent produces findings, but **no endpoint in `api-v1.yaml` returns them** and `ds/` has no `FindingBadge`. There is neither a source nor a renderer for severity. |
+| **Editor** (per-section accept/reject, report version restore) | Built: `editor/[documentId]` reads `GET /reports/{run_id}/versions` and the head version, and `components/editor/PatchWorkbench.tsx` saves decisions through the BFF routes `app/api/reports/[runId]/patch` and `/restore` (api-v1.yaml 1.4.0). A save appends a version; a stale base is a 409 shown as "the report moved on". The decision vocabulary has no text field. The review page's own diff marks stay local and say so. |
+| **Audit Center** | Built: `audit/[runId]` reads `GET /runs/{run_id}/findings` (`FindingPage { items, counts }`, declared in api-v1.yaml 1.4.0, served by `services/api/app/jobs/findings.py`). Items are still shape-checked before rendering. Findings only appear once agent runs persist their outputs. |
 | **Structured Data** | No template, field-extraction or JSON-schema endpoint. The whole surface would be hand-written payload shapes. |
 | **Evaluation Dashboard** | No metric endpoint; see P2 above for the honesty constraint that matters more than the absence. |
 
-Four of the five are blocked on a contract, not on effort. The Editor is the closest to
-buildable, and the single thing that unblocks it is a patch schema in `packages/contracts`.
+The Editor and the Audit Center are now built against declared contracts; the remaining rows
+are blocked on a contract, not on effort.
 
 ### P3
 - [ ] RTL and bilingual-document visual regression suite.

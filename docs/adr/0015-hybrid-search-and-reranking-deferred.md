@@ -144,6 +144,18 @@ If the gate is reached, the superseding ADR must attach the benchmark report, th
 metrics, the measured memory and latency cost on this host, and — for a hosted option — the provider
 and transfer analysis.
 
+
+## Addendum 2026-12-05 — in-document lexical retrieval ships first
+
+Not a reversal of this ADR: no hybrid search and no reranker were added. To let agent runs answer
+on one document before any index exists, `worker-agent` retrieves by **BM25 over the run's own
+document blocks** (`orchestrator/adapters/lexical_retriever.py`, k1 1.2, b 0.75, scores normalised
+to [0, 1], floor `AGENT_LEXICAL_MIN_SCORE` default 0.15). Blocks come from
+`GET /internal/v1/runs/{id}/evidence-blocks`, read as the run's caller through the reader's ACL'd
+path. It is a third backend behind `rag.retrieval.retrieve` (`PassageSearchPort`), mutually
+exclusive with the dense one, and goes through the same filter, isolation and Evidence Pack gates.
+The benchmark gate above still governs any hybrid or reranking step.
+
 ## Related
 
 - [`0014-chunking-and-embedding-profile-versioning.md`](0014-chunking-and-embedding-profile-versioning.md)

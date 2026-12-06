@@ -132,7 +132,7 @@ def test_build_ports_binds_the_analyzer_once_an_extractor_exists(
     ctx: RequestContext,
 ) -> None:
     class Extractor:
-        def propose(self, *, field_keys, context, allow_inference, ctx):  # type: ignore[no-untyped-def]
+        def propose(self, *, field_keys, context, allow_inference, ctx, subject=None):  # type: ignore[no-untyped-def]
             return ()
 
     deps = _deps(logger, clock, fake_embedder, fake_store, extractor=Extractor())
@@ -393,14 +393,42 @@ def test_a_fully_configured_environment_passes_the_env_gate() -> None:
     assert entrypoint.missing_env(env) == ()
 
 
-def test_the_retrieval_stack_is_the_remaining_honest_gap(
+def test_an_enabled_platform_key_with_no_secret_refuses_at_boot(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A correctly configured worker still refuses, and says exactly which piece is missing."""
+    """Enabled with nothing to send is refused before a socket opens, not at the first call."""
     monkeypatch.setenv(entrypoint.ENV_BROKER_URL, BROKER_URL)
     monkeypatch.setenv(entrypoint.ENV_INTERNAL_API_URL, "http://api:8000")
+    monkeypatch.setenv("LLM_PLATFORM_KEY_ENABLED", "true")
+    monkeypatch.setenv("LLM_PLATFORM_KEY_REF", "ANTHROPIC_API_KEY")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     assert entrypoint.main() == entrypoint.EX_CONFIG
-    assert "retrieval_stack_not_wired" in capsys.readouterr().err
+    assert "llm_platform_key_misconfigured" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("raw", ["abc", "1.5", "-0.1"])
+def test_a_lexical_threshold_outside_the_unit_interval_is_refused(raw: str) -> None:
+    refusal = entrypoint.check_retrieval_settings({entrypoint.ENV_LEXICAL_MIN_SCORE: raw})
+    assert isinstance(refusal, entrypoint.Refusal)
+    assert refusal.code == "lexical_min_score_invalid"
+
+
+def test_retrieval_settings_default_to_lexical_only_with_no_llm() -> None:
+    settings = entrypoint.check_retrieval_settings({})
+    assert settings == entrypoint.RetrievalSettings(
+        lexical_min_score=entrypoint.DEFAULT_LEXICAL_MIN_SCORE, llm_enabled=False
+    )
+
+
+def test_an_enabled_platform_key_with_its_secret_passes_without_echoing_it() -> None:
+    env = {
+        "LLM_PLATFORM_KEY_ENABLED": "1",
+        "LLM_PLATFORM_KEY_REF": "ANTHROPIC_API_KEY",
+        "ANTHROPIC_API_KEY": "sk-test-sentinel-value",
+    }
+    settings = entrypoint.check_retrieval_settings(env)
+    assert settings == entrypoint.RetrievalSettings(lexical_min_score=0.15, llm_enabled=True)
+    assert "sk-test-sentinel-value" not in repr(settings)
 
 
 def test_no_refusal_ever_prints_a_credential(
@@ -409,6 +437,9 @@ def test_no_refusal_ever_prints_a_credential(
     """The ladder's whole output is operator-facing; a secret in it is a secret in a log."""
     monkeypatch.setenv(entrypoint.ENV_BROKER_URL, BROKER_URL)
     monkeypatch.setenv(entrypoint.ENV_INTERNAL_API_URL, "http://api:8000")
+    monkeypatch.setenv("LLM_PLATFORM_KEY_ENABLED", "true")
+    monkeypatch.setenv("LLM_PLATFORM_KEY_REF", "ANTHROPIC_API_KEY")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "   ")
     entrypoint.main()
     captured = capsys.readouterr()
     whole = captured.err + captured.out

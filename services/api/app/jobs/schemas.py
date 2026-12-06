@@ -135,6 +135,9 @@ class ReportSection(_Model):
     # An unsupported section carries a key, not generated prose: the gap is a finding.
     body_key: I18nKey | None = None
     citations: tuple[Provenance, ...] = ()
+    # Whether the template requires this section. Optional so a producer that does not know
+    # says nothing rather than something false; export reads it, and the default is not-required.
+    required: bool = False
 
 
 class Report(_Model):

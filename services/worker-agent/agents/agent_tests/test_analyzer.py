@@ -70,12 +70,14 @@ class FakeExtractor:
         context: Any,
         allow_inference: bool,
         ctx: RequestContext,
+        subject: Any = None,
     ) -> Sequence[ExtractionCandidate]:
         self.calls.append(
             {
                 "field_keys": tuple(field_keys),
                 "allow_inference": allow_inference,
                 "tenant_id": ctx.tenant_id,
+                "subject_bound": subject is not None,
             }
         )
         return self._candidates

@@ -461,6 +461,221 @@ class SectionStatus(StrEnum):
     unsupported = "unsupported"
 
 
+class FindingCounts(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    total: conint(ge=0) | None = 0
+    open: conint(ge=0) | None = 0
+    closed: conint(ge=0) | None = 0
+    info: conint(ge=0) | None = 0
+    low: conint(ge=0) | None = 0
+    medium: conint(ge=0) | None = 0
+    high: conint(ge=0) | None = 0
+    critical: conint(ge=0) | None = 0
+
+
+class Type(StrEnum):
+    contradiction = "contradiction"
+    unsupported_statement = "unsupported_statement"
+    missing_mandatory_field = "missing_mandatory_field"
+    inconsistent_amount = "inconsistent_amount"
+    inconsistent_date = "inconsistent_date"
+    expired_validity = "expired_validity"
+    duplicate_clause = "duplicate_clause"
+    unsigned_document = "unsigned_document"
+    illegible_page = "illegible_page"
+    outdated_reference = "outdated_reference"
+    incomplete_procedure = "incomplete_procedure"
+    policy_violation = "policy_violation"
+    formatting_defect = "formatting_defect"
+    other = "other"
+
+
+class Severity(StrEnum):
+    info = "info"
+    low = "low"
+    medium = "medium"
+    high = "high"
+    critical = "critical"
+
+
+class Status(StrEnum):
+    open = "open"
+    acknowledged = "acknowledged"
+    resolved = "resolved"
+    dismissed = "dismissed"
+    false_positive = "false_positive"
+
+
+class ClaimId(RootModel[constr(max_length=64)]):
+    root: constr(max_length=64)
+
+
+class DetectedBy(StrEnum):
+    auditor = "auditor"
+    verifier = "verifier"
+    analyzer = "analyzer"
+    human = "human"
+    rule = "rule"
+
+
+class Finding(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    finding_id: constr(min_length=1, max_length=64)
+    type: Type
+    severity: Severity
+    status: Status
+    summary_key: constr(pattern=r"^[a-z0-9._]+$", max_length=128) = Field(
+        ...,
+        description="Catalogue key for the human-readable summary. Keeps the finding translatable and free of document content.",
+    )
+    summary: constr(max_length=1000) | None = Field(
+        None,
+        description="Optional prose detail derived from the document: personal data. Stored and displayed, never logged.",
+    )
+    evidence: list[Provenance] = Field(
+        ...,
+        description="Where the problem is. Required: a finding with no provenance cannot be checked or contested.",
+        max_length=32,
+        min_length=1,
+    )
+    claim_ids: list[ClaimId] | None = Field(
+        None,
+        description="Claims that triggered the finding, so a reviewer sees whether it rests on extracted or inferred ground.",
+        max_length=32,
+    )
+    resolution_key: constr(pattern=r"^[a-z0-9._]+$", max_length=128) | None = Field(
+        None,
+        description="Suggested fix, from the resolution catalogue. A suggestion only: it grants nothing and performs nothing.",
+    )
+    resolution_note: constr(max_length=1000) | None = Field(
+        None, description="Reviewer note. Stored, never logged."
+    )
+    requires_human_review: bool | None = Field(
+        None,
+        description="Set by policy. An agent may raise it to true; nothing in this schema can lower it.",
+    )
+    confidence: confloat(ge=0.0, le=1.0)
+    detected_by: DetectedBy
+    detected_at: AwareDatetime
+    review_record_id: constr(min_length=1, max_length=64) | None = Field(
+        None,
+        description="Proof that a human decided. Required to leave the open/acknowledged states.",
+    )
+    resolved_at: AwareDatetime | None = None
+
+
+class CatalogueKey(RootModel[constr(pattern=r"^[a-z0-9._]+$", max_length=128)]):
+    root: constr(pattern=r"^[a-z0-9._]+$", max_length=128)
+
+
+class SectionId(
+    RootModel[constr(pattern=r"^[A-Za-z0-9_.:-]+$", min_length=1, max_length=64)]
+):
+    root: constr(pattern=r"^[A-Za-z0-9_.:-]+$", min_length=1, max_length=64)
+
+
+class ReviewerNote(RootModel[constr(max_length=1000) | None]):
+    root: constr(max_length=1000) | None = Field(
+        ..., description="The reviewer's own words; personal data, never logged."
+    )
+
+
+class BlockDecision(StrEnum):
+    pending = "pending"
+    accepted = "accepted"
+    rejected = "rejected"
+
+
+class ReportVersionOrigin(StrEnum):
+    generated = "generated"
+    patched = "patched"
+    restored = "restored"
+
+
+class Decision1(StrEnum):
+    accepted = "accepted"
+    rejected = "rejected"
+
+
+class BlockPatch(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    section_id: SectionId
+    decision: Decision1
+    reason_key: CatalogueKey
+    note: ReviewerNote | None = None
+
+
+class ReportPatchRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    base_version: conint(ge=1) = Field(
+        ..., description="The version the reviewer was shown; must be the head."
+    )
+    decisions: list[BlockPatch] = Field(
+        ...,
+        description="At most one decision per section.",
+        max_length=64,
+        min_length=1,
+    )
+    reason_key: CatalogueKey
+    note: ReviewerNote | None = None
+
+
+class ReportRestoreRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    target_version: conint(ge=1)
+    reason_key: CatalogueKey
+    note: ReviewerNote | None = None
+
+
+class BlockDecisionState(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    section_id: SectionId
+    decision: BlockDecision | None = "pending"
+    reason_key: CatalogueKey | None = None
+    note: ReviewerNote | None = None
+    decided_by: constr(max_length=64) | None = Field(
+        None, description="Pseudonymous subject id; absent while pending."
+    )
+    decided_at: AwareDatetime | None = None
+
+
+class ReportVersionSummary(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    version: conint(ge=1)
+    origin: ReportVersionOrigin
+    created_at: AwareDatetime
+    parent_version: conint(ge=1) | None = None
+    restored_from: conint(ge=1) | None = None
+    decided_by: constr(max_length=64) | None = None
+    reason_key: CatalogueKey | None = None
+    accepted_count: conint(ge=0) | None = 0
+    rejected_count: conint(ge=0) | None = 0
+    pending_count: conint(ge=0) | None = 0
+
+
+class ReportHistory(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    run_id: ResourceId
+    head: conint(ge=1)
+    items: list[ReportVersionSummary] | None = None
+
+
 class Format(StrEnum):
     pdf = "pdf"
     docx = "docx"
@@ -724,6 +939,10 @@ class ReportSection(BaseModel):
     body: str | None = None
     body_key: constr(pattern=r"^[a-z0-9.]+$") | None = None
     citations: list[Provenance]
+    required: bool | None = Field(
+        False,
+        description="Whether the template requires this section; export reads it.",
+    )
 
 
 class Report(BaseModel):
@@ -738,6 +957,41 @@ class Report(BaseModel):
     )
     sections: list[ReportSection]
     generated_at: AwareDatetime
+
+
+class FindingPage(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    run_id: ResourceId
+    items: list[Finding] | None = None
+    counts: FindingCounts | None = None
+    requires_human_review: bool | None = Field(
+        False, description="A floor: true if any finding raises it, never lowered."
+    )
+    next_cursor: str | None = None
+
+
+class ReportVersion(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    run_id: ResourceId
+    version: conint(ge=1)
+    origin: ReportVersionOrigin
+    report: Report
+    decisions: list[BlockDecisionState] | None = None
+    created_at: AwareDatetime
+    parent_version: conint(ge=1) | None = Field(
+        None, description="Null only for version 1."
+    )
+    restored_from: conint(ge=1) | None = Field(
+        None, description="Set exactly when origin is restored."
+    )
+    decided_by: constr(max_length=64) | None = None
+    reason_key: CatalogueKey | None = None
+    note: ReviewerNote | None = None
+    patch_id: constr(max_length=64) | None = None
 
 
 class AguiEvent(RootModel[ServerEvent]):

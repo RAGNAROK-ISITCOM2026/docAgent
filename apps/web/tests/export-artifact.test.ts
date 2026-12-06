@@ -1,6 +1,17 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { GET as getArtifact } from "../app/api/exports/[exportId]/route.ts";
 import { GET as getManifest } from "../app/api/exports/[exportId]/manifest/route.ts";
+import { POST as postExport } from "../app/api/exports/route.ts";
+import {
+  MAX_POLLS,
+  classifyManifestAnswer,
+  pollDelayMs,
+} from "../components/review/ExportArtifact.tsx";
+import {
+  defaultExportFormat,
+  exportFormatsFor,
+  withExportParam,
+} from "../components/review/ExportForm.tsx";
 
 /**
  * The export download path. This is the only route in the app that returns document bytes to a
@@ -185,5 +196,87 @@ describe("the manifest", () => {
     for (const call of calls) {
       expect(call.url).not.toContain("..");
     }
+  });
+});
+
+describe("requesting an export", () => {
+  const RUN_ID = `run-${"0f1e2d3c".repeat(4)}`;
+
+  function post(body: unknown): Request {
+    return new Request("http://web.local/api/exports", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-forwarded-for": "203.0.113.7, 10.1.0.9",
+        "remote-user": "u-0ab12cd3",
+        "remote-groups": "reviewer",
+        "x-request-id": "req-0001-abcd",
+      },
+      body: JSON.stringify(body),
+    });
+  }
+
+  test("an export without citations is refused before any upstream call", async () => {
+    stubUpstream(202, "application/json");
+    const response = await postExport(
+      post({ run_id: RUN_ID, format: "pdf", include_citations: false, idempotency_key: "k-1" }),
+    );
+    expect(response.status).toBe(400);
+    expect(calls).toHaveLength(0);
+  });
+
+  test("citations are always sent on, whatever else the body carries", async () => {
+    stubUpstream(202, "application/json");
+    await postExport(post({ run_id: RUN_ID, format: "docx", locale: "ar", idempotency_key: "k-2" }));
+    const sent = JSON.parse(String(calls[0]?.init?.body)) as Record<string, unknown>;
+    expect(sent).toEqual({ run_id: RUN_ID, format: "docx", include_citations: true, locale: "ar" });
+  });
+});
+
+describe("the export form's rules", () => {
+  test("PDF is offered but disabled in Arabic, and Word is the default there", () => {
+    const arabic = exportFormatsFor("ar");
+    expect(arabic.find((entry) => entry.value === "pdf")?.disabled).toBe(true);
+    expect(arabic.filter((entry) => entry.disabled)).toHaveLength(1);
+    expect(defaultExportFormat("ar")).toBe("docx");
+    expect(exportFormatsFor("fr").some((entry) => entry.disabled)).toBe(false);
+    expect(defaultExportFormat("fr")).toBe("pdf");
+  });
+
+  test("the export id goes into the URL and replaces any earlier one", () => {
+    expect(withExportParam("http://web.local/review/run-1?baseline=run-0&export=old#top", "job-1")).toBe(
+      "/review/run-1?baseline=run-0&export=job-1#top",
+    );
+  });
+});
+
+describe("following a render", () => {
+  test("only a retryable 409 means still rendering; the other answers stop the polling", () => {
+    expect(classifyManifestAnswer(200, {})).toEqual({ kind: "ready" });
+    expect(classifyManifestAnswer(409, { code: "conflict", retryable: true })).toEqual({
+      kind: "rendering",
+    });
+    expect(classifyManifestAnswer(409, { code: "render_failed", retryable: false })).toEqual({
+      kind: "failed",
+    });
+    expect(classifyManifestAnswer(409, { code: "conflict", retryable: false })).toEqual({
+      kind: "unavailable",
+    });
+    expect(classifyManifestAnswer(404, { message_key: "error.not_found" })).toEqual({
+      kind: "error",
+      messageKey: "error.not_found",
+    });
+    // Upstream prose is never a message key.
+    expect(classifyManifestAnswer(500, { message: "stack trace" })).toEqual({
+      kind: "error",
+      messageKey: "error.unexpected",
+    });
+  });
+
+  test("polling backs off to a ceiling and gives up within minutes", () => {
+    expect([0, 1, 2, 3, 10].map(pollDelayMs)).toEqual([2000, 4000, 8000, 15000, 15000]);
+    let total = 0;
+    for (let attempt = 0; attempt < MAX_POLLS - 1; attempt += 1) total += pollDelayMs(attempt);
+    expect(total).toBeLessThanOrEqual(10 * 60 * 1000);
   });
 });

@@ -1,8 +1,9 @@
 """The runtime adapters for the four Protocol-only ports. Optional by construction.
 
 `orchestrator` itself depends on pydantic and `docagent-shared` and nothing else, which is what
-lets the library and its tests run with no broker, no database and no network. The two clients
-needed to actually consume — `aio-pika` and `httpx` — live in the `runtime` extra, and **every
+lets the library and its tests run with no broker, no database and no network. The clients
+needed to actually consume — `aio-pika`, `httpx` and, for the optional LLM, `anthropic` — live
+in the `runtime` extra, and **every
 import of them in this package is function-scoped**, the same idiom the API uses
 (`api/app/composition.py:206`, `api/app/privacy/erasure_queue.py:338`).
 
@@ -20,9 +21,11 @@ from .internal_api import (
     DEFAULT_SERVICE_ID,
     InternalApiClient,
     InternalApiSettings,
+    InternalEvidenceBlocks,
     InternalRunCallback,
     InternalRunInput,
     InternalRunLedger,
+    InternalRunOutputs,
 )
 
 __all__ = [
@@ -33,8 +36,10 @@ __all__ = [
     "AmqpSettings",
     "InternalApiClient",
     "InternalApiSettings",
+    "InternalEvidenceBlocks",
     "InternalRunCallback",
     "InternalRunInput",
     "InternalRunLedger",
+    "InternalRunOutputs",
     "missing_runtime_clients",
 ]

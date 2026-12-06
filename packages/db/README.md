@@ -110,11 +110,15 @@ privilege. `web` has no database credentials.
 
 ### P0
 
-Revisions `0001_tenancy` … `0019_rights_request_intake` exist under `migrations/versions/` and
+Revisions `0001_tenancy` … `0021_report_version_attribution` exist under `migrations/versions/` and
 `scripts/migrate-check.sh --offline` passes with one head (re-run 2026-12-03 after `0015`).
 **`0001`–`0013` are applied to the development cluster** (`alembic_version =
 0013_app_role_login`, read from the live catalog 2026-12-03); `0014_lawful_delete_hatches` and
 `0015_state_vocabulary` are written and **not applied**.
+
+`0021_report_version_attribution` adds the reviewer attribution columns (`restored_from`,
+`decided_by`, `reason_key`, `note`, `patch_id`) to `report_versions`, so the report editor's
+patch/restore versions persist; its downgrade refuses while a patched or restored version exists.
 
 `0019_rights_request_intake` adds explicit request scope and a document reference for the API
 rights-request projection, and extends the store-step vocabulary to match the API. It persists

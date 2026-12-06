@@ -153,7 +153,7 @@ Known gaps, not yet closed:
 | `edge-auth` | `edge-auth`, `tinyauth` | Reverse proxy + Tinyauth | Network boundary and identity; strips client `Remote-*` headers |
 | `api` | `api`, `migrations` | FastAPI, Document Service, Privacy Service, ACL, WebSocket/AG-UI, LLM adapter | Avoid network and memory overhead; independent modules in code |
 | `worker-ocr` | `worker-ocr` | LiteParse + OCRia-nano-1 | Isolate the CPU/RAM peak, one task at a time |
-| `worker-agent` | `worker-agent` | LangGraph + agents + retrieval + export | Async processing, own concurrency limits and tool allowlist |
+| `worker-agent` | `worker-agent`, `worker-export` | LangGraph + agents + retrieval; report export renderer | Async processing, own concurrency limits and tool allowlist |
 | data | `postgres`, `redis`, `rabbitmq`, `versitygw` | Persistent stores and private queues | One trust zone, one network, no egress |
 | observability | `alloy` | Alloy collector (Grafana/Loki/Prometheus external at start) | Keep memory headroom |
 | `qdrant` *(optional)* | `qdrant` | Qdrant | Only after a measured RAG benchmark **and** a re-budget |
@@ -162,20 +162,22 @@ Known gaps, not yet closed:
 `migrations` is a one-shot inside the `api` unit, not a ninth unit: same image, same identity,
 and it completes before `api` starts. `tinyauth` is the second container of the `edge-auth`
 unit — a pinned upstream image, never published, reachable only through the proxy under `/auth/`.
-Neither adds a unit; the count stays at **7 deployment units** (+2 optional profiles).
+`worker-export` is the second container of the `worker-agent` unit: the same image started as
+`docagent-export-worker`, split out so the renderer holds no LLM key, database grant, storage
+credential or egress. None of these adds a unit; the count stays at **7 deployment units** (+2 optional profiles).
 
 The API mounts `infra/llm/model-catalogue.json` read-only and loads it through
 `LLM_MODEL_CATALOGUE_PATH`; the catalogue currently declares Anthropic, so Admin can list that
 provider. A catalogue entry is not an activation or a working provider client: governance fields
 remain unverified, provider keys stay server-side, and the Anthropic transport is not implemented.
 
-**Why `worker-agent` is absent from a normal `docker ps`:** the service is declared but gated by
-the `workers` Compose profile. This is intentional, not an API-to-RabbitMQ networking failure.
-Its AMQP and internal API adapters are present, but startup still refuses with
-`retrieval_stack_not_wired` because no real embedding/vector-store adapters or RAG indexing path
-exist yet. The CI workflow already tests and builds the image; production must not start a worker
-that cannot retrieve evidence. Do not manually enable `--profile workers` until that runtime gate
-is removed with an end-to-end retrieval test.
+**`worker-agent` is in the default `up` set (2026-12-05).** It used to sit behind the `workers`
+profile because startup refused with `retrieval_stack_not_wired`. Retrieval is now in-document
+lexical (BM25 over the run's own document blocks, read as the run's caller through
+`GET /internal/v1/runs/{id}/evidence-blocks`), so it needs no embedder and no vector store; Qdrant
+stays out. Remaining refusals are configuration only (exit 78, variable named). With
+`LLM_PLATFORM_KEY_ENABLED` off the worker still runs, deterministically, with no LLM call; CI
+asserts worker-agent is present without a profile.
 
 ### 3.2 Per-unit limits — the committed table
 
@@ -187,7 +189,9 @@ is removed with an end-to-end retrieval test.
 | `web` | 768m | 0.75 | 1024 | 256 | Bounded Next.js server workers |
 | `api` | 1280m | 1.5 | **2048** | 512 | **CPU priority**: twice any other unit's weight |
 | `worker-ocr` | 1536m | 1.0 | 256 | 256 | Concurrency 1; 512m of that is tmpfs |
-| `worker-agent` | 768m | 0.75 | 512 | 256 | Mostly I/O against the provider |
+| `worker-agent` unit | **768m** | **0.75** | — | **256** | the capacity-table row, subdivided below |
+| ├ `worker-agent` | 576m | 0.5 | 512 | 192 | Mostly I/O against the provider |
+| └ `worker-export` | 192m | 0.25 | 128 | 64 | Pure-Python renderers, one export at a time; internal network only |
 | `postgres` | 1024m | 0.75 | 1024 | 256 | Small connection pool |
 | `redis` | 192m | 0.25 | 512 | 128 | `maxmemory` + eviction; cache-only |
 | `rabbitmq` | 384m | 0.5 | 512 | 256 | High-watermark 0.6; queue limits + DLQ |
@@ -197,7 +201,8 @@ is removed with an end-to-end retrieval test.
 | `worker-github-docs` *(profile)* | 768m | 0.75 | 256 | 256 | Reuses `worker-agent`'s budget; no row of its own exists |
 
 Total committed: **6592m of 8192m**, leaving 1600m free — above the 1024m floor. The two
-containers of the `edge-auth` unit *share* its 192m / 0.25 / 128 row; the unit budget is
+containers of the `edge-auth` unit *share* its 192m / 0.25 / 128 row, and `worker-agent` and
+`worker-export` share the `worker-agent` unit's 768m / 0.75 / 256 row; a unit budget is
 subdivided, never increased.
 Every number traces to [`../README.md`](../README.md) section 5; the arithmetic, the
 `oom_score_adj` kill order and the recompute procedure are in
@@ -226,7 +231,8 @@ Only `edge-auth` publishes a port. It listens on **8080/8443** inside the contai
 Worker callbacks use two independent checks: the API allowlists each `Remote-Service` identity,
 and `API_INTERNAL_PEER_CIDRS` admits only the pinned worker addresses. `worker-ocr` uses
 `http://api:8000` and `worker-ocr`; the API allowlists it on the OCR callback surface.
-`worker-agent` has the matching run-callback identity. Do not replace these host `/32`s with a
+`worker-agent` has the matching run-callback identity, and `worker-export` (172.28.0.233) the
+export-route identity in `API_INTERNAL_EXPORT_SERVICE_IDS`. Do not replace these host `/32`s with a
 trusted subnet or combine the per-surface identity allowlists.
 
 ### 3.4 Events

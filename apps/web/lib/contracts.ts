@@ -46,6 +46,22 @@ export type SectionStatus = Schemas["SectionStatus"];
 export type ReportSection = Schemas["ReportSection"];
 export type Report = Schemas["Report"];
 
+// The report editor (api-v1.yaml 1.4.0). A patch carries decisions and catalogue keys only:
+// there is no text field, so the editor cannot submit prose or a citation.
+export type BlockDecision = Schemas["BlockDecision"];
+export type BlockPatch = Schemas["BlockPatch"];
+export type BlockDecisionState = Schemas["BlockDecisionState"];
+export type ReportPatchRequest = Schemas["ReportPatchRequest"];
+export type ReportRestoreRequest = Schemas["ReportRestoreRequest"];
+export type ReportVersion = Schemas["ReportVersion"];
+export type ReportVersionOrigin = Schemas["ReportVersionOrigin"];
+export type ReportVersionSummary = Schemas["ReportVersionSummary"];
+export type ReportHistory = Schemas["ReportHistory"];
+
+// `GET /runs/{run_id}/findings`. `items` is document-derived in part (`summary`): UNTRUSTED.
+export type FindingPage = Schemas["FindingPage"];
+export type FindingCounts = Schemas["FindingCounts"];
+
 export type ExportRequest = Schemas["ExportRequest"];
 // Hyphenated because the generator names it after the schema file, not after the title.
 export type ExportManifest = Schemas["export-manifest"];
@@ -151,6 +167,10 @@ export const RUN_STATE_VALUES = [
 export const REVIEW_DECISION_VALUES = ["approve", "reject", "request_changes"] as const;
 
 export const SECTION_STATUS_VALUES = ["supported", "partial", "unsupported"] as const;
+
+export const BLOCK_DECISION_VALUES = ["pending", "accepted", "rejected"] as const;
+
+export const REPORT_VERSION_ORIGIN_VALUES = ["generated", "patched", "restored"] as const;
 
 export const EXPORT_FORMAT_VALUES = ["pdf", "docx", "json", "csv"] as const;
 

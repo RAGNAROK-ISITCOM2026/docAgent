@@ -7,16 +7,15 @@ HTTP client against one internal router is the smaller surface.
 
 The endpoints:
 
-    GET   /internal/v1/runs/{run_id}/command   -> RunInput          (RunInputPort.fetch)   [exists]
-    PATCH /internal/v1/runs/{run_id}           -> 2xx    (RunCallbackPort, ledger finish)  [exists]
-    POST  /internal/v1/runs/{run_id}/claim     -> {"claimed": bool} (RunLedgerPort.claim)  [MISSING]
+    GET   /internal/v1/runs/{run_id}/command          -> RunInput     (RunInputPort.fetch)
+    POST  /internal/v1/runs/{run_id}/claim            -> {"claimed"}  (RunLedgerPort.claim)
+    PATCH /internal/v1/runs/{run_id}                  -> 2xx  (RunCallbackPort, ledger finish)
+    GET   /internal/v1/runs/{run_id}/evidence-blocks  -> EvidenceBlocks (lexical retrieval)
+    PUT   /internal/v1/runs/{run_id}/outputs          -> 2xx  (RunOutputPort.publish)
 
-**`/claim` does not exist on the API yet.** `services/api/app/internal_v1.py` implements the first
-two and not the third, so `RunLedgerPort.claim` currently 404s, which this file maps to
-`RunInputUnavailable` — transient. The effect is the safe one: the delivery is requeued and the
-attempt budget eventually dead-letters it, so a run is never executed *twice* and never silently
-reported as done. But until that route lands the worker cannot complete a run at all. Raised to
-teammate A in `scratchpad/handoff.md`; the shape above is what this client sends.
+The last two are the only routes on this surface that carry document content: the blocks the
+run may read, and the report, claims and findings it produced. Both bodies are kept out of every
+log line and exception message here; only status codes and counts are reported.
 
 **Error mapping is the security interest of this file**, because it decides what gets retried. A
 verdict (401/403) must never be retried: replaying it reproduces the same refusal and multiplies
@@ -34,10 +33,12 @@ from typing import Any, Final, Self
 from urllib.parse import urlsplit
 
 from docagent_shared.errors import AuthorizationError
+from docagent_shared.evidence import Sensitivity
 from docagent_shared.ids import RunId, TenantId
 from docagent_shared.ports import LoggerPort
+from pydantic import BaseModel, ConfigDict, Field
 
-from ..errors import RunContractError, RunInputUnavailable
+from ..errors import RunContractError, RunInputUnavailable, RunOutputRejected
 from ..ports import RunInput
 from ..state import RunStatus
 from .availability import AdapterUnavailable, require_client
@@ -350,14 +351,92 @@ class InternalRunCallback:
         )
 
 
+class EvidenceBlock(BaseModel):
+    """One OCR block the run may read. `text` is document content: repr-hidden, never logged."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    document_id: str = Field(min_length=1, max_length=64)
+    version_id: str = Field(min_length=1, max_length=64)
+    source_hash: str = Field(min_length=1, max_length=128)
+    page_number: int = Field(ge=1)
+    block_id: str = Field(min_length=1, max_length=128)
+    text: str = Field(repr=False, max_length=20_000)
+    sensitivity: Sensitivity
+
+
+class EvidenceBlocks(BaseModel):
+    """The answer of `GET /runs/{run_id}/evidence-blocks`, scoped and capped by the API."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    acl_version: str = Field(min_length=1, max_length=64)
+    corpus_id: str = Field(min_length=1, max_length=64)
+    rag_enabled: bool
+    frozen: bool
+    blocks: tuple[EvidenceBlock, ...] = Field(max_length=5000)
+    truncated: bool = False
+
+
+class InternalEvidenceBlocks:
+    """Reads the run's document blocks for `DocumentBlockLexicalRetriever`.
+
+    The API rebuilds the caller's scope server-side and runs the document read gate (ACL,
+    quarantine, erasure) before answering, so this worker never chooses which document it reads:
+    the run names it, and only through the run.
+    """
+
+    def __init__(self, client: InternalApiClient) -> None:
+        self._client = client
+
+    def fetch(self, *, run_id: RunId, tenant_id: TenantId) -> EvidenceBlocks:
+        response = self._client.request(
+            "GET",
+            f"/runs/{run_id}/evidence-blocks",
+            run_id=run_id,
+            tenant_id=tenant_id,
+        )
+        try:
+            return EvidenceBlocks.model_validate(dict(_json_object(response)))
+        except RunContractError:
+            raise
+        except Exception:  # noqa: BLE001 - a pydantic message would quote document text.
+            raise RunContractError("evidence_blocks_failed_validation") from None
+
+
+class InternalRunOutputs:
+    """`RunOutputPort`: hands the run's report, claims and findings to the API, which owns them."""
+
+    def __init__(self, client: InternalApiClient) -> None:
+        self._client = client
+
+    def publish(self, run_id: RunId, *, tenant_id: TenantId, outputs: Mapping[str, object]) -> None:
+        try:
+            self._client.request(
+                "PUT",
+                f"/runs/{run_id}/outputs",
+                run_id=run_id,
+                tenant_id=tenant_id,
+                json=dict(outputs),
+            )
+        except RunContractError:
+            # 400/422 on this route is the API refusing the outputs (shape or provenance), which
+            # a replay would reproduce exactly: terminal, with its own code.
+            raise RunOutputRejected("internal_api_rejected_run_outputs") from None
+
+
 __all__ = [
     "ALLOWED_SCHEMES",
     "API_VERSION",
     "DEFAULT_CONNECT_TIMEOUT_SECONDS",
     "DEFAULT_TIMEOUT_SECONDS",
+    "EvidenceBlock",
+    "EvidenceBlocks",
     "InternalApiClient",
     "InternalApiSettings",
+    "InternalEvidenceBlocks",
     "InternalRunCallback",
     "InternalRunInput",
     "InternalRunLedger",
+    "InternalRunOutputs",
 ]

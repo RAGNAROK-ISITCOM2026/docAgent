@@ -95,6 +95,13 @@ STORE_REGISTRY: Final[tuple[StoreIdentity, ...]] = (
         "because a run's measurements are retained and its claims are not",
     ),
     StoreIdentity(
+        "postgres.export_artifacts",
+        FAMILY_POSTGRES,
+        ("postgres",),
+        "a rendered export quotes the report it was built from and records who requested it; "
+        "the bytes live in the row (0022) because no object eraser exists to prove them gone",
+    ),
+    StoreIdentity(
         "postgres.upload_sessions",
         FAMILY_POSTGRES,
         ("postgres", "objects-quarantine"),

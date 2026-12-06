@@ -65,6 +65,12 @@ _OUTCOME: Final[frozenset[str]] = frozenset(
         "role_count",
         "result_count",
         "dropped_count",
+        # Agent-run outputs and the LLM binding: counts and a boolean, never content.
+        "section_count",
+        "claim_count",
+        "finding_count",
+        "truncated",
+        "llm_bound",
         "queue_depth",
         "page_count",
         "byte_count",

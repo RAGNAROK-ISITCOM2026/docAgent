@@ -100,24 +100,15 @@ jobs:
             -f infra/compose/compose.prod.yaml
           )
           "${production[@]}" config --quiet
-          # Keep the agent worker out of the default deploy until its real retrieval stack exists.
-          # Its entrypoint test separately proves the missing stack fails closed.
-          if ! "${production[@]}" config --format json \
-            | jq -e '.services | has("worker-agent") | not' >/dev/null; then
-            echo "::error::worker-agent must not be part of the default Compose deployment"
-            exit 1
-          fi
+          # worker-agent is in the default deploy since in-document lexical retrieval replaced
+          # the missing vector stack (no profile). Qdrant stays out: nothing indexes into it.
           if ! "${production[@]}" config --format json \
             | jq -e '.services as $s
               | ($s | has("alloy"))
-                and (($s | has("worker-agent")) | not)
+                and ($s | has("worker-agent"))
+                and (($s["worker-agent"].profiles // []) | length == 0)
                 and (($s | has("qdrant")) | not)' >/dev/null; then
-            echo "::error::production must include always-on Alloy and exclude worker-agent and Qdrant"
-            exit 1
-          fi
-          if ! "${production[@]}" --profile workers config --format json \
-            | jq -e '.services["worker-agent"].profiles == ["workers"]' >/dev/null; then
-            echo "::error::worker-agent must remain behind the workers profile until RAG adapters are wired"
+            echo "::error::production must include Alloy and worker-agent (no profile) and exclude Qdrant"
             exit 1
           fi
 
@@ -602,10 +593,11 @@ jobs:
       - name: Refuse deployment while disabled services are running
         run: |
           set -Eeuo pipefail
-          # Never activate the workers profile or Qdrant. Do not stop or remove anything here:
-          # if an operator has either service running, fail closed and require explicit review.
+          # Never activate Qdrant. Do not stop or remove anything here: if an operator has it
+          # running, fail closed and require explicit review. worker-agent left this list when it
+          # joined the default deploy (in-document lexical retrieval).
           active=()
-          for service in worker-agent qdrant; do
+          for service in qdrant; do
             if [[ -n "$(docker ps \
               --filter 'label=com.docker.compose.project=docagent' \
               --filter "label=com.docker.compose.service=${service}" \

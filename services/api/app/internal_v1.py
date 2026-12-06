@@ -1,6 +1,7 @@
 """`/internal/v1` — the service-to-service surface the workers already name in their ports.
 
-Four routes, all of which existed only as docstrings before this module:
+Four routes here, all of which existed only as docstrings before this module, plus the two
+content-bearing run routes in `internal_runs.py` (listed last):
 
 | route | port |
 | --- | --- |
@@ -8,6 +9,8 @@ Four routes, all of which existed only as docstrings before this module:
 | `POST /internal/v1/runs/{run_id}/claim` | `worker-agent` `orchestrator.ports.RunLedgerPort.claim` |
 | `PATCH /internal/v1/runs/{run_id}` | `RunLedgerPort.finish` **and** `RunCallbackPort.report` |
 | `PATCH /internal/v1/documents/{document_id}/versions/{version_id}/ocr` | `worker-ocr` `worker_ocr.ports.OcrCallbackPort` |
+| `GET /internal/v1/runs/{run_id}/evidence-blocks` (`internal_runs.py`) | `worker-agent` `InternalEvidenceBlocks` |
+| `PUT /internal/v1/runs/{run_id}/outputs` (`internal_runs.py`) | `worker-agent` `orchestrator.ports.RunOutputPort` |
 
 `PATCH /runs/{run_id}` serves two ports with two different bodies, which is `worker-agent`'s
 shape and not a choice made here: the ledger settles the run (`{terminal, status, failure_code}`)
@@ -29,9 +32,11 @@ worker names, not of the caller: every route takes it (from `X-Tenant-Id`, see `
 re-reads the row under a tenant-scoped query, and treats "no row for that tenant" as 404. A
 worker naming another tenant's run therefore learns nothing and changes nothing.
 
-**Nothing here carries content.** The models forbid every field the workers do not send, and the
-fields they do send are statuses, codes, counts and object references. Extracted text stays in the
-IR object in VersityGW, behind `ir_object_ref`.
+**The routes in this module carry no document content.** The models forbid every field the
+workers do not send, and the fields they do send are statuses, codes, counts and object
+references. The one exception in this module is the run command's `request`, which holds the
+user's question (`repr=False`, never logged). Document text and generated outputs cross only the
+two routes in `internal_runs.py`, which read as the run's caller and re-check every citation.
 
 **Two of these routes are also AG-UI producers**, and that constrains their bodies. `PATCH /runs`
 and `PATCH /documents/.../ocr` each append exactly one event to the journal, so the callback
@@ -63,7 +68,12 @@ the other half, and the two agreeing is the proof. The shapes:
 ```
 GET   /internal/v1/runs/{run_id}/command?plan_ref=<=512
       X-Tenant-Id: <tenant>   Remote-Service: <agent worker>
-      200 -> {request, policy, plan, roles[], acl_version}      404 unknown / other tenant
+      200 -> {request, policy, plan, roles[], acl_version, llm, llm_refusal_code}
+             llm: {provider_id, mode, model_id, base_url, key_ref_name, max_output_tokens,
+                   timeout_seconds, max_retries, max_run_tokens, max_run_cost_micros} | null
+             resolved at READ time from the tenant's current activation; null always comes
+             with llm_refusal_code. Names a key REFERENCE, never a key.
+      404 unknown / other tenant
 
 POST  /internal/v1/runs/{run_id}/claim
       X-Tenant-Id, Remote-Service          body {attempt: 1..100}
@@ -89,6 +99,21 @@ PATCH /internal/v1/documents/{document_id}/versions/{version_id}/ocr
       404 -> unknown document / other tenant
       also appends one AG-UI event: step_id=ocr, review_required, error_code, metrics
 
+GET   /internal/v1/runs/{run_id}/evidence-blocks          (internal_runs.py)
+      X-Tenant-Id, Remote-Service
+      200 -> {acl_version, corpus_id, rag_enabled, frozen, truncated,
+              blocks[<=5000]: {document_id, version_id, source_hash, page_number, block_id,
+                               text<=20000, sensitivity}}
+      read AS THE RUN'S CALLER through documents.service.read_document_text
+      404 unknown run / other tenant / no document / unreadable for the caller
+
+PUT   /internal/v1/runs/{run_id}/outputs                  (internal_runs.py)
+      X-Tenant-Id, Remote-Service
+      body {outputs_version: 1, workflow, report?: Report, analysis?: Analysis,
+            findings[<=500]: Finding}           (the API's own stored shapes)
+      200 -> {accepted: true, stored}           stored=false: already stored, not rewritten
+      422 -> names another run, or cites a document the run did not name
+
 Field shapes on the stream-bound fields, enforced here (see `realtime/events.py`):
       correlation_id  ^[A-Za-z0-9._-]{8,128}$        run_id, job_id  ^[A-Za-z0-9_-]{1,64}$
       error_code, failure_code  ^[a-z_]{,64}$        review_reason_key  ^[a-z0-9._]{,128}$
@@ -112,6 +137,7 @@ from .core.middleware import INTERNAL_PREFIX
 from .documents.quarantine import may_transition
 from .documents.schemas import DocumentState
 from .errors import Conflict, NotFound, RunClaimHeld
+from .jobs.run_command import PROVIDER_ID, envelope_of, resolve_llm_target
 from .jobs.schemas import RunState
 from .realtime import service as realtime
 
@@ -189,6 +215,10 @@ class RunCommandEnvelope(_Model):
     plan: dict[str, Any]
     roles: tuple[CodeKey, ...]
     acl_version: Annotated[str, StringConstraints(min_length=1, max_length=64)]
+    # Resolved at READ time from the tenant's current activation, so a deactivation applies to a
+    # queued run at once. Names a key reference, never a key. None comes with a refusal code.
+    llm: dict[str, Any] | None = None
+    llm_refusal_code: CodeKey | None = None
 
 
 class RunCallback(_WorkerIdentity):
@@ -313,13 +343,52 @@ async def read_run_command(
     stored = await repository.get(filters=scoped, plan_ref=plan_ref)
     if stored is None:
         raise NotFound("run command not found", run_id=run_id)
+    llm, refusal = await _llm_target_for(request, principal, scoped, run_id, stored)
     _log.info(
         "internal.run_command.read",
         run_id=run_id,
         service_id=principal.service_id,
         tenant_id=scoped["tenant_id"],
+        llm_bound=llm is not None,
+        reason_code=refusal,
     )
-    return RunCommandEnvelope.model_validate(stored)
+    return RunCommandEnvelope.model_validate(
+        envelope_of(stored) | {"llm": llm, "llm_refusal_code": refusal}
+    )
+
+
+async def _llm_target_for(
+    request: Request,
+    principal: InternalPrincipal,
+    scoped: dict[str, Any],
+    run_id: str,
+    stored: dict[str, Any],
+) -> tuple[dict[str, Any] | None, str | None]:
+    """The run's LLM target from the CURRENT activation, or a refusal code. Never a fallback.
+
+    A command stored before 0020 (no `document_ids`) or one naming no document gets no target: an
+    LLM answer must be about a document the run's caller could read.
+    """
+    document_ids = stored.get("document_ids") or []
+    if not document_ids:
+        return None, "no_document"
+    row = await get_adapter(request, "document_repository").get(
+        filters={"tenant_id": scoped["tenant_id"], "document_id": str(document_ids[0])}
+    )
+    if row is None:
+        return None, "document_unavailable"
+    activation = await get_adapter(request, "provider_repository").get(
+        tenant_id=scoped["tenant_id"], provider_id=PROVIDER_ID
+    )
+    return resolve_llm_target(
+        _service_context(principal, scoped["tenant_id"], run_id, f"cid-run-{run_id}"[:64]),
+        settings=request.app.state.settings,
+        registry=get_adapter(request, "model_registry"),
+        activation=activation,
+        sensitivity=stored.get("policy", {}).get("sensitivity"),
+        frozen=bool(row.acl.frozen or row.acl.access_blocked),
+        resolver=get_adapter(request, "dns_resolver"),
+    )
 
 
 @router.patch(

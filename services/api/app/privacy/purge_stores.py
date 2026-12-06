@@ -154,6 +154,13 @@ POSTGRES_PURGE_SPECS: Final[tuple[PostgresPurgeSpec, ...]] = (
         needs_retention_purge=True,
     ),
     PostgresPurgeSpec(
+        policy_id="postgres.export_artifacts",
+        relation="export_artifacts",
+        # `expires_at` is the in-row 7 days `POST /exports` stamped; `created_at < $2` is the
+        # policy maximum. Either being past purges the row, bytes and requester together.
+        expired_predicate="tenant_id = $1::uuid AND (expires_at <= now() OR created_at < $2)",
+    ),
+    PostgresPurgeSpec(
         policy_id="postgres.idempotency_keys",
         relation="idempotency_records",
         expired_predicate="tenant_id = $1::uuid AND (expires_at <= now() OR created_at < $2)",

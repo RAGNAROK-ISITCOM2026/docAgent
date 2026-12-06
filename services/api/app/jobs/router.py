@@ -11,6 +11,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Annotated
 
+from docagent_shared import RequestContext, Sensitivity
 from fastapi import APIRouter, Depends, Query, Request, status
 
 from ..core.context import DEFAULT_CORPUS
@@ -18,21 +19,29 @@ from ..core.deps import (
     ContextDep,
     IdempotencyKeyDep,
     QuotaDep,
+    get_adapter,
+    get_document_repository,
     get_idempotency_store,
     get_job_repository,
     get_publisher,
     get_queue_depth,
+    get_rights_repository,
     get_run_repository,
     get_settings,
     get_usage_counter,
 )
 from ..core.settings import Settings
-from ..errors import NotFound
+from ..documents import service as documents
+from ..documents.schemas import Document
+from ..errors import NotFound, ReviewRequired, ValidationFailed
 from ..policy import Action, QuotaKind, consume_usage_quota, require_permission
+from ..realtime.authorization import authorize_export
+from ..realtime.ws_router import _run_access
 from . import service
 from .findings import _assert_document_readable
 from .idempotency import remember, replay_or_reserve
 from .routing import JobKind
+from .run_command import build_run_command
 from .schemas import ExportRequest, Job, JobPage, JobRequest, RunState
 
 # `POST /jobs` creates agent runs only, so this route spends one quota. Kept as a mapping rather
@@ -51,6 +60,7 @@ _EXPORT_ROUTE = "POST /exports"
     "/jobs", status_code=status.HTTP_202_ACCEPTED, response_model=Job, summary="Create a job"
 )
 async def create_job(
+    request: Request,
     context: ContextDep,
     body: JobRequest,
     quota_policy: QuotaDep,
@@ -62,6 +72,8 @@ async def create_job(
     queue_depth: Annotated[int, Depends(get_queue_depth)],
     counter: Annotated[object, Depends(get_usage_counter)],
     runs: Annotated[object, Depends(get_run_repository)],
+    document_repository: Annotated[object, Depends(get_document_repository)],
+    rights_repository: Annotated[object, Depends(get_rights_repository)],
 ) -> Job:
     # `subject` is the user's question: it is part of the idempotency hash but never of a log line.
     payload = body.model_dump(exclude_none=True)
@@ -74,6 +86,18 @@ async def create_job(
     )
     if replay is not None:
         return Job.model_validate_json(replay.response_json)
+
+    # The document read gate BEFORE any durable work: a run over a document the caller cannot
+    # read (quarantined, foreign, erased, restricted) is `not_found` here, not a job the worker
+    # would later refuse. It also yields the sensitivity the run command records.
+    document = None
+    if body.document_id:
+        document = await documents.read_document(
+            context,
+            body.document_id,
+            repository=document_repository,  # type: ignore[arg-type]
+            rights_repository=rights_repository,
+        )
 
     now = datetime.now(UTC)
     # Always minted: this route creates agent runs, and an agent run has a run id by definition.
@@ -120,6 +144,12 @@ async def create_job(
             attempt=record.attempt,
             state=RunState.ACCEPTED,
         )
+    # The run command, AFTER the run row (`run_commands_run_fk`). The publish above may already
+    # have reached a worker; it treats a missing command as transient (404 -> requeue), so this
+    # order is safe. The question lives here, inline and API-only, and never on the bus.
+    await _store_run_command(
+        request, context, body, run_id=run_id, job_id=record.job_id, document=document
+    )
     job = Job(
         job_id=record.job_id,
         kind=record.kind,
@@ -139,6 +169,43 @@ async def create_job(
         store=store,  # type: ignore[arg-type]
     )
     return job
+
+
+async def _store_run_command(
+    request: Request,
+    context: RequestContext,
+    body: JobRequest,
+    *,
+    run_id: str,
+    job_id: str,
+    document: Document | None,
+) -> None:
+    commands = get_adapter(request, "run_command_repository")
+    legal_basis: str | None = None
+    purpose: str | None = None
+    if body.document_id:
+        legal_basis, purpose = await commands.processing_grounds(
+            tenant_id=str(context.tenant_id), document_id=body.document_id
+        )
+    command = build_run_command(
+        context,
+        subject=body.subject,
+        document_ids=[body.document_id] if body.document_id else [],
+        # The document's own corpus wins over a client-supplied one: the gate read it.
+        corpus_id=(document.corpus_id if document else None) or body.corpus_id or DEFAULT_CORPUS,
+        # No document: unknown sensitivity is Sensitive (fail closed).
+        sensitivity=document.sensitivity if document else Sensitivity.SENSITIVE,
+        rag_enabled=document.rag_enabled if document else False,
+        legal_basis=legal_basis,
+        purpose=purpose,
+    )
+    await commands.insert(
+        tenant_id=str(context.tenant_id),
+        run_id=run_id,
+        job_id=job_id,
+        plan_ref=f"plan:{run_id}",
+        command=command,
+    )
 
 
 def _references_for(body: JobRequest, *, run_id: str | None) -> dict[str, object]:
@@ -210,6 +277,7 @@ async def read_job(
     summary="Request an export of a reviewed result",
 )
 async def create_export(
+    request: Request,
     context: ContextDep,
     body: ExportRequest,
     quota_policy: QuotaDep,
@@ -220,8 +288,24 @@ async def create_export(
     store: Annotated[object, Depends(get_idempotency_store)],
     queue_depth: Annotated[int, Depends(get_queue_depth)],
     counter: Annotated[object, Depends(get_usage_counter)],
+    runs: Annotated[object, Depends(get_run_repository)],
 ) -> Job:
     require_permission(context, Action.EXPORT_CREATE)
+    # The gate, in this order: permission, the run's ACL on every document it read (frozen
+    # included), an APPROVING review, then the citations rule. Nothing is recorded or queued
+    # before all four pass, so a refused export leaves no row and no message behind.
+    access = await _run_access(request.app, context, body.run_id)
+    authorize_export(context, access)
+    review = await runs.review_record(  # type: ignore[attr-defined]
+        filters={"tenant_id": str(context.tenant_id), "run_id": body.run_id}
+    )
+    if review is None or review.decision != "approve":
+        raise ReviewRequired("an export needs an approving review", run_id=body.run_id)
+    if body.include_citations is False:
+        # An export without provenance is not a DocAgent export, and the worker refuses one.
+        raise ValidationFailed(
+            "an export without citations is not permitted", field="include_citations"
+        )
     # The key was required here but never recorded, so the header was a gate rather than
     # deduplication and a retried export queued a second render. Reported by teammate F.
     payload = body.model_dump(exclude_none=True)
@@ -243,26 +327,42 @@ async def create_export(
         counter=counter,  # type: ignore[arg-type]
         now_epoch_seconds=int(time.time()),
     )
-    record = await service.create_job(
-        context,
-        kind=JobKind.EXPORT,
-        job_id=f"job-{uuid.uuid4().hex}",
+    job_id = f"job-{uuid.uuid4().hex}"
+    locale = body.locale or "en"
+    exports = get_adapter(request, "artifact_store")
+    # The row first, so a delivery can never arrive for an export with no requester recorded:
+    # the job row stores neither the run nor who asked, and the worker renders AS that person.
+    await exports.insert_requested(
+        tenant_id=str(context.tenant_id),
+        export_id=job_id,
         run_id=body.run_id,
-        references={
-            # A reference to the reviewed result, not the result. The worker fetches it under ACL.
-            "result_ref": f"run:{body.run_id}",
-            "format": body.format.value,
-            "locale": body.locale or "en",
-            "include_citations": body.include_citations,
-        },
-        policy=quota_policy,
-        used=verdict.used,
-        queue_depth=queue_depth,
-        backpressure_threshold=settings.queue_backpressure_threshold,
-        repository=repository,  # type: ignore[arg-type]
-        publisher=publisher,  # type: ignore[arg-type]
-        now=now,
+        format=body.format.value,
+        locale=locale,
+        correlation_id=str(context.correlation_id),
+        requested_by=str(context.user_id),
+        requested_roles=sorted(role.value for role in context.roles),
+        acl_version=str(context.acl_version),
+        corpus_id=str(context.corpus_id),
     )
+    try:
+        record = await _queue_export(
+            context,
+            body,
+            job_id=job_id,
+            locale=locale,
+            policy=quota_policy,
+            used=verdict.used,
+            queue_depth=queue_depth,
+            settings=settings,
+            repository=repository,
+            publisher=publisher,
+            now=now,
+        )
+    except Exception:
+        # Fails CLOSED for the row: a request that never reached the queue must not poll as
+        # "pending" for ever. Best effort; a failed delete leaves a queued row that expires.
+        await exports.delete_requested(tenant_id=str(context.tenant_id), export_id=job_id)
+        raise
     job = Job(
         job_id=record.job_id,
         kind=record.kind,
@@ -282,3 +382,39 @@ async def create_export(
         store=store,  # type: ignore[arg-type]
     )
     return job
+
+
+async def _queue_export(
+    context: RequestContext,
+    body: ExportRequest,
+    *,
+    job_id: str,
+    locale: str,
+    policy: object,
+    used: int,
+    queue_depth: int,
+    settings: Settings,
+    repository: object,
+    publisher: object,
+    now: datetime,
+) -> service.JobRecord:
+    return await service.create_job(
+        context,
+        kind=JobKind.EXPORT,
+        job_id=job_id,
+        run_id=body.run_id,
+        references={
+            # A reference to the reviewed result, not the result. The worker fetches it under ACL.
+            "result_ref": f"run:{body.run_id}",
+            "format": body.format.value,
+            "locale": locale,
+            "include_citations": True,
+        },
+        policy=policy,  # type: ignore[arg-type]
+        used=used,
+        queue_depth=queue_depth,
+        backpressure_threshold=settings.queue_backpressure_threshold,
+        repository=repository,  # type: ignore[arg-type]
+        publisher=publisher,  # type: ignore[arg-type]
+        now=now,
+    )

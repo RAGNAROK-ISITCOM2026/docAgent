@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { EmptyPanel } from "@/components/Panels";
 import type { ExportManifest } from "@/lib/contracts";
 import { formatBytes, formatDateTime, formatInteger, shortHash } from "@/lib/format";
@@ -10,10 +10,48 @@ import type { Locale } from "@/lib/i18n/config";
 type Phase =
   | { kind: "idle" }
   | { kind: "checking" }
-  /** The render has not happened yet: 404 from the manifest, or 409 while still rendering. */
+  /** `rendering`: still being written, polled. `pending`: polling gave up; the reader asks. */
   | { kind: "absent"; reason: "pending" | "rendering" }
+  /** Settled without a file: the render failed, or this format cannot carry this locale. */
+  | { kind: "settled"; reason: "failed" | "unavailable" }
   | { kind: "ready"; manifest: ExportManifest }
   | { kind: "error"; messageKey: string };
+
+/** What one manifest answer means for this panel. Pure, so it is tested without a DOM. */
+export type ManifestAnswer =
+  | { kind: "ready" }
+  | { kind: "rendering" }
+  | { kind: "failed" }
+  | { kind: "unavailable" }
+  | { kind: "error"; messageKey: string };
+
+/**
+ * `GET /exports/{id}/manifest` answers 409 for three different things, told apart by the BFF's
+ * stable fields: `retryable: true` is a render still in flight (poll again), `render_failed` is a
+ * worker that settled the export as failed, and any other 409 is the renderer refusing this
+ * format for this locale (Arabic PDF). Only the first is worth asking again.
+ */
+export function classifyManifestAnswer(status: number, body: unknown): ManifestAnswer {
+  if (status >= 200 && status < 300) return { kind: "ready" };
+  const fields = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
+  if (status === 409) {
+    if (fields["retryable"] === true) return { kind: "rendering" };
+    return fields["code"] === "render_failed" ? { kind: "failed" } : { kind: "unavailable" };
+  }
+  return {
+    kind: "error",
+    // A catalogue key only. Upstream text never reaches the screen.
+    messageKey: typeof fields["message_key"] === "string" ? fields["message_key"] : "error.unexpected",
+  };
+}
+
+/** Polls before giving up: about seven minutes in all, which covers a render on a busy VPS. */
+export const MAX_POLLS = 30;
+
+/** 2 s, 4 s, 8 s, then every 15 s: quick for the common case, gentle on the API for a slow one. */
+export function pollDelayMs(attempt: number): number {
+  return Math.min(2000 * 2 ** Math.max(0, attempt), 15_000);
+}
 
 /**
  * A download is offered only when the manifest carries a reference that is present, not revoked
@@ -49,9 +87,10 @@ function downloadable(manifest: ExportManifest): { ok: boolean; expiresAt: strin
  * never given. `review.reviewer_id` is a pseudonymous id — the decision and its date are the
  * facts a reader needs; who, specifically, is an audit question answered in the journal.
  *
- * Nothing here polls. A worker writes the artefact on its own schedule, and an interval would be
- * this surface pretending to supervise work it does not own; the reader asks again when they want
- * to know, and the empty state says exactly that.
+ * It checks once on mount and then polls, with back-off, only while the answer is "still
+ * rendering" (a retryable 409). A failed or refused render, a 404 and a ready manifest all stop it,
+ * and so does `MAX_POLLS`: after that the reader asks again with the button, so a stuck queue never
+ * turns this page into a load generator.
  */
 export function ExportArtifact({
   exportId,
@@ -62,34 +101,46 @@ export function ExportArtifact({
 }) {
   const t = translator(locale);
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  async function check() {
-    setPhase({ kind: "checking" });
-    const response = await fetch(`/api/exports/${encodeURIComponent(exportId)}/manifest`);
+  const check = useCallback(
+    async (attempt: number) => {
+      if (timer.current !== null) clearTimeout(timer.current);
+      timer.current = null;
+      if (attempt === 0) setPhase({ kind: "checking" });
+      const response = await fetch(`/api/exports/${encodeURIComponent(exportId)}/manifest`);
+      const body: unknown = await response.json().catch(() => null);
+      const answer = classifyManifestAnswer(response.status, body);
 
-    if (response.ok) {
-      setPhase({ kind: "ready", manifest: (await response.json()) as ExportManifest });
-      return;
-    }
-    // 404 is "not written yet" and 409 is "still rendering". Both are answers about a worker's
-    // progress rather than failures, so neither is shown as an error.
-    if (response.status === 404) {
-      setPhase({ kind: "absent", reason: "pending" });
-      return;
-    }
-    if (response.status === 409) {
-      setPhase({ kind: "absent", reason: "rendering" });
-      return;
-    }
-    const body: unknown = await response.json().catch(() => null);
-    setPhase({
-      kind: "error",
-      messageKey:
-        typeof body === "object" && body !== null && "message_key" in body
-          ? String((body as { message_key: unknown }).message_key)
-          : "error.unexpected",
-    });
-  }
+      switch (answer.kind) {
+        case "ready":
+          setPhase({ kind: "ready", manifest: body as ExportManifest });
+          return;
+        case "rendering":
+          if (attempt + 1 >= MAX_POLLS) {
+            setPhase({ kind: "absent", reason: "pending" });
+            return;
+          }
+          setPhase({ kind: "absent", reason: "rendering" });
+          timer.current = setTimeout(() => void check(attempt + 1), pollDelayMs(attempt));
+          return;
+        case "failed":
+        case "unavailable":
+          setPhase({ kind: "settled", reason: answer.kind });
+          return;
+        case "error":
+          setPhase({ kind: "error", messageKey: answer.messageKey });
+      }
+    },
+    [exportId],
+  );
+
+  useEffect(() => {
+    void check(0);
+    return () => {
+      if (timer.current !== null) clearTimeout(timer.current);
+    };
+  }, [check]);
 
   const manifest = phase.kind === "ready" ? phase.manifest : null;
   const issues = manifest?.validation?.issues ?? [];
@@ -105,7 +156,7 @@ export function ExportArtifact({
         <button
           type="button"
           className="dga-button press"
-          onClick={check}
+          onClick={() => void check(0)}
           disabled={phase.kind === "checking"}
         >
           {phase.kind === "checking" ? t("review.artifact.checking") : t("review.artifact.check")}
@@ -113,6 +164,13 @@ export function ExportArtifact({
       </div>
 
       {phase.kind === "absent" ? (
+        <EmptyPanel
+          title={t(`review.artifact.${phase.reason}.title`)}
+          body={t(`review.artifact.${phase.reason}.body`)}
+        />
+      ) : null}
+
+      {phase.kind === "settled" ? (
         <EmptyPanel
           title={t(`review.artifact.${phase.reason}.title`)}
           body={t(`review.artifact.${phase.reason}.body`)}

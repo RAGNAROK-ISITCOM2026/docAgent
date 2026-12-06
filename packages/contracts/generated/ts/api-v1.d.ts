@@ -616,6 +616,55 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/runs/{run_id}/findings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: components["schemas"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The findings a run recorded, most severe first, with counters
+         * @description What the run STORED, not a verdict on the document: an empty `items` means nothing was
+         *     recorded, never "no problem". The run ACL is checked before the read and the rows are
+         *     re-checked after it.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    limit?: components["parameters"]["Limit"];
+                    cursor?: components["parameters"]["Cursor"];
+                };
+                header?: never;
+                path: {
+                    run_id: components["schemas"]["ResourceId"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The findings */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["FindingPage"];
+                    };
+                };
+                404: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/reports/{run_id}": {
         parameters: {
             query?: never;
@@ -651,6 +700,203 @@ export interface paths {
                     };
                 };
                 404: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/reports/{run_id}/patch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: components["schemas"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept or reject report sections; appends a new version
+         * @description Requires `editor`, `reviewer` or `tenant_admin`. The body carries decisions and catalogue
+         *     keys only - no text, no citation - so a reviewer cannot invent support. `base_version`
+         *     must be the current head; otherwise 409 (the report moved on), never a merge. A patch is
+         *     not a review verdict: `POST /runs/{run_id}/review` stays the only place a run's review is
+         *     recorded.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    /** @description A retried write must not create a second job, export or request. */
+                    "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                };
+                path: {
+                    run_id: components["schemas"]["ResourceId"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ReportPatchRequest"];
+                };
+            };
+            responses: {
+                /** @description The new version */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReportVersion"];
+                    };
+                };
+                403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/reports/{run_id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: components["schemas"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore an earlier version by appending a copy of it
+         * @description Never rewinds the head; the version it supersedes stays readable.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    /** @description A retried write must not create a second job, export or request. */
+                    "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                };
+                path: {
+                    run_id: components["schemas"]["ResourceId"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ReportRestoreRequest"];
+                };
+            };
+            responses: {
+                /** @description The new version */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReportVersion"];
+                    };
+                };
+                403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/reports/{run_id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: components["schemas"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        /** The report's version history, without bodies */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    run_id: components["schemas"]["ResourceId"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The history */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReportHistory"];
+                    };
+                };
+                404: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/reports/{run_id}/versions/{version}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: components["schemas"]["ResourceId"];
+                version: number;
+            };
+            cookie?: never;
+        };
+        /** One version of the report, with the decisions standing against its sections */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    run_id: components["schemas"]["ResourceId"];
+                    version: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The version */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReportVersion"];
+                    };
+                };
+                404: components["responses"]["Error"];
+                422: components["responses"]["Error"];
             };
         };
         put?: never;
@@ -1573,6 +1819,11 @@ export interface components {
             body?: string;
             body_key?: string | null;
             citations: components["schemas"]["provenance"][];
+            /**
+             * @description Whether the template requires this section; export reads it.
+             * @default false
+             */
+            required: boolean;
         };
         Report: {
             run_id: components["schemas"]["ResourceId"];
@@ -1583,6 +1834,114 @@ export interface components {
             sections: components["schemas"]["ReportSection"][];
             /** Format: date-time */
             generated_at: string;
+        };
+        /** @description Counters only; no finding is summarised here. */
+        FindingCounts: {
+            /** @default 0 */
+            total: number;
+            /** @default 0 */
+            open: number;
+            /** @default 0 */
+            closed: number;
+            /** @default 0 */
+            info: number;
+            /** @default 0 */
+            low: number;
+            /** @default 0 */
+            medium: number;
+            /** @default 0 */
+            high: number;
+            /** @default 0 */
+            critical: number;
+        };
+        FindingPage: {
+            run_id: components["schemas"]["ResourceId"];
+            items?: components["schemas"]["finding"][];
+            counts?: components["schemas"]["FindingCounts"];
+            /**
+             * @description A floor: true if any finding raises it, never lowered.
+             * @default false
+             */
+            requires_human_review: boolean;
+            next_cursor?: string | null;
+        };
+        CatalogueKey: string;
+        SectionId: string;
+        /** @description The reviewer's own words; personal data, never logged. */
+        ReviewerNote: string | null;
+        /** @enum {string} */
+        BlockDecision: "pending" | "accepted" | "rejected";
+        /** @enum {string} */
+        ReportVersionOrigin: "generated" | "patched" | "restored";
+        BlockPatch: {
+            section_id: components["schemas"]["SectionId"];
+            /** @enum {string} */
+            decision: "accepted" | "rejected";
+            reason_key: components["schemas"]["CatalogueKey"];
+            note?: components["schemas"]["ReviewerNote"];
+        };
+        ReportPatchRequest: {
+            /** @description The version the reviewer was shown; must be the head. */
+            base_version: number;
+            /** @description At most one decision per section. */
+            decisions: components["schemas"]["BlockPatch"][];
+            reason_key: components["schemas"]["CatalogueKey"];
+            note?: components["schemas"]["ReviewerNote"];
+        };
+        ReportRestoreRequest: {
+            target_version: number;
+            reason_key: components["schemas"]["CatalogueKey"];
+            note?: components["schemas"]["ReviewerNote"];
+        };
+        BlockDecisionState: {
+            section_id: components["schemas"]["SectionId"];
+            /** @default pending */
+            decision: components["schemas"]["BlockDecision"];
+            reason_key?: components["schemas"]["CatalogueKey"] | null;
+            note?: components["schemas"]["ReviewerNote"];
+            /** @description Pseudonymous subject id; absent while pending. */
+            decided_by?: string | null;
+            /** Format: date-time */
+            decided_at?: string | null;
+        };
+        ReportVersion: {
+            run_id: components["schemas"]["ResourceId"];
+            version: number;
+            origin: components["schemas"]["ReportVersionOrigin"];
+            report: components["schemas"]["Report"];
+            decisions?: components["schemas"]["BlockDecisionState"][];
+            /** Format: date-time */
+            created_at: string;
+            /** @description Null only for version 1. */
+            parent_version?: number | null;
+            /** @description Set exactly when origin is restored. */
+            restored_from?: number | null;
+            decided_by?: string | null;
+            reason_key?: components["schemas"]["CatalogueKey"] | null;
+            note?: components["schemas"]["ReviewerNote"];
+            patch_id?: string | null;
+        };
+        /** @description A version without its bodies, so the history list carries no prose. */
+        ReportVersionSummary: {
+            version: number;
+            origin: components["schemas"]["ReportVersionOrigin"];
+            /** Format: date-time */
+            created_at: string;
+            parent_version?: number | null;
+            restored_from?: number | null;
+            decided_by?: string | null;
+            reason_key?: components["schemas"]["CatalogueKey"] | null;
+            /** @default 0 */
+            accepted_count: number;
+            /** @default 0 */
+            rejected_count: number;
+            /** @default 0 */
+            pending_count: number;
+        };
+        ReportHistory: {
+            run_id: components["schemas"]["ResourceId"];
+            head: number;
+            items?: components["schemas"]["ReportVersionSummary"][];
         };
         ExportRequest: {
             run_id: components["schemas"]["ResourceId"];
@@ -1703,6 +2062,42 @@ export interface components {
             /** @description Optional reviewer note. Stored, never logged. */
             note?: string | null;
         };
+        /**
+         * Finding
+         * @description A typed problem the Auditor raised about a document or a corpus. `evidence` is required and non-empty: an accusation without a page and a block is not actionable and cannot be refuted. The suggested resolution is an i18n key, so a finding can be shown in any language and cannot smuggle generated prose into the UI as an instruction. Closing a finding needs a human review record — an agent never closes its own finding.
+         */
+        finding: {
+            finding_id: string;
+            /** @enum {string} */
+            type: "contradiction" | "unsupported_statement" | "missing_mandatory_field" | "inconsistent_amount" | "inconsistent_date" | "expired_validity" | "duplicate_clause" | "unsigned_document" | "illegible_page" | "outdated_reference" | "incomplete_procedure" | "policy_violation" | "formatting_defect" | "other";
+            /** @enum {string} */
+            severity: "info" | "low" | "medium" | "high" | "critical";
+            /** @enum {string} */
+            status: "open" | "acknowledged" | "resolved" | "dismissed" | "false_positive";
+            /** @description Catalogue key for the human-readable summary. Keeps the finding translatable and free of document content. */
+            summary_key: string;
+            /** @description Optional prose detail derived from the document: personal data. Stored and displayed, never logged. */
+            summary?: string;
+            /** @description Where the problem is. Required: a finding with no provenance cannot be checked or contested. */
+            evidence: components["schemas"]["provenance"][];
+            /** @description Claims that triggered the finding, so a reviewer sees whether it rests on extracted or inferred ground. */
+            claim_ids?: string[];
+            /** @description Suggested fix, from the resolution catalogue. A suggestion only: it grants nothing and performs nothing. */
+            resolution_key?: string;
+            /** @description Reviewer note. Stored, never logged. */
+            resolution_note?: string;
+            /** @description Set by policy. An agent may raise it to true; nothing in this schema can lower it. */
+            requires_human_review?: boolean;
+            confidence: number;
+            /** @enum {string} */
+            detected_by: "auditor" | "verifier" | "analyzer" | "human" | "rule";
+            /** Format: date-time */
+            detected_at: string;
+            /** @description Proof that a human decided. Required to leave the open/acknowledged states. */
+            review_record_id?: string;
+            /** Format: date-time */
+            resolved_at?: string | null;
+        } & unknown;
         /** @description Field NAMES and pointers only. Echoing the offending value here would copy document content into a manifest that travels further than the document. */
         validationIssue: {
             code: string;

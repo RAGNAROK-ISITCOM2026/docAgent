@@ -135,7 +135,7 @@ set_key "$E/api.env" RABBITMQ_URL "$AMQP"
 set_key "$E/api.env" S3_ACCESS_KEY_ID "$VGW_ROOT_ACCESS_KEY"
 set_key "$E/api.env" S3_SECRET_ACCESS_KEY "$VGW_ROOT_SECRET_KEY"
 set_key "$E/api.env" LLM_PLATFORM_KEY_ENABLED "$LLM_PLATFORM_KEY_ENABLED"
-[[ -n "$ANTHROPIC_API_KEY" ]] && set_key "$E/api.env" ANTHROPIC_API_KEY "$ANTHROPIC_API_KEY"
+# The api never holds the provider key: it passes only the key's NAME to worker-agent.
 for u in worker-ocr worker-agent; do
   set_key "$E/$u.env" DATABASE_URL "$WORKER_DATABASE_URL"
   set_key "$E/$u.env" RABBITMQ_URL "$AMQP"

@@ -24,6 +24,8 @@ from .core.logging import StructuredLogger, configure_logging
 from .core.middleware import RequestContextMiddleware
 from .core.settings import Settings, load_settings
 from .errors import ValidationFailed, error_envelope, http_status_for
+from .internal_exports import router as internal_exports_router
+from .internal_runs import router as internal_runs_router
 from .internal_v1 import router as internal_v1_router
 
 
@@ -115,6 +117,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # browser-facing OpenAPI document does not describe them. `core.middleware` gates every path
     # under its prefix through `identity.internal_principal`.
     app.include_router(internal_v1_router)
+    app.include_router(internal_runs_router)
+    app.include_router(internal_exports_router)
     # The tenant is resolved from the authenticated principal, never from a forwarded header, so
     # the middleware needs the account source. Both adapters are read off `app.state` like every
     # other one (see `core.deps.get_adapter`); when they are absent the middleware refuses every
@@ -130,7 +134,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # and each route then proves it is the worker allowed on *that* surface. Empty by default,
         # which refuses the whole internal surface.
         internal_service_ids=(
-            resolved.internal_ocr_service_ids + resolved.internal_agent_service_ids
+            resolved.internal_ocr_service_ids
+            + resolved.internal_agent_service_ids
+            + resolved.internal_export_service_ids
         ),
     )
     return app

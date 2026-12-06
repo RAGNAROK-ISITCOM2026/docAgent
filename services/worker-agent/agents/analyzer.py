@@ -116,7 +116,11 @@ class ExtractionCandidate(BaseModel):
 
 
 class ExtractionPort(Protocol):
-    """The LLM Adapter or a rule engine, behind one call. No client is constructed here."""
+    """The LLM Adapter or a rule engine, behind one call. No client is constructed here.
+
+    `subject` is the user's question, so a model can answer it rather than only fill field keys.
+    It is personal data and untrusted like the passages: an adapter fences it, never logs it.
+    """
 
     def propose(
         self,
@@ -125,6 +129,7 @@ class ExtractionPort(Protocol):
         context: BoundedContext,
         allow_inference: bool,
         ctx: RequestContext,
+        subject: Subject | None = None,
     ) -> Sequence[ExtractionCandidate]: ...
 
 
@@ -283,6 +288,7 @@ def analyze(
         context=context,
         allow_inference=payload.allow_inference,
         ctx=ctx,
+        subject=payload.subject,
     )
 
     claims: list[Claim] = []

@@ -42,12 +42,16 @@ from .decision import (
     reconcile_plan,
 )
 from .errors import (
+    LlmBudgetExceeded,
+    LlmOutputTruncated,
+    LlmProviderRefused,
     NodeFailed,
     PlanValidationError,
     RunAdmissionRejected,
     RunContractError,
     RunDeadlineExceeded,
     RunInputUnavailable,
+    RunOutputRejected,
     RunStepLimitExceeded,
     RunToolCallLimitExceeded,
     WorkerConfigError,
@@ -61,7 +65,9 @@ from .ports import (
     RunInput,
     RunInputPort,
     RunLedgerPort,
+    RunOutputPort,
 )
+from .projection import project_outputs
 from .runs import AgentRunJob
 from .state import RunLimits, RunStatus, SupervisorState
 
@@ -101,6 +107,10 @@ TERMINAL_ERRORS: tuple[type[DocAgentError], ...] = (
     RunStepLimitExceeded,
     RunDeadlineExceeded,
     RunToolCallLimitExceeded,
+    LlmProviderRefused,
+    LlmBudgetExceeded,
+    LlmOutputTruncated,
+    RunOutputRejected,
 )
 
 # Supervisor state -> the outcome vocabulary `PATCH /internal/v1/runs/{run_id}` accepts for a
@@ -318,6 +328,7 @@ class AgentRunWorker:
         callback: RunCallbackPort | None = None,
         heartbeat: Heartbeat | None = None,
         engine: GraphEngine | None = None,
+        outputs: RunOutputPort | None = None,
     ) -> None:
         self.config = config
         self.logger = logger
@@ -325,6 +336,7 @@ class AgentRunWorker:
         self._run_input = run_input
         self._ledger = ledger
         self._callback = callback
+        self._outputs = outputs
         self._engine = engine
         self.heartbeat = heartbeat or Heartbeat(
             config.heartbeat_path,
@@ -389,6 +401,11 @@ class AgentRunWorker:
         )
 
         ports = self._ports_factory(ctx, run_input)
+        # What the worker actually built, never what the stored command claims: the Decision
+        # Maker routes to a claim-grounded workflow only when `extract_claims` is bound.
+        policy = run_input.policy.model_copy(
+            update={"llm_extraction_enabled": ports.extract_claims is not None}
+        )
         # The Decision Maker runs here, and this is its only production call site. The rules are
         # the authority (ADR 0012): they derive the plan from the subject's classification and the
         # policy snapshot, and `reconcile_plan` lets the stored plan narrow that result but never
@@ -398,10 +415,8 @@ class AgentRunWorker:
         subject = ports.analyse_subject(
             run_input.request.subject_text, language=run_input.request.language
         )
-        derived = DecisionMaker(policy=run_input.policy, logger=self.logger).choose_workflow(
-            subject, ctx=ctx
-        )
-        plan = reconcile_plan(run_input.plan, derived, run_input.policy)
+        derived = DecisionMaker(policy=policy, logger=self.logger).choose_workflow(subject, ctx=ctx)
+        plan = reconcile_plan(run_input.plan, derived, policy)
         if plan.workflow is not run_input.plan.workflow:
             # Auditable, never silent: an operator must be able to see that the executed workflow
             # is not the one the stored command named, and which rule produced it.
@@ -415,7 +430,7 @@ class AgentRunWorker:
 
         state = SupervisorState(
             ctx=ctx,
-            policy=run_input.policy,
+            policy=policy,
             plan=plan,
             request=run_input.request,
             limits=limits,
@@ -462,7 +477,7 @@ class AgentRunWorker:
                 status=RunStatus.COMPLETED, error_code=None, requeue=False, duplicate=True
             )
 
-        outcome = self._execute_classified(job)
+        outcome = self._publish_outputs(job, self._execute_classified(job))
 
         # Only a settled run is finished. Writing a terminal row for a delivery that is about to be
         # requeued would make `claim()` refuse the redelivery, and the retry AGENT_MAX_ATTEMPTS
@@ -489,6 +504,45 @@ class AgentRunWorker:
             self.runs_failed += 1
         else:
             self.runs_done += 1
+        return outcome
+
+    def _publish_outputs(self, job: AgentRunJob, outcome: RunOutcome) -> RunOutcome:
+        """Hand the report, claims and findings to the API BEFORE the ledger settles the run.
+
+        Order is the point: a run settled `awaiting_review` with no stored report would show a
+        reviewer nothing to approve and could never be repaired by a redelivery, because the
+        ledger would refuse it as a duplicate. So a transient failure here requeues the delivery
+        with its claim still open, and a refusal fails the run with a code an operator can read.
+        """
+        if self._outputs is None or outcome.requeue or outcome.state is None:
+            return outcome
+        if outcome.status not in (RunStatus.COMPLETED, RunStatus.AWAITING_REVIEW):
+            return outcome
+        try:
+            self._outputs.publish(
+                job.run_id, tenant_id=job.tenant_id, outputs=project_outputs(outcome.state)
+            )
+        except (RunInputUnavailable, AuthorizationError) as exc:
+            retry = isinstance(exc, RunInputUnavailable) and job.attempt < self.config.max_attempts
+            self.logger.warn(
+                "agent.outputs_unpublished",
+                **job.log_fields(),
+                error_code=exc.code,
+                will_retry=retry,
+            )
+            return RunOutcome(status=RunStatus.FAILED, error_code=exc.code, requeue=retry)
+        except (RunOutputRejected, RunContractError) as exc:
+            self.logger.error("agent.outputs_rejected", **job.log_fields(), error_code=exc.code)
+            return RunOutcome(
+                status=RunStatus.FAILED, error_code=RunOutputRejected.code, requeue=False
+            )
+        self.logger.info(
+            "agent.outputs_published",
+            **job.log_fields(),
+            section_count=len(outcome.state.report.sections) if outcome.state.report else 0,
+            claim_count=len(outcome.state.claims),
+            finding_count=len(outcome.state.findings),
+        )
         return outcome
 
     def _execute_classified(self, job: AgentRunJob) -> RunOutcome:

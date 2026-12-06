@@ -19,7 +19,7 @@ from docagent_shared.errors import (
     TenantIsolationError,
 )
 from docagent_shared.evidence import ScoredChunk, Sensitivity
-from docagent_shared.ports import EmbeddingPort, LoggerPort, VectorStorePort
+from docagent_shared.ports import EmbeddingPort, LoggerPort, PassageSearchPort, VectorStorePort
 from docagent_shared.subject import Subject
 
 from .filters import CorpusPolicy, build_filters, require_retrieval_access
@@ -46,19 +46,42 @@ def assert_tenant_isolation(chunks: Sequence[ScoredChunk], ctx: RequestContext) 
             )
 
 
+def assert_one_backend(
+    embedder: EmbeddingPort | None,
+    store: VectorStorePort | None,
+    passages: PassageSearchPort | None,
+) -> None:
+    """Exactly one search backend: vectors (embedder AND store) or text passages, never both.
+
+    A half-wired vector backend, or both at once, is a wiring defect; refusing here stops a run
+    from silently searching the wrong index.
+    """
+    vector = embedder is not None and store is not None
+    partial_vector = (embedder is None) != (store is None)
+    if partial_vector or vector == (passages is not None):
+        raise ValueError("exactly one retrieval backend must be wired")
+
+
 def retrieve(
     subject: Subject,
     *,
     ctx: RequestContext,
-    embedder: EmbeddingPort,
-    store: VectorStorePort,
+    embedder: EmbeddingPort | None = None,
+    store: VectorStorePort | None = None,
+    passages: PassageSearchPort | None = None,
     top_k: int,
     min_score: float,
     logger: LoggerPort,
     corpus_policy: CorpusPolicy | None = None,
 ) -> list[ScoredChunk]:
-    """Retrieve evidence for a subject under the tenant and ACL filter, checked before and after."""
+    """Retrieve evidence for a subject under the tenant and ACL filter, checked before and after.
+
+    The backend is either a vector index (`embedder` + `store`) or a text search (`passages`).
+    Only step 4 differs: the ACL pre-check, the filter set, the tenant assertion, the sensitivity
+    post-filter and `min_score` apply identically to both.
+    """
     started = time.perf_counter()
+    assert_one_backend(embedder, store, passages)
 
     # 1. ACL before anything else: on denial the embedder and the store are never reached.
     require_retrieval_access(ctx)
@@ -77,10 +100,14 @@ def retrieve(
     allowed_sensitivity = frozenset(cast("tuple[str, ...]", filters["sensitivity_in"]))
 
     # 4. Search with the filter inside the query, never applied afterwards.
-    vectors = embedder.embed([subject.text], ctx=ctx)
-    if not vectors or not vectors[0]:
-        raise RetrievalBudgetError("query embedding is empty", **ctx.log_fields())
-    candidates = store.search(vectors[0], ctx=ctx, top_k=top_k, filters=filters)
+    if passages is not None:
+        candidates = passages.search_text(subject.text, ctx=ctx, top_k=top_k, filters=filters)
+    else:
+        assert embedder is not None and store is not None  # narrowed by assert_one_backend
+        vectors = embedder.embed([subject.text], ctx=ctx)
+        if not vectors or not vectors[0]:
+            raise RetrievalBudgetError("query embedding is empty", **ctx.log_fields())
+        candidates = store.search(vectors[0], ctx=ctx, top_k=top_k, filters=filters)
 
     # 5. Re-check the results. Mandatory, not an optimisation: the store is not an ACL authority.
     assert_tenant_isolation(candidates, ctx)

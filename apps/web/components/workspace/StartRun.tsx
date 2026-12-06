@@ -7,8 +7,10 @@ import { translator } from "@/lib/i18n/client";
 import type { Locale } from "@/lib/i18n/config";
 
 /**
- * Creates a job and navigates to its run. The click returns as soon as the API has queued the
- * work: the BFF holds nothing open, and progress arrives on the AG-UI stream.
+ * Creates a job and returns to the document with that run selected (`?run=`), the same place the
+ * Composer lands: the reader shows the run's live progress and then its report beside the text.
+ * `/runs/{id}` is not used because `Run` carries no `document_id`, so that page cannot link back.
+ * The click returns as soon as the API has queued the work; progress arrives on the AG-UI stream.
  */
 export function StartRun({
   documentId,
@@ -79,7 +81,7 @@ export function StartRun({
     }
 
     rotateWriteKey();
-    router.push(`/runs/${encodeURIComponent(runId)}`);
+    router.push(`/workspace/${encodeURIComponent(documentId)}?run=${encodeURIComponent(runId)}`);
   }
 
   return (

@@ -12,8 +12,14 @@ deployment fails before it opens a socket:
   2. the consume configuration parses and sits inside the budget envelope;
   3. the `runtime` extra is installed;
   4. the required environment variables are present;
-  5. the retrieval stack is wired  <- the one piece that can still be absent today;
+  5. the retrieval and LLM settings parse: the lexical threshold, and — only when the platform
+     key is enabled — a key reference whose secret is present and the `anthropic` client;
   6. connect, consume, and close on the way out.
+
+Retrieval is in-document BM25 over the run's own OCR blocks, read through the internal API
+(`adapters/lexical_retriever.py`). There is still no vector backend: Qdrant is optional by ADR
+0005 and no embedder is chosen, and a stub embedder would cite the wrong passages. The LLM is
+optional: with `LLM_PLATFORM_KEY_ENABLED` unset, runs use the deterministic agents only.
 """
 
 from __future__ import annotations
@@ -21,9 +27,10 @@ from __future__ import annotations
 import os
 import signal
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from types import FrameType
+from typing import TYPE_CHECKING
 
 from docagent_shared.errors import DocAgentError
 
@@ -34,16 +41,30 @@ from .adapters import (
     AmqpSettings,
     InternalApiClient,
     InternalApiSettings,
+    InternalEvidenceBlocks,
     InternalRunCallback,
     InternalRunInput,
     InternalRunLedger,
+    InternalRunOutputs,
     missing_runtime_clients,
 )
+from .adapters.anthropic_extractor import AnthropicExtractor
+from .adapters.availability import require_client
+from .adapters.clock import SystemClock
+from .adapters.lexical_retriever import DocumentBlockLexicalRetriever
+from .adapters.llm_keys import ENV_PLATFORM_KEY_REF, platform_key_enabled, resolve_key
 from .consumer import AgentRunWorker, ConsumerConfig, describe_startup
 from .decision import assert_plan_grants_nothing
-from .errors import WorkerConfigError
+from .errors import LlmProviderRefused, WorkerConfigError
 from .logs import StderrJsonLogger
+from .ports import RunInput
 from .runtime import RuntimeDependencies, ports_factory
+
+if TYPE_CHECKING:
+    from docagent_shared.context import RequestContext
+    from docagent_shared.ports import PassageSearchPort
+
+    from agents.analyzer import ExtractionPort
 
 EX_CONFIG = 78
 EX_OK = 0
@@ -54,6 +75,10 @@ EX_OK = 0
 ENV_BROKER_URL = "RABBITMQ_URL"
 ENV_INTERNAL_API_URL = "INTERNAL_API_URL"
 ENV_INTERNAL_API_SERVICE_ID = "INTERNAL_API_SERVICE_ID"
+# BM25 scores are normalised to [0, 1]; below this a block is not evidence. Lower than the vector
+# default because a lexical score is spread thinner across a question's words.
+ENV_LEXICAL_MIN_SCORE = "AGENT_LEXICAL_MIN_SCORE"
+DEFAULT_LEXICAL_MIN_SCORE = 0.15
 
 REQUIRED_ENV: tuple[str, ...] = (
     ENV_BROKER_URL,
@@ -80,25 +105,81 @@ def missing_env(env: Mapping[str, str]) -> tuple[str, ...]:
     return tuple(name for name in REQUIRED_ENV if not (env.get(name) or "").strip())
 
 
-def build_dependencies(
-    logger: StderrJsonLogger, env: Mapping[str, str]
-) -> RuntimeDependencies | Refusal:
-    """Assemble the retrieval stack, or say precisely which part of it is missing.
+@dataclass(frozen=True, slots=True)
+class RetrievalSettings:
+    """What step 5 validated. Names and numbers only; never a key value."""
 
-    This is the honest remaining gap in the startup path, and the reason `main()` can still exit
-    78 with a correctly configured broker and API. The graph's retrieval needs an `EmbeddingPort`
-    and a `VectorStorePort`, and this unit declares neither client: Qdrant is optional by ADR
-    0005, and which embedder runs is a capacity decision, not a worker's. There is deliberately
-    no in-process default — a stub embedder would return plausible vectors and the run would cite
-    the wrong passages, which is far worse than not starting.
-    """
-    del logger, env
-    return Refusal(
-        code="retrieval_stack_not_wired",
-        detail=(
-            "no EmbeddingPort or VectorStorePort adapter exists in this unit "
-            "(Qdrant is optional per ADR 0005; the embedder is a capacity decision)"
-        ),
+    lexical_min_score: float
+    llm_enabled: bool
+
+
+def check_retrieval_settings(env: Mapping[str, str]) -> RetrievalSettings | Refusal:
+    """Parse the lexical threshold and the LLM switch, refusing anything half-configured."""
+    raw = (env.get(ENV_LEXICAL_MIN_SCORE) or "").strip()
+    try:
+        min_score = float(raw) if raw else DEFAULT_LEXICAL_MIN_SCORE
+    except ValueError:
+        return Refusal("lexical_min_score_invalid", f"{ENV_LEXICAL_MIN_SCORE} is not a number")
+    if not 0.0 <= min_score <= 1.0:
+        return Refusal("lexical_min_score_invalid", f"{ENV_LEXICAL_MIN_SCORE} is outside [0, 1]")
+    if not platform_key_enabled(env):
+        return RetrievalSettings(lexical_min_score=min_score, llm_enabled=False)
+    ref = (env.get(ENV_PLATFORM_KEY_REF) or "").strip()
+    if not ref or not (env.get(ref) or "").strip():
+        # Enabled with no usable key: refuse at boot, never at the first paid call.
+        return Refusal(
+            "llm_platform_key_misconfigured",
+            f"LLM_PLATFORM_KEY_ENABLED is set but {ENV_PLATFORM_KEY_REF} names no present secret",
+        )
+    try:
+        require_client("anthropic")
+    except AdapterUnavailable:
+        return Refusal("llm_client_not_installed", "the anthropic client is not installed")
+    return RetrievalSettings(lexical_min_score=min_score, llm_enabled=True)
+
+
+def extractor_factory(
+    env: Mapping[str, str], logger: StderrJsonLogger, *, enabled: bool
+) -> Callable[[RequestContext, RunInput], ExtractionPort | None]:
+    """One extraction port per run, bound to the target the API resolved for that run."""
+
+    def build(ctx: RequestContext, run_input: RunInput) -> ExtractionPort | None:
+        del ctx
+        target = run_input.llm
+        if target is None:
+            return None
+        if not enabled:
+            # The API issued a target this worker was not configured to honour. Refused, so the
+            # run fails with a code an operator can act on rather than silently dropping the LLM.
+            raise LlmProviderRefused("provider_key_unavailable", reason="platform_key_disabled")
+        return AnthropicExtractor(
+            target, api_key=resolve_key(target.key_ref_name, env), logger=logger
+        )
+
+    return build
+
+
+def build_dependencies(
+    logger: StderrJsonLogger,
+    env: Mapping[str, str],
+    *,
+    api: InternalApiClient,
+    settings: RetrievalSettings,
+) -> RuntimeDependencies:
+    """The process-scoped dependencies: lexical retrieval over the API and the optional LLM."""
+    blocks = InternalEvidenceBlocks(api)
+
+    def passages(ctx: RequestContext) -> PassageSearchPort:
+        return DocumentBlockLexicalRetriever(
+            fetch=blocks.fetch, run_id=ctx.run_id, tenant_id=ctx.tenant_id, logger=logger
+        )
+
+    return RuntimeDependencies(
+        logger=logger,
+        clock=SystemClock(),
+        passages_factory=passages,
+        min_score=settings.lexical_min_score,
+        extractor_factory=extractor_factory(env, logger, enabled=settings.llm_enabled),
     )
 
 
@@ -148,15 +229,16 @@ def main(argv: list[str] | None = None) -> int:
             "required configuration missing (" + ", ".join(unset) + "), refusing to start"
         )
 
-    # 5. The retrieval stack. Still the one piece that cannot be built here.
-    deps = build_dependencies(logger, env)
-    if isinstance(deps, Refusal):
-        logger.error("worker.startup_refused", error_code=deps.code, **startup)
-        return _refuse(f"{deps.code}: {deps.detail}, refusing to start")
+    # 5. Retrieval and LLM settings.
+    settings = check_retrieval_settings(env)
+    if isinstance(settings, Refusal):
+        logger.error("worker.startup_refused", error_code=settings.code, **startup)
+        return _refuse(f"{settings.code}: {settings.detail}, refusing to start")
+    startup = dict(startup) | {"llm_bound": settings.llm_enabled}
 
     # 6. Wire and run.
     try:
-        return consume(config, deps, logger, env, startup)
+        return consume(config, settings, logger, env, startup)
     except AdapterUnavailable as exc:
         logger.error("worker.startup_refused", error_code=exc.code, **startup)
         return _refuse(f"runtime adapter unavailable ({exc.code}), refusing to start")
@@ -168,12 +250,12 @@ def main(argv: list[str] | None = None) -> int:
 
 def consume(
     config: ConsumerConfig,
-    deps: RuntimeDependencies,
+    settings: RetrievalSettings,
     logger: StderrJsonLogger,
     env: Mapping[str, str],
     startup: Mapping[str, object],
 ) -> int:
-    """Build the four adapters, consume until a signal, then close everything."""
+    """Build the adapters, consume until a signal, then close everything."""
     api = InternalApiClient(
         InternalApiSettings(
             base_url=env[ENV_INTERNAL_API_URL],
@@ -182,6 +264,7 @@ def consume(
         logger=logger,
     )
     try:
+        deps = build_dependencies(logger, env, api=api, settings=settings)
         broker = AmqpConsumer(
             AmqpSettings(url=env[ENV_BROKER_URL], queue=config.queue, prefetch=config.prefetch),
             logger=logger,
@@ -193,6 +276,7 @@ def consume(
             ledger=InternalRunLedger(api),
             logger=logger,
             callback=InternalRunCallback(api),
+            outputs=InternalRunOutputs(api),
         )
         _install_signal_handlers(worker, logger, startup)
         with broker:

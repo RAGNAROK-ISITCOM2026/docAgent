@@ -186,9 +186,8 @@ nothing the CIDR gate does not already decide.
 
 **The claim route exists.** `services/api/app/internal_v1.py` implements
 `POST /internal/v1/runs/{run_id}/claim` alongside the command and callback routes. The worker's
-HTTP adapter uses the internal service identity and tenant-scoped API surface; the missing route
-is no longer the reason the container is gated. The remaining startup blocker is the absent
-`EmbeddingPort` / `VectorStorePort` runtime wiring, documented below.
+HTTP adapter uses the internal service identity and tenant-scoped API surface; the container is no
+longer gated: retrieval is in-document lexical (`adapters/lexical_retriever.py`), see below.
 
 **The status mapping is the security-relevant part**, because it decides what is retried:
 
@@ -369,9 +368,9 @@ three fixes were mutation-checked — restoring each defect turns a named test r
       claim-lease outcomes against real SQL, so each half of that contract is proven and the
       *combination* is not. Also still unproven against a real socket: a redelivery, a lease held
       by a second worker (423), and the DLQ path.
-- [ ] `EmbeddingPort` / `VectorStorePort` adapters — the one reason a fully configured worker still
-      exits 78: `build_dependencies()` returns a `Refusal` unconditionally, so `main()` never
-      reaches `consume()`. **Deliberately not weakened.** The live run bypassed it from a harness
+- [x] Startup no longer refuses (2026-12-05): `build_dependencies()` wires the in-document
+      lexical retriever (`adapters/lexical_retriever.py`) instead of an embedder and vector store.
+      Dense `EmbeddingPort` / `VectorStorePort` adapters remain P2. Historical note: **Deliberately not weakened.** The live run bypassed it from a harness
       by injecting an *empty* vector store, which is the honest stand-in for "no corpus indexed":
       zero chunks means retrieval can return nothing and therefore cannot cite anything wrong. A
       stub embedder returning plausible vectors would be worse than not starting.

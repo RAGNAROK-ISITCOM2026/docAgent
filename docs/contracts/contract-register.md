@@ -14,7 +14,7 @@ each group lives in the sibling documents. The machine-readable source of truth 
 [`../../packages/contracts/`](../../packages/contracts/); when a row here disagrees with a schema
 file, the schema wins and this row is a bug.
 
-Package version: `VERSION` = **1.3.0**.
+Package version: `VERSION` = **1.4.0**.
 
 ## 1. How to read the status column
 
@@ -29,7 +29,7 @@ Package version: `VERSION` = **1.3.0**.
 
 | Artefact | Status | Notes |
 | --- | --- | --- |
-| [`openapi/api-v1.yaml`](../../packages/contracts/openapi/api-v1.yaml) | consumed | 3.1.0, 20 operations over 15 paths. Consumed as generated TypeScript through the `@docagent/contracts/api-v1` subpath by `apps/web/lib/contracts.ts` and `packages/ui/src/contracts.ts`. Includes tenant-admin legal-basis register operations; see [review note 0003](review-notes/0003-tenant-legal-basis-admin.md). |
+| [`openapi/api-v1.yaml`](../../packages/contracts/openapi/api-v1.yaml) | consumed | 3.1.0, 35 operations over 28 paths. Consumed as generated TypeScript through the `@docagent/contracts/api-v1` subpath by `apps/web/lib/contracts.ts` and `packages/ui/src/contracts.ts`. Includes tenant-admin legal-basis register operations; see [review note 0003](review-notes/0003-tenant-legal-basis-admin.md). Report editor (patch/restore/versions) and the findings envelope: [review note 0004](review-notes/0004-report-editor-and-findings.md). |
 | `openapi/components/` | **missing** | `packages/contracts/README.md` section 2 plans a `components/` directory for reusable parameters, responses and the error model. The directory does not exist: those components are inline under `components:` in `api-v1.yaml`. The plan and the tree disagree; see [review-notes/0001-pass-2-contract-register.md](review-notes/0001-pass-2-contract-register.md). |
 
 Operation inventory and the spec 12 mapping: [`rest-actions.md`](rest-actions.md).
@@ -44,7 +44,7 @@ Operation inventory and the spec 12 mapping: [`rest-actions.md`](rest-actions.md
 | [`schemas/document-ir.json`](../../packages/contracts/schemas/document-ir.json) | published, unconsumed | `services/worker-ocr` produces the IR; it does not import the generated model. |
 | [`schemas/evidence-pack.json`](../../packages/contracts/schemas/evidence-pack.json) | published, unconsumed | `services/worker-agent/rag`. Its `$defs/evidenceProfile` is referenced by `structurer.in.json`. |
 | [`schemas/claim.json`](../../packages/contracts/schemas/claim.json) | published, unconsumed | Referenced by `analyzer.out.json`, `auditor.in.json`, `editor.in.json`, `verifier.in.json`. |
-| [`schemas/finding.json`](../../packages/contracts/schemas/finding.json) | published, unconsumed | Referenced by `auditor.out.json`. No REST operation returns a finding yet — see [`rest-actions.md`](rest-actions.md) section 4. |
+| [`schemas/finding.json`](../../packages/contracts/schemas/finding.json) | consumed | Referenced by `auditor.out.json` and by `api-v1.yaml` `FindingPage.items` (`GET /runs/{run_id}/findings`, 1.4.0). |
 | [`schemas/execution-plan.json`](../../packages/contracts/schemas/execution-plan.json) | mirrored in code | `services/worker-agent/orchestrator/decision.py` re-implements the `grantsNothing` guard as an explicit forbidden-field set. |
 | [`schemas/export-manifest.json`](../../packages/contracts/schemas/export-manifest.json) | published, unconsumed | `services/worker-agent/export`. |
 | [`schemas/review-decision.json`](../../packages/contracts/schemas/review-decision.json) | consumed | `openapi/api-v1.yaml` `ReviewDecision`; the API model remains mirrored. |

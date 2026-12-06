@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -12,6 +13,7 @@ from docagent_shared.ids import RunId, TenantId
 
 from export.errors import ExportForbiddenError, RendererUnavailableError
 from export.jobs import (
+    DEFAULT_QUEUE,
     FORBIDDEN_FIELDS,
     RETRYABLE_ERROR_CODES,
     ExportJob,
@@ -77,7 +79,9 @@ class FakeResults:
         self._error = error
         self.calls: list[tuple[str, str]] = []
 
-    def fetch(self, result_ref: str, *, run_id: RunId, tenant_id: TenantId) -> ExportResult:
+    def fetch(
+        self, result_ref: str, *, export_id: str, run_id: RunId, tenant_id: TenantId
+    ) -> ExportResult:
         self.calls.append((result_ref, str(run_id)))
         if self._error is not None:
             raise self._error
@@ -160,6 +164,17 @@ def _worker(
 
 
 # ====================================================== 1. the queue contract
+
+
+def test_the_default_queue_is_the_one_the_api_publishes_and_the_topology_binds() -> None:
+    """It was "docagent.export.jobs", bound to nothing: a worker on the default drained nothing.
+
+    The routing key is `api/app/jobs/routing.py` ROUTES[JobKind.EXPORT]; the API's own broker
+    contract test pins that key to `export.jobs.json`. This side pins the worker to it.
+    """
+    topology = Path(__file__).resolve().parents[4] / "scripts" / "broker-topology.sh"
+    assert DEFAULT_QUEUE == "export.render"
+    assert '"docagent.agent.v1|export.render|export"' in topology.read_text(encoding="utf-8")
 
 
 def test_a_delivery_carrying_a_content_field_is_refused_by_name_only() -> None:

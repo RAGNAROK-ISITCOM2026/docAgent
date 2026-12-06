@@ -82,6 +82,7 @@ _ACCESS: Final[tuple[tuple[str, StoreAction], ...]] = (
     ("objects.versity_gw", _NA),
     # in: copies already rendered. The subject is owed the list and the content.
     ("objects.exports", _NA),
+    ("postgres.export_artifacts", _NA),
     # in: vectors are personal data. The subject is owed their existence and scope even where a
     # raw embedding is not a meaningful thing to hand over.
     ("qdrant.chunks", _NA),
@@ -136,7 +137,8 @@ _PORTABILITY: Final[tuple[tuple[str, StoreAction], ...]] = (
     #      concluded these, the subject did not provide them. Art. 20 excludes derived data for
     #      the same reason it excludes objects.exports and qdrant.chunks below. They are still
     #      fully covered by art. 15 access, which is the right that reaches an inference.
-    # out: objects.exports - a rendered export is DocAgent's derived output, not provided data.
+    # out: objects.exports, postgres.export_artifacts - a rendered export is DocAgent's derived
+    #      output, not provided data.
     # out: qdrant.chunks - embeddings are inferred by the platform, and a vector is not an
     #      interoperable format. Art. 20 excludes derived data.
     # out: redis.cache - derived copy with a one-hour TTL.
@@ -181,6 +183,7 @@ _OBJECTION: Final[tuple[tuple[str, StoreAction], ...]] = (
     ("worker.tempfs", _DELETE),
     # in, delete: "no export" has to cover the files already rendered and their links.
     ("objects.exports", _DELETE),
+    ("postgres.export_artifacts", _DELETE),
     # in, delete: DocAgent's conclusions about the subject, and the same reasoning as
     # objects.exports rather than as postgres.documents. The document is the subject's and is
     # frozen in place; a report, a finding and a claim are what the processing PRODUCED, so

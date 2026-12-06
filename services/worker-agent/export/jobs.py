@@ -59,7 +59,10 @@ from .model import (
 from .renderers import RenderedArtifact, render_csv, render_docx, render_json, render_pdf
 
 CONTRACT_VERSION: Final = "1.0.0"
-DEFAULT_QUEUE: Final = "docagent.export.jobs"
+# The queue the API's publisher declares and binds: exchange `docagent.agent.v1`, routing key
+# `export.render` (`api/app/jobs/routing.py`, `scripts/broker-topology.sh`). It was
+# "docagent.export.jobs", bound to nothing, so a worker on the default consumed an empty queue.
+DEFAULT_QUEUE: Final = "export.render"
 # Matches the agent consumer's default. Long enough not to spin, short enough that a SIGTERM
 # is observed promptly.
 DEFAULT_POLL_TIMEOUT_SECONDS: Final = 5.0
@@ -379,7 +382,9 @@ class ExportResultPort(Protocol):
     retried.
     """
 
-    def fetch(self, result_ref: str, *, run_id: RunId, tenant_id: TenantId) -> ExportResult: ...
+    def fetch(
+        self, result_ref: str, *, export_id: str, run_id: RunId, tenant_id: TenantId
+    ) -> ExportResult: ...
 
 
 @runtime_checkable
@@ -545,7 +550,9 @@ class ExportJobWorker:
 
     def execute(self, job: ExportJob) -> ExportManifest:
         """Render one export. Raises; the caller classifies. Every gate is on this path."""
-        result = self._results.fetch(job.result_ref, run_id=job.run_id, tenant_id=job.tenant_id)
+        result = self._results.fetch(
+            job.result_ref, export_id=job.export_id, run_id=job.run_id, tenant_id=job.tenant_id
+        )
         ctx = result.ctx
         if ctx.tenant_id != job.tenant_id:
             # The stored result belongs to another tenant. A verdict, never a retry.

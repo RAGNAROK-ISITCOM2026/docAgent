@@ -113,6 +113,15 @@ services:
       APP_ENV: production
       LOG_LEVEL: ${LOG_LEVEL:-info}
       PRIVACY_LOG_REDACTION: enforced
+  # Runs the worker-agent image; it has no image of its own.
+  worker-export:
+    image: docagent/worker-agent:${GIT_SHA:?set GIT_SHA in images.digests.env}
+    <<: *local-image
+    logging: *logging
+    environment:
+      APP_ENV: production
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      PRIVACY_LOG_REDACTION: enforced
 
   postgres:
     image: ${POSTGRES_IMAGE:?set POSTGRES_IMAGE from infra/docker/pins.lock}

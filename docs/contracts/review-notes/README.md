@@ -78,6 +78,7 @@ field that could carry content or personal data, and whether a guard
 - [x] Establish the note template and the numbering rule (this file).
 - [x] Write the first note, covering the register itself — `0001-pass-2-contract-register.md`.
 - [x] Record the tenant legal-basis administration operations — `0003-tenant-legal-basis-admin.md`
+- [x] Record the report editor operations and the findings envelope — `0004-report-editor-and-findings.md`
       (independent maintainer review remains pending).
 - [ ] Add a pull-request checklist item requiring the note link for any diff under
       `packages/contracts/`.

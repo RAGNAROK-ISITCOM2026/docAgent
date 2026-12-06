@@ -62,6 +62,17 @@ def authorize_command(context: RequestContext, access: RunAccess, command: Comma
     return decision
 
 
+def authorize_export(context: RequestContext, access: RunAccess) -> Decision:
+    """`export:create` evaluated on every document the run read.
+
+    `FROZEN_DOCUMENT_FORBIDDEN` lists `EXPORT_CREATE`, so a frozen (art. 18/21) document refuses
+    the export here, before anything is queued, as well as at render and at download.
+    """
+    decision = _decide(context, access, Action.EXPORT_CREATE)
+    decision.raise_if_denied()
+    return decision
+
+
 def assert_review_satisfied(access: RunAccess, *, human_decision_recorded: bool) -> None:
     """The gate the Decision Maker can never remove."""
     if access.review_required and not human_decision_recorded:
@@ -90,5 +101,6 @@ __all__ = [
     "RunAccess",
     "assert_review_satisfied",
     "authorize_command",
+    "authorize_export",
     "authorize_subscribe",
 ]

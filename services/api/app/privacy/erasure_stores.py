@@ -393,6 +393,53 @@ _FINDINGS = _run_output_spec("postgres.findings", "findings", "f")
 _RUN_ANALYSES = _run_output_spec("postgres.run_analyses", "run_analyses", "a")
 
 
+# Unlike the three run outputs above, an export row names its REQUESTER, so subject scope is
+# planned rather than refused: the subject's own requests go, whatever document they rendered.
+# Keyed on `requested_by_user_id` (the `users.user_id` uuid every subject plan binds), never on
+# `requested_by`: that column holds the forwarded `external_subject`, which a uuid never equals,
+# so a plan on it would delete nothing and still prove a zero residual.
+_EXPORT_ARTIFACTS = PostgresErasureSpec(
+    policy_id="postgres.export_artifacts",
+    relation="export_artifacts",
+    plans={
+        RightsScope.DOCUMENT: ErasurePlan(
+            statements=(
+                """
+                DELETE FROM export_artifacts e
+                 USING runs r, jobs j
+                 WHERE e.tenant_id = $1::uuid
+                   AND r.tenant_id = e.tenant_id AND r.run_id = e.run_id
+                   AND j.tenant_id = r.tenant_id AND j.job_id = r.job_id
+                   AND j.document_id = $2
+                """,
+            ),
+            verifications=(
+                """
+                SELECT count(*) FROM export_artifacts e
+                  JOIN runs r ON r.tenant_id = e.tenant_id AND r.run_id = e.run_id
+                  JOIN jobs j ON j.tenant_id = r.tenant_id AND j.job_id = r.job_id
+                 WHERE e.tenant_id = $1::uuid AND j.document_id = $2
+                """,
+            ),
+        ),
+        RightsScope.SUBJECT: ErasurePlan(
+            statements=(
+                """
+                DELETE FROM export_artifacts
+                 WHERE tenant_id = $1::uuid AND requested_by_user_id = $2::uuid
+                """,
+            ),
+            verifications=(
+                """
+                SELECT count(*) FROM export_artifacts
+                 WHERE tenant_id = $1::uuid AND requested_by_user_id = $2::uuid
+                """,
+            ),
+        ),
+    },
+)
+
+
 _AGUI_JOURNAL = PostgresErasureSpec(
     policy_id="postgres.agui_event_journal",
     relation="agui_event_journal",
@@ -510,6 +557,7 @@ POSTGRES_SPECS: Final[tuple[PostgresErasureSpec, ...]] = (
     _REPORT_VERSIONS,
     _FINDINGS,
     _RUN_ANALYSES,
+    _EXPORT_ARTIFACTS,
     _UPLOAD_SESSIONS,
     _RUN_EVENTS,
     _AGUI_JOURNAL,

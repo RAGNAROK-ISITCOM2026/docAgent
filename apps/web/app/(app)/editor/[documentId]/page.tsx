@@ -4,10 +4,18 @@ import { EmptyPanel, ErrorPanel } from "@/components/Panels";
 import { AgentPanel } from "@/components/agents/AgentPanel";
 import { PatchWorkbench } from "@/components/editor/PatchWorkbench";
 import { QuarantineBanner } from "@/components/ui";
+import { latestRunId } from "@/lib/bff/runs";
 import { read, serverSession, serverViewer } from "@/lib/bff/server";
 import { i18n, type Translate } from "@/lib/i18n";
 import { formatDateTime, shortHash } from "@/lib/format";
-import type { Document, DocumentVersion, Report, Run } from "@/lib/contracts";
+import type {
+  Document,
+  DocumentVersion,
+  Report,
+  ReportHistory,
+  ReportVersion,
+  Run,
+} from "@/lib/contracts";
 
 /**
  * Editor.
@@ -19,19 +27,16 @@ import type { Document, DocumentVersion, Report, Run } from "@/lib/contracts";
  *     real data: version id, content hash, created at. While the document is held, the same
  *     read is *refused*, and that refusal is explained rather than rendered as a fault — see
  *     `VersionsSealed` below.
- *  2. **Per-block accept/reject — a working view that records nothing.** The diff is real (two
- *     authorised reads of `GET /reports/{run_id}`) and the decisions are real component state,
- *     but `packages/contracts` publishes no patch schema, so there is nothing to submit them
- *     against. `PatchWorkbench` says so above the diff rather than offering a control that would
- *     silently drop a reviewer's work.
- *  3. **Version restore — absent, and named as absent.** `api-v1.yaml` has no restore path and
- *     no write of any kind on a version. A button here would do nothing at all.
+ *  2. **Per-section accept/reject — recorded.** The head report version and its history are read
+ *     from `GET /reports/{run_id}/versions[/{version}]`; `PatchWorkbench` saves decisions through
+ *     `POST /reports/{run_id}/patch`, which appends a new version (api-v1.yaml 1.4.0).
+ *  3. **Report version restore — recorded.** `POST /reports/{run_id}/restore` copies an earlier
+ *     report version forward as a new head; nothing is rewound.
  *
- * Which two reports to diff is addressed explicitly through `?run=` and `?baseline=`, both
- * shape-validated. There is deliberately no "latest run for this document" guess: `Job` carries
- * `run_id` but no `document_id` and `/jobs` takes no filter, so the app cannot resolve one
- * without inventing a relationship the contract does not express — the same decision the reader
- * surface already made. `?run=` also names the run the agent panel in the margin reflects.
+ * Which two reports to diff is addressed through `?run=` and `?baseline=`, both shape-validated.
+ * Without `?run=`, the newest agent run on this document is used (`GET /jobs?document_id=`, see
+ * `lib/bff/runs.ts`), the same resolution the reader uses. `?run=` also names the run the agent
+ * panel in the margin reflects.
  */
 export const dynamic = "force-dynamic";
 
@@ -99,7 +104,7 @@ export default async function EditorPage({
   if (!ID.test(documentId)) notFound();
   const viewer = await serverViewer();
 
-  const runId = queryId(query["run"]);
+  const runId = queryId(query["run"]) ?? (await latestRunId(session, documentId));
   const baselineId = queryId(query["baseline"]);
 
   const [document, versions, run, report, baseline] = await Promise.all([
@@ -116,6 +121,17 @@ export default async function EditorPage({
       ? Promise.resolve(null)
       : read<Report>(session, `/reports/${encodeURIComponent(baselineId)}`),
   ]);
+
+  // The editable state: the report's version history and its head version, read only once the
+  // run has a report. A failed history read still lets the head render; a failed head read falls
+  // back to the error panel below.
+  const runPath = runId === null ? null : `/reports/${encodeURIComponent(runId)}`;
+  const history =
+    runPath !== null && report?.ok ? await read<ReportHistory>(session, `${runPath}/versions`) : null;
+  const head =
+    runPath !== null && history?.ok
+      ? await read<ReportVersion>(session, `${runPath}/versions/${String(history.data.head)}`)
+      : null;
 
   // The contract returns a bare array for versions; a non-array upstream body yields no rows
   // rather than a crash, and the panel below then says the history is empty.
@@ -157,7 +173,7 @@ export default async function EditorPage({
       </div>
 
       {/* An affordance note, not a gate: the API re-decides every write regardless. */}
-      {viewer?.can.run !== true ? <p className="note">{t("editor.editorOnly")}</p> : null}
+      {viewer?.can.patch !== true ? <p className="note">{t("editor.editorOnly")}</p> : null}
 
       {/* Two columns: the work in the measure, the agents in the margin. This reuses the
           reader's own grid rather than declaring a second one — same breakpoint, same sticky
@@ -211,12 +227,6 @@ export default async function EditorPage({
                 </table>
               </div>
             )}
-
-            {/* Restore: stated, not stubbed. */}
-            <div className="panel panel--sunken stack-tight">
-              <h3>{t("editor.restore.title")}</h3>
-              <p className="muted">{t("editor.restore.body")}</p>
-            </div>
           </section>
 
           <section className="stack-tight" aria-labelledby="editor-diff-title">
@@ -239,7 +249,11 @@ export default async function EditorPage({
               />
             ) : report !== null && !report.ok ? (
               <ErrorPanel error={report.error} t={t} />
-            ) : report !== null ? (
+            ) : report !== null && head !== null && !head.ok ? (
+              <ErrorPanel error={head.error} t={t} />
+            ) : report !== null && history !== null && !history.ok ? (
+              <ErrorPanel error={history.error} t={t} />
+            ) : report !== null && runId !== null && head?.ok ? (
               <>
                 {baselineId !== null && baseline !== null && !baseline.ok ? (
                   // The baseline failed while the current report read fine: the diff still renders
@@ -248,8 +262,11 @@ export default async function EditorPage({
                   <p className="note note--warn">{t("editor.diff.baselineUnreadable")}</p>
                 ) : null}
                 <PatchWorkbench
-                  current={report.data}
+                  runId={runId}
+                  head={head.data}
+                  history={history?.ok ? history.data : null}
                   baseline={baseline?.ok ? baseline.data : null}
+                  canPatch={viewer?.can.patch === true}
                   locale={locale}
                 />
               </>

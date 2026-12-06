@@ -17,7 +17,13 @@ from typing import Final
 
 from docagent_shared.errors import TenantIsolationError
 from docagent_shared.evidence import EvidencePack
-from docagent_shared.ports import ClockPort, EmbeddingPort, LoggerPort, VectorStorePort
+from docagent_shared.ports import (
+    ClockPort,
+    EmbeddingPort,
+    LoggerPort,
+    PassageSearchPort,
+    VectorStorePort,
+)
 from docagent_shared.subject import Subject
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -123,8 +129,9 @@ RETRIEVER_CONTRACT: Final[AgentContract] = register_agent(
 def retrieve_evidence(
     run: AgentRunContext[RetrieverInput],
     *,
-    embedder: EmbeddingPort,
-    store: VectorStorePort,
+    embedder: EmbeddingPort | None = None,
+    store: VectorStorePort | None = None,
+    passages: PassageSearchPort | None = None,
     clock: ClockPort,
     logger: LoggerPort | None = None,
 ) -> RetrieverOutput:
@@ -142,6 +149,7 @@ def retrieve_evidence(
         ctx=ctx,
         embedder=embedder,
         store=store,
+        passages=passages,
         top_k=top_k,
         min_score=payload.min_score,
         logger=log,

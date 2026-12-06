@@ -29,10 +29,13 @@ exists.
 
 ## 2. Structure
 
-Shipped today: the cited in-memory report, the four renderers, the manifest **and the
-`export.jobs` consumer that joins them**. What is still absent is the storage write and the signed
-link. Nothing here opens a socket, reads a database or installs a dependency: the consumer reaches
-the stored result and the artifact store through injected ports.
+Shipped today: the cited in-memory report, the four renderers, the manifest, the `export.jobs`
+consumer that joins them **and its runtime**: `entrypoint.py` (`docagent-export-worker`, the
+`worker-export` compose service) wires the consumer to RabbitMQ (queue `export.render`) and
+`adapters.py` implements its three ports over the API's `/internal/v1/exports` routes. The worker
+holds no database grant, no object-store credential and no egress: the API stores the bytes and
+the manifest in `export_artifacts` (migration 0022) and serves the download, re-checking the ACL
+per request. There is no signed link: a download is the BFF calling `GET /api/v1/exports/{id}`.
 
 > **Note for anyone reading `docs/architecture/03-logical-services.md`:** that document has this
 > folder exactly inverted. It claims the renderers do not exist. They do, and they are tested; what
@@ -61,17 +64,22 @@ export/
                            # + EmbeddedFontPdfEngine (unimplemented, raises)
   jobs.py                  # the export.jobs consumer: ExportJob, ExportJobWorker, renderer_for,
                            # ExportResultPort / ArtifactSinkPort / ExportLedgerPort
+  adapters.py              # the three ports over /internal/v1/exports (claim, result, artifact,
+                           # settle); report_from_api rebuilds the shared Report
+  entrypoint.py            # docagent-export-worker: startup refusals (exit 78), heartbeat, consume
   tests/
     factories.py           # shared builders and the ACL / clock / logger doubles
     test_report.py         # 30 tests   test_citations.py   # 27 tests
     test_model.py          # 18 tests   test_json_export.py # 12 tests
     test_csv_export.py     # 16 tests   test_docx.py        # 15 tests
     test_pdf.py            # 17 tests   test_manifest.py    # 21 tests
-    test_jobs.py           # 64 tests -- the consumer: the gates, the consume loop, Arabic
-                           #              PDF, idempotency, the artifact key version, logs
+    test_jobs.py           # 65 tests -- the consumer: the gates, the consume loop, Arabic
+                           #              PDF, idempotency, the artifact key version, logs,
+                           #              the queue name the API publishes to
+    test_adapters.py       # 17 tests -- the ports over httpx.MockTransport, entrypoint refusals
 ```
 
-220 tests, all passing (`.venv/bin/python -m pytest services/worker-agent/export`).
+238 tests, all passing (`.venv/bin/python -m pytest services/worker-agent/export`).
 
 **PDF is deliberately split.** This unit declares `pydantic` and `docagent-shared` only — there
 is no reportlab, fpdf or weasyprint available, and installing one is a VPS capacity decision, not

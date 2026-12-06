@@ -50,6 +50,27 @@ class VectorStorePort(Protocol):
 
 
 @runtime_checkable
+class PassageSearchPort(Protocol):
+    """Text search over passages, for a backend that ranks without vectors (e.g. BM25).
+
+    The same contract as `VectorStorePort.search`: `filters` is the full filter set from
+    `rag.filters.build_filters` and must be applied INSIDE the search, every key understood or
+    the call refused. Scores are in [0, 1] so `min_score` means the same thing for both backends.
+    """
+
+    def describe(self) -> str: ...
+
+    def search_text(
+        self,
+        query: str,
+        *,
+        ctx: RequestContext,
+        top_k: int,
+        filters: Mapping[str, object],
+    ) -> list[ScoredChunk]: ...
+
+
+@runtime_checkable
 class LoggerPort(Protocol):
     # Implementations receive identifiers, counts and durations only; never content.
     def info(self, event: str, **fields: object) -> None: ...
@@ -69,5 +90,6 @@ __all__ = [
     "EmbeddingDescriptor",
     "EmbeddingPort",
     "LoggerPort",
+    "PassageSearchPort",
     "VectorStorePort",
 ]

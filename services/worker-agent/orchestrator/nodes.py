@@ -18,7 +18,13 @@ from typing import TYPE_CHECKING, Final, Protocol, runtime_checkable
 
 from docagent_shared.context import RequestContext
 from docagent_shared.evidence import EvidencePack, EvidenceProfile, Provenance
-from docagent_shared.ports import ClockPort, EmbeddingPort, LoggerPort, VectorStorePort
+from docagent_shared.ports import (
+    ClockPort,
+    EmbeddingPort,
+    LoggerPort,
+    PassageSearchPort,
+    VectorStorePort,
+)
 from docagent_shared.report import Report, ReportStructure, SectionSpec
 from docagent_shared.subject import Subject
 
@@ -292,8 +298,9 @@ def default_ports(
     *,
     logger: LoggerPort,
     clock: ClockPort,
-    embedder: EmbeddingPort,
-    store: VectorStorePort,
+    embedder: EmbeddingPort | None = None,
+    store: VectorStorePort | None = None,
+    passages: PassageSearchPort | None = None,
     min_score: float,
     max_evidence_chunks: int,
     max_evidence_tokens: int,
@@ -333,6 +340,7 @@ def default_ports(
             ctx=ctx,
             embedder=embedder,
             store=store,
+            passages=passages,
             top_k=top_k,
             min_score=min_score,
             logger=logger,
@@ -370,6 +378,7 @@ def default_ports(
                 ctx=ctx,
                 embedder=embedder,
                 store=store,
+                passages=passages,
                 top_k=top_k,
                 min_score=min_score,
                 logger=logger,
@@ -452,7 +461,12 @@ def default_ports(
         run = run_agent(
             RETRIEVER_CONTRACT,
             lambda ctx: retrieve_evidence(
-                ctx, embedder=embedder, store=store, clock=clock, logger=logger
+                ctx,
+                embedder=embedder,
+                store=store,
+                passages=passages,
+                clock=clock,
+                logger=logger,
             ),
             payload,
             invocation=payload.invocation,

@@ -20,6 +20,9 @@ from docagent_shared.errors import (
 from .decision import CANONICAL_STEPS, WorkflowPlan, WorkflowStep
 from .errors import (
     GraphEngineUnavailable,
+    LlmBudgetExceeded,
+    LlmOutputTruncated,
+    LlmProviderRefused,
     NodeFailed,
     NodePortUnbound,
     PlanValidationError,
@@ -61,6 +64,10 @@ NON_RETRYABLE: tuple[type[Exception], ...] = (
     NodePortUnbound,
     RunFanOutLimitExceeded,
     RunBranchConflict,
+    # An LLM refusal, a spent budget or a truncated answer: a retry pays again for the same end.
+    LlmProviderRefused,
+    LlmBudgetExceeded,
+    LlmOutputTruncated,
 )
 
 

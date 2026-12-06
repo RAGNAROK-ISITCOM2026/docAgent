@@ -34,6 +34,9 @@ RETENTION_TABLE: Final[tuple[RetentionRule, ...]] = (
     RetentionRule("postgres.report_versions", 30 * _DAY, StoreAction.DELETE),
     RetentionRule("postgres.findings", 30 * _DAY, StoreAction.DELETE),
     RetentionRule("postgres.run_analyses", 30 * _DAY, StoreAction.DELETE),
+    # Rendered exports (0022). The same 7 days as `objects.exports`: an export is a copy handed
+    # out, and the report it was rendered from stays re-renderable for its own 30 days.
+    RetentionRule("postgres.export_artifacts", 7 * _DAY, StoreAction.DELETE),
     RetentionRule("postgres.upload_sessions", 7 * _DAY, StoreAction.DELETE),
     RetentionRule("postgres.run_events", 30 * _DAY, StoreAction.DELETE),
     RetentionRule("postgres.audit_journal", 365 * _DAY, StoreAction.PSEUDONYMISE),

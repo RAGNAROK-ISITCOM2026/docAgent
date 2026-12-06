@@ -36,7 +36,8 @@ refusal and the refusal still fires for the rest.
 | `legal_basis_registry` | **real** — PostgreSQL `legal_basis_per_document_type` |
 | `run_access_provider` | **real** — `runs -> jobs -> documents` x `document_acl` |
 | `corpus_document_types` | **real** — `corpus_document_types`, every query tenant-bound |
-| `model_registry`, `provider_repository`, `artifact_store` | provisional — catalogue is a file; no table; no sink |
+| `model_registry` | provisional — catalogue is a file |
+| `provider_repository`, `artifact_store` | **real** under `sql_repositories` — `provider_activations` (0020), `export_artifacts` (0022) |
 
 **`settings.sql_repositories` is what selects the SQL repositories, and the default is `False`.**
 The domain and transport suites run without a server, so a default that reached for a database
@@ -109,6 +110,7 @@ matching a fresh context by coincidence and widen access instead of denying it.
 from __future__ import annotations
 
 import asyncio
+import builtins
 import json
 import socket
 from collections.abc import AsyncIterator, Mapping, Sequence
@@ -768,6 +770,17 @@ class InMemoryRunRepository:
     def review_of(self, tenant_id: str, run_id: str) -> str | None:
         return self._reviews.get((tenant_id, run_id))
 
+    async def review_record(self, *, filters: Mapping[str, Any]) -> ReviewRecordRow | None:
+        """The recorded decision, for the export gate. No timestamp is kept here, so none is
+        invented: `reviewed_at` is None and the export route stamps the read time instead."""
+        key = _run_key(filters)
+        decision = self._reviews.get(key)
+        if decision is None:
+            return None
+        return ReviewRecordRow(
+            decision=decision, reviewed_by=self._reviewers.get(key) or "", reviewed_at=None
+        )
+
     def reviewer_of(self, tenant_id: str, run_id: str) -> str | None:
         return self._reviewers.get((tenant_id, run_id))
 
@@ -864,37 +877,131 @@ class InMemoryRunLedger:
         return (tenant_id, run_id) in self._settled
 
 
-class InMemoryArtifactStore:
-    """`jobs.exports.ArtifactStore`. Provisional — nothing writes an artefact yet.
+@dataclass(frozen=True, slots=True)
+class ReviewRecordRow:
+    """A run's recorded review decision, as the export gate reads it."""
 
-    `worker-agent`'s export consumer writes through its own `ArtifactSinkPort` and owns no store,
-    so there is no sink adapter and therefore no artefact to read. Registering an empty store
-    rather than leaving the adapter absent is the honest shape: the routes answer 404 (or 409
-    while a render is in flight) instead of 500 `missing_adapter`, which is what a client should
-    see for an export that does not exist.
+    decision: str
+    reviewed_by: str
+    reviewed_at: datetime | None
 
-    **Retention is owed when a real sink lands.** `ExportManifest.expires_at` exists and nothing
-    populates it; the first adapter that actually stores bytes owes a retention and erasure row
-    in the same change (CLAUDE.md section 3). Flagged to teammate B rather than left implicit.
+
+@dataclass(frozen=True, slots=True)
+class StoredExport:
+    """`jobs.exports.ExportArtifact`: the stored bytes and the worker's manifest."""
+
+    manifest: Mapping[str, Any]
+    content: bytes
+
+    async def chunks(self) -> AsyncIterator[bytes]:
+        # One chunk: the artefact is capped at 6 MiB and already in memory once read.
+        yield self.content
+
+
+# `status_of` answers in the vocabulary `jobs.exports._refuse_absent` reads. The key is the code
+# the worker settles with (`export.errors.RendererUnavailableError.code`); it was
+# "renderer_unavailable", which nothing sends, so an Arabic PDF read as a plain failure instead of
+# naming DOCX as the alternative.
+_EXPORT_FAILED_STATUS: Final = {"export_renderer_unavailable": "renderer_unavailable"}
+EXPORT_LEASE_SECONDS: Final = 300
+
+
+def _export_status(state: str, failure_code: str | None) -> str | None:
+    if state in {"queued", "running"}:
+        return "pending"
+    if state == "failed":
+        return _EXPORT_FAILED_STATUS.get(failure_code or "", "failed")
+    return None
+
+
+class InMemoryExportStore:
+    """`jobs.exports.ArtifactStore` plus the export ledger, with no database.
+
+    Provisional. The same surface as `PostgresExportStore` so the transport suite and a stack with
+    no PostgreSQL exercise the whole export path; nothing here survives a restart.
     """
 
-    __slots__ = ("_artifacts", "_states")
+    __slots__ = ("_rows",)
 
     def __init__(self) -> None:
-        self._artifacts: dict[tuple[str, str], Any] = {}
-        self._states: dict[tuple[str, str], str] = {}
+        self._rows: dict[tuple[str, str], dict[str, Any]] = {}
 
-    def add(self, tenant_id: str, export_id: str, artifact: Any) -> None:
-        self._artifacts[(tenant_id, export_id)] = artifact
+    async def insert_requested(self, **row: Any) -> None:
+        key = (str(row["tenant_id"]), str(row["export_id"]))
+        if key in self._rows:
+            raise Conflict("that export already exists", export_id=row["export_id"])
+        self._rows[key] = {
+            **row,
+            "state": "queued",
+            "failure_code": None,
+            "attempt": 0,
+            "lease_expires_at": None,
+            "manifest": None,
+            "content": None,
+            "expires_at": datetime.now(UTC) + timedelta(days=7),
+        }
 
-    def set_state(self, tenant_id: str, export_id: str, state: str) -> None:
-        self._states[(tenant_id, export_id)] = state
+    async def delete_requested(self, *, tenant_id: str, export_id: str) -> None:
+        self._rows.pop((tenant_id, export_id), None)
 
-    async def get(self, *, filters: Mapping[str, Any]) -> Any:
-        return self._artifacts.get(_export_key(filters))
+    async def snapshot(self, *, filters: Mapping[str, Any]) -> dict[str, Any] | None:
+        row = self._rows.get(_export_key(filters))
+        return dict(row) if row else None
+
+    async def get(self, *, filters: Mapping[str, Any]) -> StoredExport | None:
+        row = self._rows.get(_export_key(filters))
+        if not row or row["state"] != "succeeded" or row["content"] is None:
+            return None
+        return StoredExport(manifest=row["manifest"], content=row["content"])
 
     async def status_of(self, *, filters: Mapping[str, Any]) -> str | None:
-        return self._states.get(_export_key(filters))
+        row = self._rows.get(_export_key(filters))
+        return None if row is None else _export_status(row["state"], row["failure_code"])
+
+    async def claim(self, *, tenant_id: str, export_id: str, attempt: int, holder: str) -> str:
+        row = self._rows.get((tenant_id, export_id))
+        if row is None:
+            return "unknown"
+        if row["state"] in {"succeeded", "failed"}:
+            return "settled"
+        now = datetime.now(UTC)
+        lease = row["lease_expires_at"]
+        if row["state"] == "running" and lease is not None and lease > now:
+            return "leased"
+        row.update(
+            state="running",
+            attempt=attempt,
+            lease_holder=holder,
+            lease_expires_at=now + timedelta(seconds=EXPORT_LEASE_SECONDS),
+        )
+        return "claimed"
+
+    async def put_artifact(self, *, tenant_id: str, export_id: str, **artifact: Any) -> str:
+        row = self._rows.get((tenant_id, export_id))
+        if row is None:
+            return "unknown"
+        if row["content"] is not None:
+            return "same" if row["content_hash"] == artifact["content_hash"] else "conflict"
+        row.update(artifact)
+        return "stored"
+
+    async def finish(
+        self, *, tenant_id: str, export_id: str, failed: bool, failure_code: str | None
+    ) -> bool:
+        row = self._rows.get((tenant_id, export_id))
+        if row is None:
+            return False
+        if row["state"] in {"succeeded", "failed"}:
+            return True
+        if not failed and row["content"] is None:
+            raise Conflict("an export cannot succeed without its artefact", export_id=export_id)
+        row.update(
+            state="failed" if failed else "succeeded",
+            failure_code=(failure_code or "export_failed") if failed else None,
+            lease_holder=None,
+            lease_expires_at=None,
+        )
+        return True
 
 
 class InMemoryReportRepository:
@@ -955,7 +1062,7 @@ class InMemoryRunDocuments:
 class InMemoryFindingRepository:
     """`jobs.findings.list_findings`. Provisional — there is no `findings` table.
 
-    Registered rather than left absent, for the same reason `InMemoryArtifactStore` is: the route
+    Registered rather than left absent, for the same reason `InMemoryExportStore` is: the route
     then answers an empty page for a run with no findings instead of 500 `missing_adapter`, which
     is what a client should see for "nothing was raised". The filtering is done here rather than
     in the route so the real adapter has a predicate to port into SQL: `tenant_id` and `run_id`
@@ -1017,7 +1124,7 @@ class InMemoryAnalysisRepository:
 
 
 class InMemoryReportVersionRepository:
-    """`jobs.patches`. Provisional — there is no `report_versions` table.
+    """`jobs.patches` without a database; `PostgresReportVersionRepository` is the real one.
 
     `append` enforces the one invariant the store itself must hold, rather than trusting the
     caller to have computed it: a version may only be added at `head + 1`, and an existing
@@ -1079,10 +1186,28 @@ class InMemoryRunCommandRepository:
     def add(self, tenant_id: str, run_id: str, command: Mapping[str, Any]) -> None:
         self._commands[(tenant_id, run_id)] = dict(command)
 
+    async def insert(
+        self,
+        *,
+        tenant_id: str,
+        run_id: str,
+        job_id: str,
+        plan_ref: str,
+        command: Mapping[str, Any],
+    ) -> None:
+        # First write wins, like `ON CONFLICT DO NOTHING` in the real adapter.
+        self._commands.setdefault((tenant_id, run_id), dict(command))
+
     async def get(
         self, *, filters: Mapping[str, Any], plan_ref: str | None = None
     ) -> dict[str, Any] | None:
         return self._commands.get(_run_key(filters))
+
+    async def processing_grounds(
+        self, *, tenant_id: str, document_id: str
+    ) -> tuple[str | None, str | None]:
+        # No `documents` table here: the grounds are unknown, so the worker's corpus gate refuses.
+        return None, None
 
 
 class InMemoryProviderRepository:
@@ -1381,6 +1506,12 @@ _RECORD_RUN_STATE: Final = """
            run_id, state, structure_id, template_id, tool_calls_used, review_required
 """
 
+_GET_RUN_REVIEW: Final = """
+    SELECT tenant_id::text AS tenant_id, review_decision, reviewed_by, reviewed_at
+      FROM runs
+     WHERE tenant_id = $1::uuid AND run_id = $2
+"""
+
 _RECORD_RUN_REVIEW: Final = """
     UPDATE runs
        SET review_decision = $3,
@@ -1477,6 +1608,23 @@ class PostgresRunRepository:
             )
         _recheck(tenant_id, rows)
         return _as_run(rows[0]) if rows else None
+
+    async def review_record(self, *, filters: Mapping[str, Any]) -> ReviewRecordRow | None:
+        """The recorded decision for the export gate, or None when no review was recorded."""
+        tenant_id = _scoped_tenant(filters)
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            rows = await connection.fetch(
+                _GET_RUN_REVIEW, tenant_id, str(filters.get("run_id", ""))
+            )
+        _recheck(tenant_id, rows)
+        if not rows or rows[0]["review_decision"] is None:
+            return None
+        row = rows[0]
+        return ReviewRecordRow(
+            decision=str(row["review_decision"]),
+            reviewed_by=str(row["reviewed_by"] or ""),
+            reviewed_at=row["reviewed_at"],
+        )
 
     async def record_review(
         self,
@@ -1657,6 +1805,351 @@ class PostgresReportRepository:
             rows = await connection.fetch(_GET_REPORT, tenant_id, str(filters.get("run_id", "")))
         _recheck(tenant_id, rows)
         return Report.model_validate(_loads(rows[0]["report"])) if rows else None
+
+
+_VERSION_COLUMNS: Final = """
+    tenant_id::text AS tenant_id, run_id, version, origin, parent_version, report, decisions,
+    created_at, restored_from, decided_by, reason_key, note, patch_id
+"""
+
+_APPEND_REPORT_VERSION: Final = """
+    INSERT INTO report_versions
+           (tenant_id, run_id, version, origin, parent_version, report, decisions, created_at,
+            restored_from, decided_by, reason_key, note, patch_id)
+         VALUES ($1::uuid, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9, $10, $11, $12, $13)
+    ON CONFLICT (tenant_id, run_id, version) DO NOTHING
+      RETURNING tenant_id::text AS tenant_id
+"""
+
+_LIST_REPORT_VERSIONS: Final = f"""
+    SELECT {_VERSION_COLUMNS}
+      FROM report_versions
+     WHERE tenant_id = $1::uuid AND run_id = $2
+     ORDER BY version
+"""
+
+_HEAD_REPORT_VERSION: Final = f"""
+    SELECT {_VERSION_COLUMNS}
+      FROM report_versions
+     WHERE tenant_id = $1::uuid AND run_id = $2
+     ORDER BY version DESC
+     LIMIT 1
+"""
+
+_GET_REPORT_VERSION: Final = f"""
+    SELECT {_VERSION_COLUMNS}
+      FROM report_versions
+     WHERE tenant_id = $1::uuid AND run_id = $2 AND version = $3
+"""
+
+
+def _as_report_version(row: Mapping[str, Any]) -> ReportVersion:
+    """One `report_versions` row as the editor's model.
+
+    Version 1 is written by the run-outputs route through `PostgresReportRepository.add_version`
+    with `decisions = []`. The editor's version 1 has every section `pending`
+    (`jobs.patches.initial_version`), so an empty decision list is read as exactly that rather
+    than as "no section exists" - the two writers then agree without either knowing the other.
+    """
+    report = Report.model_validate(_loads(row["report"]))
+    decisions = _loads(row["decisions"]) or []
+    if not decisions and row["origin"] == "generated":
+        decisions = [{"section_id": section.section_id} for section in report.sections]
+    return ReportVersion.model_validate(
+        {
+            "run_id": row["run_id"],
+            "version": row["version"],
+            "origin": row["origin"],
+            "report": report,
+            "decisions": decisions,
+            "created_at": row["created_at"],
+            "parent_version": row["parent_version"],
+            "restored_from": row["restored_from"],
+            "decided_by": row["decided_by"],
+            "reason_key": row["reason_key"],
+            "note": row["note"],
+            "patch_id": row["patch_id"],
+        }
+    )
+
+
+class PostgresReportVersionRepository:
+    """`jobs.patches` over `report_versions` (attribution columns from `0021`).
+
+    Same contract as `InMemoryReportVersionRepository`: versions are appended, never replaced. The
+    primary key `(tenant_id, run_id, version)` is the race guard - two reviewers patching the same
+    head both compute `head + 1`, one insert lands, the other returns no row and is a `409`, which
+    the editor shows as "the report moved on". The table has no UPDATE grant, so a version cannot be
+    edited after the fact even by a bug here.
+    """
+
+    __slots__ = ("_pool",)
+
+    def __init__(self, pool: Any) -> None:
+        self._pool = pool
+
+    async def append(self, *, filters: Mapping[str, Any], version: ReportVersion) -> None:
+        tenant_id = _scoped_tenant(filters)
+        run_id = str(filters.get("run_id", ""))
+        if version.run_id != run_id:
+            raise Conflict("the version names another run", run_id=run_id, version=version.version)
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            rows = await connection.fetch(
+                _APPEND_REPORT_VERSION,
+                tenant_id,
+                run_id,
+                version.version,
+                version.origin.value,
+                version.parent_version,
+                _json_arg(version.report),
+                _json_arg(list(version.decisions)),
+                version.created_at,
+                version.restored_from,
+                version.decided_by,
+                version.reason_key,
+                version.note,
+                version.patch_id,
+            )
+        _recheck(tenant_id, rows)
+        if not rows:
+            raise Conflict(
+                "that report version already exists", run_id=run_id, version=version.version
+            )
+
+    async def head(self, *, filters: Mapping[str, Any]) -> ReportVersion | None:
+        rows = await self._fetch(_HEAD_REPORT_VERSION, filters)
+        return _as_report_version(rows[0]) if rows else None
+
+    async def get(self, *, filters: Mapping[str, Any], version: int) -> ReportVersion | None:
+        rows = await self._fetch(_GET_REPORT_VERSION, filters, int(version))
+        return _as_report_version(rows[0]) if rows else None
+
+    async def list(self, *, filters: Mapping[str, Any]) -> list[ReportVersion]:
+        rows = await self._fetch(_LIST_REPORT_VERSIONS, filters)
+        return [_as_report_version(row) for row in rows]
+
+    async def _fetch(self, query: str, filters: Mapping[str, Any], *extra: Any) -> Sequence[Any]:
+        tenant_id = _scoped_tenant(filters)
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            rows = await connection.fetch(query, tenant_id, str(filters.get("run_id", "")), *extra)
+        return _recheck(tenant_id, rows)
+
+
+# `requested_by_user_id` is the subject-erasure key, resolved here like `_USER_SURROGATE` (with
+# the principal in $7): an erasure binds the `users.user_id` uuid, never the forwarded name, and
+# the name stops resolving once that erasure anonymises the `users` row. An unknown principal
+# yields NULL, which the NOT NULL column refuses.
+_INSERT_EXPORT: Final = """
+    INSERT INTO export_artifacts (
+        tenant_id, export_id, run_id, format, locale, correlation_id,
+        requested_by, requested_by_user_id, requested_roles, acl_version, corpus_id
+    ) VALUES ($1::uuid, $2, $3, $4, $5, $6, $7,
+              (SELECT u.user_id FROM users u
+                WHERE u.tenant_id = $1::uuid AND u.external_subject = $7 AND u.erased_at IS NULL),
+              $8::text[], $9, $10)
+    ON CONFLICT (tenant_id, export_id) DO NOTHING
+ RETURNING tenant_id::text AS tenant_id
+"""
+
+_DELETE_REQUESTED_EXPORT: Final = """
+    DELETE FROM export_artifacts
+     WHERE tenant_id = $1::uuid AND export_id = $2 AND state = 'queued'
+"""
+
+_EXPORT_COLUMNS: Final = """
+           tenant_id::text AS tenant_id, export_id, run_id, format, locale, correlation_id,
+           requested_by, requested_roles, acl_version, corpus_id, state, failure_code, attempt,
+           lease_expires_at, media_type, byte_size, content_hash, expires_at
+"""
+
+_GET_EXPORT_ROW: Final = f"""
+    SELECT {_EXPORT_COLUMNS}
+      FROM export_artifacts
+     WHERE tenant_id = $1::uuid AND export_id = $2
+"""
+
+_GET_EXPORT_ARTIFACT: Final = """
+    SELECT tenant_id::text AS tenant_id, manifest, content
+      FROM export_artifacts
+     WHERE tenant_id = $1::uuid AND export_id = $2 AND state = 'succeeded'
+       AND content IS NOT NULL AND expires_at > now()
+"""
+
+# Check-and-take in one statement, under the row lock: a second worker sees the live lease.
+_CLAIM_EXPORT: Final = """
+    UPDATE export_artifacts
+       SET state = 'running', attempt = $3, lease_holder = $4,
+           lease_expires_at = now() + make_interval(secs => $5)
+     WHERE tenant_id = $1::uuid AND export_id = $2
+       AND (state = 'queued'
+            OR (state = 'running' AND (lease_expires_at IS NULL OR lease_expires_at <= now())))
+ RETURNING tenant_id::text AS tenant_id
+"""
+
+_PUT_EXPORT_ARTIFACT: Final = """
+    UPDATE export_artifacts
+       SET manifest = $3::jsonb, content = $4, media_type = $5, byte_size = $6, content_hash = $7
+     WHERE tenant_id = $1::uuid AND export_id = $2 AND content IS NULL
+ RETURNING tenant_id::text AS tenant_id
+"""
+
+_FINISH_EXPORT: Final = """
+    UPDATE export_artifacts
+       SET state = CASE WHEN $3 THEN 'failed' ELSE 'succeeded' END,
+           failure_code = CASE WHEN $3 THEN COALESCE($4, 'export_failed') ELSE NULL END,
+           lease_holder = NULL, lease_expires_at = NULL, finished_at = now()
+     WHERE tenant_id = $1::uuid AND export_id = $2 AND state IN ('queued', 'running')
+       AND ($3 OR content IS NOT NULL)
+ RETURNING tenant_id::text AS tenant_id
+"""
+
+# The export's job row settles with it, so `GET /jobs/{id}` stops reading `queued` for ever.
+_FINISH_EXPORT_JOB: Final = """
+    UPDATE jobs
+       SET state = CASE WHEN $3 THEN 'failed' ELSE 'succeeded' END,
+           error_code = CASE WHEN $3 THEN COALESCE($4, 'export_failed') ELSE NULL END,
+           finished_at = now()
+     WHERE tenant_id = $1::uuid AND job_id = $2 AND state IN ('queued', 'running')
+"""
+
+
+class PostgresExportStore:
+    """`export_artifacts` (0022): ledger, artefact and requester snapshot for one export.
+
+    Every statement binds the tenant, and every read is re-checked through `_recheck`. The worker
+    never reaches this table: `/internal/v1/exports` calls these methods on its behalf.
+    """
+
+    __slots__ = ("_pool",)
+
+    def __init__(self, pool: Any) -> None:
+        self._pool = pool
+
+    async def insert_requested(
+        self,
+        *,
+        tenant_id: str,
+        export_id: str,
+        run_id: str,
+        format: str,
+        locale: str,
+        correlation_id: str,
+        requested_by: str,
+        requested_roles: Sequence[str],
+        acl_version: str,
+        corpus_id: str,
+    ) -> None:
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            rows = await connection.fetch(
+                _INSERT_EXPORT,
+                tenant_id,
+                export_id,
+                run_id,
+                format,
+                locale,
+                correlation_id,
+                requested_by,
+                list(requested_roles),
+                acl_version,
+                corpus_id,
+            )
+        _recheck(tenant_id, rows)
+        if not rows:
+            raise Conflict("that export already exists", export_id=export_id)
+
+    async def delete_requested(self, *, tenant_id: str, export_id: str) -> None:
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            await connection.execute(_DELETE_REQUESTED_EXPORT, tenant_id, export_id)
+
+    async def snapshot(self, *, filters: Mapping[str, Any]) -> dict[str, Any] | None:
+        rows = await self._fetch(_GET_EXPORT_ROW, filters)
+        return dict(rows[0]) if rows else None
+
+    async def get(self, *, filters: Mapping[str, Any]) -> StoredExport | None:
+        rows = await self._fetch(_GET_EXPORT_ARTIFACT, filters)
+        if not rows:
+            return None
+        manifest = rows[0]["manifest"]
+        if isinstance(manifest, str):
+            manifest = json.loads(manifest)
+        return StoredExport(manifest=manifest, content=bytes(rows[0]["content"]))
+
+    async def status_of(self, *, filters: Mapping[str, Any]) -> str | None:
+        rows = await self._fetch(_GET_EXPORT_ROW, filters)
+        return _export_status(rows[0]["state"], rows[0]["failure_code"]) if rows else None
+
+    async def claim(self, *, tenant_id: str, export_id: str, attempt: int, holder: str) -> str:
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            taken = await connection.fetch(
+                _CLAIM_EXPORT, tenant_id, export_id, attempt, holder, float(EXPORT_LEASE_SECONDS)
+            )
+            _recheck(tenant_id, taken)
+            if taken:
+                return "claimed"
+            rows = await connection.fetch(_GET_EXPORT_ROW, tenant_id, export_id)
+        _recheck(tenant_id, rows)
+        if not rows:
+            return "unknown"
+        return "settled" if rows[0]["state"] in {"succeeded", "failed"} else "leased"
+
+    async def put_artifact(
+        self,
+        *,
+        tenant_id: str,
+        export_id: str,
+        manifest: Mapping[str, Any],
+        content: bytes,
+        media_type: str,
+        byte_size: int,
+        content_hash: str,
+    ) -> str:
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            stored = await connection.fetch(
+                _PUT_EXPORT_ARTIFACT,
+                tenant_id,
+                export_id,
+                json.dumps(dict(manifest), default=str),
+                content,
+                media_type,
+                byte_size,
+                content_hash,
+            )
+            _recheck(tenant_id, stored)
+            if stored:
+                return "stored"
+            rows = await connection.fetch(_GET_EXPORT_ROW, tenant_id, export_id)
+        _recheck(tenant_id, rows)
+        if not rows:
+            return "unknown"
+        # Already written: idempotent for the same bytes, refused for different ones.
+        return "same" if rows[0]["content_hash"] == content_hash else "conflict"
+
+    async def finish(
+        self, *, tenant_id: str, export_id: str, failed: bool, failure_code: str | None
+    ) -> bool:
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            settled = await connection.fetch(
+                _FINISH_EXPORT, tenant_id, export_id, failed, failure_code
+            )
+            _recheck(tenant_id, settled)
+            if settled:
+                await connection.execute(
+                    _FINISH_EXPORT_JOB, tenant_id, export_id, failed, failure_code
+                )
+                return True
+            rows = await connection.fetch(_GET_EXPORT_ROW, tenant_id, export_id)
+        _recheck(tenant_id, rows)
+        if not rows:
+            return False
+        if rows[0]["state"] in {"succeeded", "failed"}:
+            return True
+        raise Conflict("an export cannot succeed without its artefact", export_id=export_id)
+
+    async def _fetch(self, query: str, filters: Mapping[str, Any]) -> Sequence[Any]:
+        tenant_id = _scoped_tenant(filters)
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            rows = await connection.fetch(query, tenant_id, str(filters.get("export_id", "")))
+        return _recheck(tenant_id, rows)
 
 
 class PostgresFindingRepository:
@@ -3157,6 +3650,204 @@ class PostgresRunDocuments:
         return [row["run_id"] for row in rows]
 
 
+_INSERT_RUN_COMMAND: Final = """
+    INSERT INTO run_commands (tenant_id, run_id, job_id, plan_ref, payload, roles, acl_version)
+         VALUES ($1::uuid, $2, $3, $4, $5::jsonb, $6::text[], $7)
+    ON CONFLICT (tenant_id, run_id) DO NOTHING
+      RETURNING tenant_id::text AS tenant_id
+"""
+
+_GET_RUN_COMMAND: Final = """
+    SELECT tenant_id::text AS tenant_id, payload
+      FROM run_commands
+     WHERE tenant_id = $1::uuid AND run_id = $2 AND payload IS NOT NULL
+"""
+
+# The grounds the upload gate recorded. A document reaches `ready` only with both set
+# (`documents.is_processable`), so NULL here means "not processable", never "unknown, allow".
+_DOCUMENT_GROUNDS: Final = """
+    SELECT tenant_id::text AS tenant_id, legal_basis, purpose
+      FROM documents
+     WHERE tenant_id = $1::uuid AND document_id = $2
+"""
+
+
+class PostgresRunCommandRepository:
+    """`run_commands.payload` (0020): the stored `RunInput` behind `GET /internal/v1/.../command`.
+
+    Replaces `InMemoryRunCommandRepository`, which no code ever wrote: every agent run 404'd at
+    its first read and could never start. The payload holds the user's question, so it is read by
+    the API only (the worker role lost SELECT in 0020) and never logged.
+    """
+
+    __slots__ = ("_pool",)
+
+    def __init__(self, pool: Any) -> None:
+        self._pool = pool
+
+    async def insert(
+        self,
+        *,
+        tenant_id: str,
+        run_id: str,
+        job_id: str,
+        plan_ref: str,
+        command: Mapping[str, Any],
+    ) -> None:
+        encoded = json.dumps(dict(command), separators=(",", ":"))
+        if len(encoded.encode("utf-8")) > _MAX_RUN_COMMAND_OCTETS:
+            # The CHECK would refuse it too; refusing here names the field instead of a 500.
+            raise ValidationFailed("run command too large", field="subject")
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            rows = await connection.fetch(
+                _INSERT_RUN_COMMAND,
+                tenant_id,
+                run_id,
+                job_id,
+                plan_ref,
+                encoded,
+                list(command.get("roles") or ()),
+                str(command.get("acl_version") or ""),
+            )
+        _recheck(tenant_id, rows)
+
+    async def get(
+        self, *, filters: Mapping[str, Any], plan_ref: str | None = None
+    ) -> dict[str, Any] | None:
+        tenant_id = _scoped_tenant(filters)
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            rows = await connection.fetch(
+                _GET_RUN_COMMAND, tenant_id, str(filters.get("run_id") or "")
+            )
+        _recheck(tenant_id, rows)
+        return dict(_loads(rows[0]["payload"])) if rows else None
+
+    async def processing_grounds(
+        self, *, tenant_id: str, document_id: str
+    ) -> tuple[str | None, str | None]:
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            rows = await connection.fetch(_DOCUMENT_GROUNDS, tenant_id, document_id)
+        _recheck(tenant_id, rows)
+        if not rows:
+            return None, None
+        return rows[0]["legal_basis"], rows[0]["purpose"]
+
+
+_MAX_RUN_COMMAND_OCTETS: Final = 16_384
+
+# `llm.modes.ProviderMode` -> the `provider_activations.mode` vocabulary of 0009.
+_ACTIVATION_MODE_TO_ROW: Final = {
+    "A_local": "local",
+    "B_tenant_provider": "external",
+    "C_platform_key": "managed",
+}
+_ACTIVATION_MODE_FROM_ROW: Final = {row: mode for mode, row in _ACTIVATION_MODE_TO_ROW.items()}
+
+_REVOKE_ACTIVATION: Final = """
+    UPDATE provider_activations
+       SET revoked_at = now()
+     WHERE tenant_id = $1::uuid AND provider_id = $2 AND revoked_at IS NULL
+ RETURNING tenant_id::text AS tenant_id
+"""
+
+_INSERT_ACTIVATION: Final = """
+    INSERT INTO provider_activations
+           (tenant_id, provider_id, mode, region, external_sensitive_authorised,
+            activated_at, endpoint_url, dpa_on_file, displayed_text_hash, retention_days,
+            confirmed_by)
+         VALUES ($1::uuid, $2, $3, $4, false, COALESCE($5, now()), $6, $7, $8, $9, $10)
+      RETURNING tenant_id::text AS tenant_id
+"""
+
+_SELECT_ACTIVATIONS: Final = """
+    SELECT tenant_id::text AS tenant_id, provider_id, mode, region, external_sensitive_authorised,
+           activated_at, endpoint_url, dpa_on_file, displayed_text_hash, retention_days,
+           confirmed_by
+      FROM provider_activations
+     WHERE tenant_id = $1::uuid AND revoked_at IS NULL AND ($2::text IS NULL OR provider_id = $2)
+     ORDER BY provider_id
+"""
+
+
+class PostgresProviderRepository:
+    """`provider_activations` (0009 + 0020): the tenant's explicit, logged provider activation.
+
+    Replaces `InMemoryProviderRepository`, which lost every activation on restart. A save never
+    edits history: it revokes the current row and, for an activation, inserts a new one, so the
+    table keeps the record of every authorisation and when it ended. Deactivation is a revoke
+    only, and `get` then answers None, which `modes.require_active` refuses.
+
+    `external_sensitive_authorised` is always written false here: 0009 requires a named user id
+    and a retention statement reference for it, and this route records neither. Authorising
+    Sensitive content to leave is therefore refused, not silently persisted half-attributed.
+    """
+
+    __slots__ = ("_pool",)
+
+    def __init__(self, pool: Any) -> None:
+        self._pool = pool
+
+    async def save(self, activation: Activation) -> None:
+        tenant_id = activation.tenant_id
+        if activation.active and activation.external_sensitive_authorised:
+            raise ValidationFailed(
+                "authorising Sensitive content needs a recorded retention statement",
+                field="external_sensitive_authorised",
+            )
+        mode = _ACTIVATION_MODE_TO_ROW[activation.mode.value]
+        if activation.active and mode != "local" and not (activation.region or "").strip():
+            # An external transfer must name its region (`provider_activations_region_required`).
+            raise ValidationFailed("a remote provider must name its region", field="region")
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            await connection.fetch(_REVOKE_ACTIVATION, tenant_id, activation.provider_id)
+            if not activation.active:
+                return
+            rows = await connection.fetch(
+                _INSERT_ACTIVATION,
+                tenant_id,
+                activation.provider_id,
+                mode,
+                (activation.region or "").strip(),
+                activation.confirmed_at,
+                activation.endpoint_url,
+                activation.dpa_on_file,
+                activation.displayed_text_hash,
+                activation.retention_days,
+                activation.confirmed_by,
+            )
+        _recheck(tenant_id, rows)
+
+    async def get(self, *, tenant_id: str, provider_id: str) -> Activation | None:
+        rows = await self._select(tenant_id, provider_id)
+        return rows[0] if rows else None
+
+    async def list(self, *, tenant_id: str) -> builtins.list[Activation]:
+        return await self._select(tenant_id, None)
+
+    async def _select(self, tenant_id: str, provider_id: str | None) -> builtins.list[Activation]:
+        _scoped_tenant({"tenant_id": tenant_id})
+        async with _tenant_scope(self._pool, tenant_id) as connection:
+            rows = await connection.fetch(_SELECT_ACTIVATIONS, tenant_id, provider_id)
+        _recheck(tenant_id, rows)
+        return [
+            Activation(
+                provider_id=row["provider_id"],
+                tenant_id=row["tenant_id"],
+                mode=_ACTIVATION_MODE_FROM_ROW[row["mode"]],  # type: ignore[arg-type]
+                endpoint_url=row["endpoint_url"],
+                active=True,
+                confirmed_by=row["confirmed_by"],
+                confirmed_at=row["activated_at"],
+                displayed_text_hash=row["displayed_text_hash"],
+                dpa_on_file=row["dpa_on_file"],
+                external_sensitive_authorised=row["external_sensitive_authorised"],
+                region=row["region"] or None,
+                retention_days=row["retention_days"],
+            )
+            for row in rows
+        ]
+
+
 class _Wiring:
     """Attach adapters and remember which of them are still provisional.
 
@@ -3376,10 +4067,20 @@ async def wire(app: Any, settings: Settings) -> None:
         PostgresAnalysisRepository(pool) if sql else InMemoryAnalysisRepository(),
         provisional=not sql,
     )
+    # REAL as of `0021_report_version_attribution`: patched and restored versions carry their
+    # reviewer, reason and source version in columns, so the editor's decisions survive a restart.
     wiring.register(
-        "report_version_repository", InMemoryReportVersionRepository(), provisional=True
+        "report_version_repository",
+        PostgresReportVersionRepository(pool) if sql else InMemoryReportVersionRepository(),
+        provisional=not sql,
     )
-    wiring.register("run_command_repository", InMemoryRunCommandRepository(), provisional=True)
+    # REAL as of `0020_run_command_payload_and_activations`: `POST /jobs` now writes the command
+    # inline, and the worker reads it back over /internal/v1. Nothing wrote it before.
+    wiring.register(
+        "run_command_repository",
+        PostgresRunCommandRepository(pool) if sql else InMemoryRunCommandRepository(),
+        provisional=not sql,
+    )
     # The run ledger: the idempotency boundary for an agent delivery (worker-agent's
     # `RunLedgerPort`). This was the most urgent of the stand-ins because it was the only one that
     # was *wrong* rather than merely volatile: a process-local lease is not a lease once a second
@@ -3404,8 +4105,19 @@ async def wire(app: Any, settings: Settings) -> None:
         PostgresRunDocuments(pool) if sql else InMemoryRunDocuments(),
         provisional=not sql,
     )
-    wiring.register("artifact_store", InMemoryArtifactStore(), provisional=True)
-    wiring.register("provider_repository", InMemoryProviderRepository(), provisional=True)
+    # REAL as of `0022_export_artifacts`: the export ledger, artefact and requester snapshot. The
+    # in-memory store was empty by construction, so every `GET /exports/{id}` answered 404.
+    wiring.register(
+        "artifact_store",
+        PostgresExportStore(pool) if sql else InMemoryExportStore(),
+        provisional=not sql,
+    )
+    # REAL as of 0020: an activation survives a restart. The in-memory one lost every activation.
+    wiring.register(
+        "provider_repository",
+        PostgresProviderRepository(pool) if sql else InMemoryProviderRepository(),
+        provisional=not sql,
+    )
     # Teammate B's key custody (handoff.md B-5), read by `llm/keys.py`, and W5-1 item 3.
     # `select_key_custody()` replaces the hardcoded `RefusingKeyCustody()`: with
     # `DOCAGENT_PROVIDER_KEY_MASTER` unset it returns exactly that backend, so this changes no
@@ -3554,10 +4266,10 @@ __all__ = [
     "ClaimOutcome",
     "InMemoryAclVersions",
     "InMemoryAnalysisRepository",
-    "InMemoryArtifactStore",
     "InMemoryCorpusDocumentTypes",
     "InMemoryDocumentRepository",
     "InMemoryEventJournal",
+    "InMemoryExportStore",
     "InMemoryFindingRepository",
     "InMemoryIdempotencyStore",
     "InMemoryJobRepository",
@@ -3571,6 +4283,7 @@ __all__ = [
     "InMemoryRunRepository",
     "LoggingPublisher",
     "PostgresAclVersions",
+    "PostgresExportStore",
     "PostgresRunAccess",
     "PostgresTenantMemberships",
     "RedisFanout",

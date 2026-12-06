@@ -270,7 +270,7 @@ services:
       # workers live at .23x, the asserters at .24x, so they are disjoint by construction and
       # neither can be used for the other's purpose: an asserter address cannot reach
       # /internal/v1, and a worker cannot assert a Remote-User.
-      API_INTERNAL_PEER_CIDRS: "${WORKER_AGENT_INTERNAL_IP:-10.89.0.231}/32,${WORKER_OCR_INTERNAL_IP:-10.89.0.232}/32"
+      API_INTERNAL_PEER_CIDRS: "${WORKER_AGENT_INTERNAL_IP:-10.89.0.231}/32,${WORKER_OCR_INTERNAL_IP:-10.89.0.232}/32,${WORKER_EXPORT_INTERNAL_IP:-10.89.0.233}/32"
       # The SECOND gate on /internal/v1, and it was never set. `core/identity.py:internal_principal`
       # requires both: a trusted peer address AND a `Remote-Service` named in the per-surface
       # allowlist. With the allowlist empty every callback was refused `service_not_allowed` --
@@ -282,6 +282,7 @@ services:
       # `worker_ocr.callback.DEFAULT_SERVICE_ID` and its agent counterpart.
       API_INTERNAL_OCR_SERVICE_IDS: worker-ocr
       API_INTERNAL_AGENT_SERVICE_IDS: worker-agent
+      API_INTERNAL_EXPORT_SERVICE_IDS: worker-export
 
   worker-agent:
     networks: !override
@@ -304,6 +305,15 @@ services:
       # consumed an empty queue forever while jobs piled up in the bound one, silently on both
       # sides. Repeated here for the same reason as OCR_QUEUE above.
       AGENT_RUNS_QUEUE: agent.run
+
+  # The base file pins 172.28.0.233, outside this overlay's subnet. The broker URL only: the
+  # export worker holds no database DSN (compose.yaml blanks it), so *service-urls is not merged.
+  worker-export:
+    networks: !override
+      docagent-internal:
+        ipv4_address: ${WORKER_EXPORT_INTERNAL_IP:-10.89.0.233}
+    environment:
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:?}:${RABBITMQ_DEFAULT_PASS:?}@rabbitmq:5672/${RABBITMQ_DEFAULT_VHOST:-%2F}
 
   # Fixed addresses for the two identity asserters, so API_TRUSTED_PROXY_CIDRS above can name
   # them. High in the /24: Docker allocates dynamically from the bottom, so .24x stays clear.

@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
 
 /**
  * Queues an export and returns the job. Rendering happens in a worker; the API refuses with
- * `conflict` if the result has not been reviewed, and the BFF does not work around that.
+ * `review_required` if the run's review is not an approval, and the BFF does not work around that.
  */
 export const POST = withSession(async (session, request) => {
   let body: unknown;
@@ -33,14 +33,15 @@ export const POST = withSession(async (session, request) => {
   }
   if (!isOneOf(EXPORT_FORMAT_VALUES, format)) return badRequest(session.correlationId);
 
-  const includeCitations = input["include_citations"];
+  // Refused here rather than forwarded: the API answers 422 for it anyway, because an export
+  // without provenance is not a DocAgent export. Anything but an explicit `false` means on.
+  if (input["include_citations"] === false) return badRequest(session.correlationId);
   const locale = input["locale"];
 
   const payload = {
     run_id: runId,
     format,
-    // Citations are the default and stay on unless the caller explicitly opted out.
-    include_citations: includeCitations === false ? false : true,
+    include_citations: true,
     ...(typeof locale === "string" && EXPORT_LOCALE_PATTERN.test(locale) ? { locale } : {}),
   } as ExportRequest;
 

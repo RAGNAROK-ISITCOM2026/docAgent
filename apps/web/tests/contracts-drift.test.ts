@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import {
   AGUI_EVENT_VALUES,
+  BLOCK_DECISION_VALUES,
   CONTENT_HASH_PATTERN,
   DOCUMENT_STATE_VALUES,
   ERROR_CODE_VALUES,
@@ -11,6 +12,7 @@ import {
   JOB_STATE_VALUES,
   PROVIDER_MODE_VALUES,
   REASON_KEY_PATTERN,
+  REPORT_VERSION_ORIGIN_VALUES,
   REVIEW_DECISION_VALUES,
   RIGHTS_KIND_VALUES,
   RIGHTS_SCOPE_VALUES,
@@ -76,6 +78,8 @@ describe("enum tuples mirror openapi/api-v1.yaml", () => {
     ["STORE_ACTION_VALUES", STORE_ACTION_VALUES],
     ["STORE_STATE_VALUES", STORE_STATE_VALUES],
     ["PROVIDER_MODE_VALUES", PROVIDER_MODE_VALUES],
+    ["BLOCK_DECISION_VALUES", BLOCK_DECISION_VALUES],
+    ["REPORT_VERSION_ORIGIN_VALUES", REPORT_VERSION_ORIGIN_VALUES],
   ];
 
   for (const [name, values] of cases) {

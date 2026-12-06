@@ -15,7 +15,12 @@ export const dynamic = "force-dynamic";
 const ID = /^[A-Za-z0-9_.:-]{1,64}$/;
 
 export const GET = withSession(async (session, request) => {
-  const query = pickQuery(new URL(request.url).searchParams, ["limit", "cursor"]);
+  const params = new URL(request.url).searchParams;
+  const query = pickQuery(params, ["limit", "cursor"]);
+  // `document_id` narrows inside the tenant clause upstream (api-v1.yaml `GET /jobs`). Forwarded
+  // only when it is a well-formed id; a malformed one is dropped, not relayed.
+  const documentId = params.get("document_id");
+  if (documentId !== null && ID.test(documentId)) query.set("document_id", documentId);
   return respond(await call<JobPage>({ session, path: "/jobs", query }), session.correlationId);
 });
 

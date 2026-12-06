@@ -6,7 +6,9 @@ import { ErrorPanel } from "@/components/Panels";
 import { Assistant } from "@/components/reader/Assistant";
 import { DocumentText } from "@/components/DocumentText";
 import { SelectableBlock } from "@/components/reader/SelectableBlock";
+import { RefreshWhilePending } from "@/components/workspace/RefreshWhilePending";
 import { StartRun } from "@/components/workspace/StartRun";
+import { latestRunId } from "@/lib/bff/runs";
 import { read, serverSession, serverViewer } from "@/lib/bff/server";
 import { i18n } from "@/lib/i18n";
 import { directionOf } from "@/lib/i18n/config";
@@ -28,12 +30,13 @@ const RUN_ID = /^[A-Za-z0-9_.:-]{1,64}$/;
 /**
  * The reader: the document in the measure, what the agents did to it in the margin.
  *
- * `?run=` names which run's work to show. It is validated as a uuid here, so the value cannot
+ * `?run=` names which run's work to show. It is validated for shape here, so the value cannot
  * be shaped into an upstream path — the same guard the review surface uses for `baseline`.
- * There is no "latest run for a document" endpoint in api-v1.yaml (Job carries `run_id` but no
- * `document_id`, and /jobs takes no filter), so the run is addressed explicitly rather than
- * guessed.
+ * Without it, the newest agent run on this document is shown (`GET /jobs?document_id=`, see
+ * `lib/bff/runs.ts`), so a document's work does not disappear when the URL loses its query.
  */
+const PENDING_STATES = new Set(["quarantined", "scanning", "accepted", "extracting"]);
+
 export default async function DocumentPage({
   params,
   searchParams,
@@ -49,7 +52,8 @@ export default async function DocumentPage({
   const viewer = await serverViewer();
 
   const rawRun = query["run"];
-  const runId = typeof rawRun === "string" && RUN_ID.test(rawRun) ? rawRun : null;
+  const explicitRun = typeof rawRun === "string" && RUN_ID.test(rawRun) ? rawRun : null;
+  const runId = explicitRun ?? (await latestRunId(session, documentId));
 
   const path = `/documents/${encodeURIComponent(documentId)}`;
   const [document, versions, run, report] = await Promise.all([
@@ -86,6 +90,7 @@ export default async function DocumentPage({
 
   return (
     <div className="stack">
+      <RefreshWhilePending active={PENDING_STATES.has(data.state)} />
       <div className="page-head motion-rise">
         {/* The reference is the content hash, never the filename. */}
         <h1>
@@ -301,11 +306,8 @@ export default async function DocumentPage({
             )}
           </section>
 
-          {/* The two document-scoped surfaces. The Editor carries `?run=` forward when this
-              reader was opened against a run, because it cannot resolve one itself — `Job` has
-              no `document_id` and `/jobs` takes no filter, so a guessed run would be presented
-              as this document's state. Without one the Editor says how to name a run rather
-              than rendering an empty diff. */}
+          {/* Document-scoped surfaces, plus the selected run's review and audit. The Editor gets
+              `?run=` so it shows the same run this reader shows. */}
           <p className="page-actions">
             <Link className="dga-button dga-button--ghost press" href="/workspace">
               {t("app.nav.workspace")}
@@ -326,6 +328,24 @@ export default async function DocumentPage({
             >
               {t("editor.open")}
             </Link>
+            {runId !== null && run?.ok ? (
+              <>
+                <Link
+                  className="dga-button dga-button--ghost press"
+                  href={`/review/${encodeURIComponent(runId)}`}
+                >
+                  {run.data.state === "completed"
+                    ? t("document.run.export")
+                    : t("document.run.review")}
+                </Link>
+                <Link
+                  className="dga-button dga-button--ghost press"
+                  href={`/audit/${encodeURIComponent(runId)}`}
+                >
+                  {t("audit.open")}
+                </Link>
+              </>
+            ) : null}
           </p>
         </div>
 

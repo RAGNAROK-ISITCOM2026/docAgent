@@ -12,11 +12,9 @@ import type { Run } from "@/lib/contracts";
  *
  * **How the two branches are chosen, and why there is no third.**
  *
- *  - `runId === null`: no run is addressed in this URL, so the panel renders the graph as a map
- *    and says *no run in progress*. It does **not** go looking for "the latest run for this
- *    document": `Job` carries `run_id` but no `document_id` and `/jobs` takes no filter, so any
- *    such run would be a guess, and a guessed run presented as this document's state is worse
- *    than no run at all. The reader surface made the same decision for the same reason.
+ *  - `runId === null`: neither the URL nor `GET /jobs?document_id=` (resolved by the page, see
+ *    `lib/bff/runs.ts`) names a run, so the panel renders the graph as a map and says *no run in
+ *    progress*.
  *  - `runId !== null` and `run === null`: a run *is* named and `GET /runs/{run_id}` did not
  *    answer. The map still renders, with the failure stated. A live panel with no state in it
  *    would read as "nothing has happened yet", which is a claim about the run.

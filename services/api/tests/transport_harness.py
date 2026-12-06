@@ -343,3 +343,44 @@ def worker_headers(service: str = AGENT_SERVICE, **extra: str) -> dict[str, str]
 def run(coro: Any) -> Any:
     """`asyncio.run` under the suite's own name, so seeding helpers read like the tests do."""
     return asyncio.run(coro)
+
+
+def seed_approved_run(
+    app: FastAPI, run_id: str = "run-1", *, tenant_id: str = TENANT_A, decision: str = "approve"
+) -> None:
+    """A run one readable document backs, with a recorded review, for `POST /exports`.
+
+    The export gate refuses an unknown run (404), a run with no readable document (403) and an
+    unapproved one (409), so a test of what happens AFTER the gate has to clear all three.
+    """
+    from factories import make_record
+
+    from app.core.context import DEFAULT_CORPUS
+    from app.core.identity import INITIAL_ACL_VERSION
+    from app.jobs.schemas import Run, RunState
+    from app.realtime.authorization import RunAccess
+
+    repository = app.state.run_repository
+    repository.add(tenant_id, Run(run_id=run_id, state=RunState.COMPLETED, review_required=True))
+    repository._reviews[(tenant_id, run_id)] = decision
+    repository._reviewers[(tenant_id, run_id)] = "user-reviewer"
+
+    async def provide(context: Any, wanted: str) -> RunAccess | None:
+        held = await repository.get(filters={"tenant_id": str(context.tenant_id), "run_id": wanted})
+        if held is None:
+            return None
+        return RunAccess(
+            run_id=wanted,
+            tenant_id=str(context.tenant_id),
+            documents=(
+                make_record(
+                    resource_id=f"doc-of-{wanted}"[:64],
+                    corpus_id=DEFAULT_CORPUS,
+                    acl_version=INITIAL_ACL_VERSION,
+                ),
+            ),
+            review_required=True,
+            terminal=True,
+        )
+
+    app.state.run_access_provider = provide

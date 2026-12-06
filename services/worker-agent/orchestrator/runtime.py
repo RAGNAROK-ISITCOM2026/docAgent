@@ -6,9 +6,14 @@ process-scoped: the corpus policy (legal basis and purpose for this corpus) and 
 the run executes under. Building the ports once per process would mean one run's policy deciding
 another run's retrieval filter.
 
-Nothing here constructs a client. The embedder, the vector store, the Tool Broker and the
-Analyzer's extraction port all arrive already built; this module only decides, per run, which of
-them the graph may see.
+Nothing here constructs a client. The search backend, the Tool Broker and the Analyzer's
+extraction port arrive already built, or as per-run factories the entrypoint supplies; this module
+only decides, per run, which of them the graph may see.
+
+Two per-run factories exist because their adapters are run-scoped by nature: the lexical
+retriever reads only the blocks of the document the run names, and the extraction port carries
+the run's LLM target and its spend. A process-wide instance of either would let one run's budget
+or evidence leak into another's.
 """
 
 from __future__ import annotations
@@ -18,7 +23,13 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from docagent_shared.context import RequestContext
-from docagent_shared.ports import ClockPort, EmbeddingPort, LoggerPort, VectorStorePort
+from docagent_shared.ports import (
+    ClockPort,
+    EmbeddingPort,
+    LoggerPort,
+    PassageSearchPort,
+    VectorStorePort,
+)
 
 from .decision import PolicySnapshot
 from .nodes import Ports, default_ports
@@ -42,8 +53,11 @@ class RuntimeDependencies:
 
     logger: LoggerPort
     clock: ClockPort
-    embedder: EmbeddingPort
-    store: VectorStorePort
+    # Exactly one search backend: a vector index (embedder + store) or a per-run text search.
+    # `rag.retrieval.assert_one_backend` refuses any other combination at the first search.
+    embedder: EmbeddingPort | None = None
+    store: VectorStorePort | None = None
+    passages_factory: Callable[[RequestContext], PassageSearchPort] | None = None
     min_score: float = DEFAULT_MIN_SCORE
     max_evidence_chunks: int = DEFAULT_MAX_EVIDENCE_CHUNKS
     max_evidence_tokens: int = DEFAULT_MAX_EVIDENCE_TOKENS
@@ -55,6 +69,9 @@ class RuntimeDependencies:
     # `extract_claims` stays unbound and a plan selecting the step is refused with
     # `NodePortUnbound`. See `nodes.default_ports`.
     extractor: ExtractionPort | None = None
+    # Per run: returns the run's extraction port, None when the run has no LLM target, or raises
+    # `LlmProviderRefused` when it has one this worker cannot honour. Never a substitute.
+    extractor_factory: Callable[[RequestContext, RunInput], ExtractionPort | None] | None = None
 
 
 def corpus_policy_from(policy: PolicySnapshot) -> CorpusPolicy | None:
@@ -104,20 +121,24 @@ def build_ports(
     the command carries none — and None keeps `rag.filters`' refusal. So the fail-closed
     behaviour is unchanged, and a run that genuinely has grounds can now use them.
     """
-    del ctx  # the scope travels inside the state and is re-checked per port, not captured here
     if corpus_policy is None:
         corpus_policy = corpus_policy_from(run_input.policy)
+    passages = deps.passages_factory(ctx) if deps.passages_factory is not None else None
+    extractor = deps.extractor
+    if extractor is None and deps.extractor_factory is not None:
+        extractor = deps.extractor_factory(ctx, run_input)
     return default_ports(
         logger=deps.logger,
         clock=deps.clock,
         embedder=deps.embedder,
         store=deps.store,
+        passages=passages,
         min_score=deps.min_score,
         max_evidence_chunks=deps.max_evidence_chunks,
         max_evidence_tokens=deps.max_evidence_tokens,
         corpus_policy=corpus_policy,
         broker=deps.broker,
-        extractor=deps.extractor,
+        extractor=extractor,
         # The review floor travels into every agent invocation, so no agent can report a clean
         # outcome for a run whose policy already imposes review.
         policy_requires_review=run_input.policy.review_required,

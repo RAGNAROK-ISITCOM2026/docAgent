@@ -742,7 +742,9 @@ def test_no_phantom_store_is_declared_today() -> None:
     # The counts the three vocabularies settle on after the removal.
     # 20 since `0018_run_outputs`: report_versions, findings and run_analyses each became a
     # policy unit of their own when the tables they name were created.
-    assert len(ALL_STORES) == 20
+    # 21 since `0022_export_artifacts`: rendered exports moved into PostgreSQL, where an erasure
+    # can be proven.
+    assert len(ALL_STORES) == 21
 
 
 def test_is_provisioned_fails_closed_on_an_unknown_store() -> None:

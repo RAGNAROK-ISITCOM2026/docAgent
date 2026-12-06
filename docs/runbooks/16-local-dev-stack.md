@@ -103,8 +103,9 @@ a container it did not create.
    `apps/edge-auth/caddy/Caddyfile` routes only `/auth/*` to it — that combination serves a
    blank login page. `apps/edge-auth/caddy-dev/Caddyfile` shows the working routing; the VPS
    edge needs the same correction before first deploy.
-5. **No Anthropic key.** `ANTHROPIC_API_KEY` is empty in `api.env` and `worker-agent.env`; the
-   model is pinned to `claude-sonnet-5`. Only agent runs need it.
+5. **No Anthropic key.** `ANTHROPIC_API_KEY` belongs in `worker-agent.env` only (the api holds
+   just its name, `LLM_PLATFORM_KEY_REF`); the catalogue model is `claude-sonnet-5-5`. Without it
+   agent runs still complete, deterministically, and say why (`llm_refusal_code`).
 
 ## Browser testing
 

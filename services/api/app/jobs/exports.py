@@ -35,7 +35,7 @@ from fastapi.responses import StreamingResponse
 from ..core.deps import ContextDep, get_adapter, get_document_repository, get_rights_repository
 from ..core.logging import StructuredLogger
 from ..documents.service import assert_sources_readable
-from ..errors import Conflict, NotFound
+from ..errors import Conflict, ExportPending, ExportRenderFailed, NotFound
 from ..policy import Action, require_permission, require_scoped
 
 router = APIRouter(tags=["exports"])
@@ -178,10 +178,67 @@ async def read_export_manifest(
         rights_repository=rights,
         stage="manifest",
     )
-    for forbidden in _CAPABILITY_FIELDS:
-        manifest.pop(forbidden, None)
     _log.info("export.manifest_read", export_id=export_id, run_id=str(manifest.get("run_id", "")))
-    return manifest
+    return project_manifest(manifest, export_id=export_id, user_id=context.user_id)
+
+
+# Copied as stored: identifiers, counts and the review/validation proofs.
+_PROJECTED_FIELDS: tuple[str, ...] = (
+    "manifest_id",
+    "tenant_id",
+    "run_id",
+    "contract_version",
+    "format",
+    "locale",
+    "include_citations",
+    "section_count",
+    "citation_count",
+    "unsupported_section_ids",
+    "validation",
+    "review",
+    "exported_at",
+    "expires_at",
+)
+
+
+def project_manifest(stored: Mapping[str, Any], *, export_id: str, user_id: str) -> dict[str, Any]:
+    """The worker's audit record, projected to `schemas/export-manifest.json`.
+
+    The stored manifest carries `requested_by_id` (which can be an email), `requested_by_roles`,
+    `correlation_id` and the full citation list: audit facts the browser has no use for, so they
+    are dropped here rather than filtered by the client. `download` names the export and the
+    caller it is served to; each download is re-authorised per request, so it carries no URL and
+    no token (`_CAPABILITY_FIELDS` can never appear).
+    """
+    out = {field: stored[field] for field in _PROJECTED_FIELDS if stored.get(field) is not None}
+    primary = _primary(stored)
+    out["artifact_ref"] = str(primary.get("path") or stored.get("manifest_of") or export_id)
+    out["content_hash"] = primary.get("content_hash")
+    out["byte_size"] = int(primary.get("byte_size") or 0)
+    # `sources` in the contract is provenance (page and block), which the stored manifest keeps
+    # in `citations`; its own `sources` are document versions only. Deduplicated, capped at the
+    # contract's 500.
+    seen: dict[tuple[Any, ...], dict[str, Any]] = {}
+    for citation in stored.get("citations") or ():
+        if not isinstance(citation, Mapping):
+            continue
+        source = {
+            key: citation.get(key)
+            for key in ("document_id", "version_id", "source_hash", "page_number", "block_id")
+        }
+        seen.setdefault(tuple(source.values()), source)
+    out["sources"] = list(seen.values())[:500]
+    download: dict[str, Any] = {
+        "reference": export_id,
+        "bound_user_id": user_id[:64],
+        "revoked": False,
+    }
+    if stored.get("expires_at") is not None:
+        download["expires_at"] = stored["expires_at"]
+    out["download"] = download
+    for forbidden in _CAPABILITY_FIELDS:
+        out.pop(forbidden, None)
+    return out
 
 
 async def _refuse_absent(
@@ -200,8 +257,9 @@ async def _refuse_absent(
     scoped = require_scoped(filters, context=context)
     state = await store.status_of(filters=scoped)
     if state in {"pending", "queued", "running"}:
-        # The job exists and the render has not finished. Retryable, so not a 404.
-        raise Conflict(
+        # The job exists and the render has not finished. Retryable, so not a 404: the browser
+        # polls on exactly this (409 with `retryable: true`).
+        raise ExportPending(
             "the export is still rendering", export_id=export_id, reason_code="export_pending"
         )
     if state == "renderer_unavailable":
@@ -216,7 +274,9 @@ async def _refuse_absent(
             kind="docx",
         )
     if state == "failed":
-        raise Conflict("the export failed", export_id=export_id, reason_code="export_failed")
+        raise ExportRenderFailed(
+            "the export failed", export_id=export_id, reason_code="export_failed"
+        )
     raise NotFound("export not found", export_id=export_id)
 
 
@@ -262,4 +322,4 @@ def _sources_of(manifest: Mapping[str, Any]) -> Sequence[Mapping[str, Any]]:
     return kept
 
 
-__all__ = ["MEDIA_TYPES", "ArtifactStore", "ExportArtifact", "router"]
+__all__ = ["MEDIA_TYPES", "ArtifactStore", "ExportArtifact", "project_manifest", "router"]

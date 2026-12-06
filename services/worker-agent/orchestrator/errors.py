@@ -95,3 +95,36 @@ class WorkerConfigError(DocAgentError):
     """The consumer configuration is refused at startup. A bad budget is never a warning."""
 
     code: ClassVar[str] = "worker_config_invalid"
+
+
+class LlmProviderRefused(DocAgentError):
+    """The provider refused the call (auth, bad request, safety refusal) or no key is usable.
+
+    Terminal: a replay sends the same request and pays again for the same refusal.
+    """
+
+    code: ClassVar[str] = "llm_provider_refused"
+
+
+class LlmProviderUnavailable(DocAgentError):
+    """Timeout, connection failure, 429 or 5xx. Transient, bounded by the node and run retries."""
+
+    code: ClassVar[str] = "llm_provider_unavailable"
+
+
+class LlmBudgetExceeded(DocAgentError):
+    """The per-run call, token or cost budget would be exceeded. Terminal: never retried."""
+
+    code: ClassVar[str] = "llm_budget_exceeded"
+
+
+class LlmOutputTruncated(DocAgentError):
+    """The answer hit `max_tokens`, so the structured output is incomplete. Terminal."""
+
+    code: ClassVar[str] = "llm_output_truncated"
+
+
+class RunOutputRejected(DocAgentError):
+    """The API refused the run's outputs (422): a contract or provenance defect. Terminal."""
+
+    code: ClassVar[str] = "run_output_rejected"

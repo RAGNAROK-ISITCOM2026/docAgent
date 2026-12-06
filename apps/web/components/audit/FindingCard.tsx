@@ -3,7 +3,11 @@ import { SeverityBadge, StatusBadge } from "@/components/audit/Severity";
 import { formatDateTime } from "@/lib/format";
 import type { Translate } from "@/lib/i18n/client";
 import type { Direction, Locale } from "@/lib/i18n/config";
-import { CLAIM_SUPPORT_VALUES, type AuditorOutput, type Finding } from "@/lib/contracts";
+import {
+  CLAIM_SUPPORT_VALUES,
+  type Finding,
+  type FindingCounts,
+} from "@/lib/contracts";
 
 /**
  * One finding, with its evidence.
@@ -178,36 +182,29 @@ export function FindingCard({
 }
 
 /**
- * The audit's own account of itself.
+ * The counters `GET /runs/{run_id}/findings` returns (`FindingPage.counts`,
+ * `services/api/app/jobs/schemas.py`).
  *
- * This is the panel that makes the surface honest. `findings: []` with `checks_run: 0` is **not
- * a clean audit** — it is an audit that did not happen, and the schema requires both counters
- * precisely so a reader can tell those apart. A page that rendered an empty list as "no problems
- * found" would turn a non-event into a clean bill of health.
- *
- * `checks_skipped` is disclosed for the same reason: a skipped check is never counted as passed.
+ * The endpoint reports what was RECORDED for the run, not which checks ran, so an empty list is
+ * worded as "nothing recorded" and never as a clean audit. Open and closed are shown side by side
+ * because a closed finding needs a review record, and a reader should see how many still wait.
  */
 export function AuditSummary({
-  summary,
+  counts,
   requiresHumanReview,
-  findingCount,
   t,
 }: {
-  summary: AuditorOutput["summary"] | undefined;
+  // Every counter present: the page fills absent ones with 0 after its shape check.
+  counts: Required<FindingCounts>;
   requiresHumanReview: boolean;
-  findingCount: number;
   t: Translate;
 }) {
-  const checksRun = typeof summary?.checks_run === "number" ? summary.checks_run : 0;
-  const skipped = typeof summary?.checks_skipped === "number" ? summary.checks_skipped : 0;
-  const didNotRun = checksRun === 0;
-
-  const counts: readonly (readonly [string, number | undefined])[] = [
-    ["critical", summary?.critical],
-    ["high", summary?.high],
-    ["medium", summary?.medium],
-    ["low", summary?.low],
-    ["info", summary?.info],
+  const severities: readonly (readonly [string, number])[] = [
+    ["critical", counts.critical],
+    ["high", counts.high],
+    ["medium", counts.medium],
+    ["low", counts.low],
+    ["info", counts.info],
   ];
 
   return (
@@ -216,46 +213,31 @@ export function AuditSummary({
         <h2 id="audit-summary-title">{t("audit.summary.title")}</h2>
       </div>
 
-      {didNotRun ? (
-        // The whole reason this surface consumes `AuditorOutput` and not a bare `Finding[]`.
-        <p className="blocked">{t("audit.summary.didNotRun")}</p>
-      ) : null}
-
       <dl className="audit-counters">
         <div>
-          <dt>{t("audit.summary.checksRun")}</dt>
-          <dd>{String(checksRun)}</dd>
-        </div>
-        <div>
-          <dt>{t("audit.summary.checksSkipped")}</dt>
-          <dd>{String(skipped)}</dd>
-        </div>
-        <div>
           <dt>{t("audit.summary.findings")}</dt>
-          <dd>{String(findingCount)}</dd>
+          <dd>{String(counts.total)}</dd>
         </div>
-        {typeof summary?.claims_without_support === "number" ? (
-          <div>
-            <dt>{t("audit.summary.claimsWithoutSupport")}</dt>
-            <dd>{String(summary.claims_without_support)}</dd>
-          </div>
-        ) : null}
+        <div>
+          <dt>{t("audit.summary.open")}</dt>
+          <dd>{String(counts.open)}</dd>
+        </div>
+        <div>
+          <dt>{t("audit.summary.closed")}</dt>
+          <dd>{String(counts.closed)}</dd>
+        </div>
       </dl>
 
-      {counts.some(([, value]) => typeof value === "number") ? (
+      {counts.total > 0 ? (
         <dl className="audit-counters audit-counters--severity">
-          {counts.map(([level, value]) =>
-            typeof value === "number" ? (
-              <div key={level} data-severity={level}>
-                <dt>{t(`audit.severity.${level}`)}</dt>
-                <dd>{String(value)}</dd>
-              </div>
-            ) : null,
-          )}
+          {severities.map(([level, value]) => (
+            <div key={level} data-severity={level}>
+              <dt>{t(`audit.severity.${level}`)}</dt>
+              <dd>{String(value)}</dd>
+            </div>
+          ))}
         </dl>
       ) : null}
-
-      {skipped > 0 ? <p className="note note--warn">{t("audit.summary.skippedNote")}</p> : null}
 
       {requiresHumanReview ? (
         <p className="note note--warn">{t("audit.summary.reviewRequired")}</p>

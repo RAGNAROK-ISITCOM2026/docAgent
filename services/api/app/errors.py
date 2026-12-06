@@ -56,6 +56,22 @@ class ReviewRequired(ApiError):
     http_status = 409
 
 
+class ExportPending(Conflict):
+    """The export is queued or rendering. Retryable: the browser polls until it settles."""
+
+    retryable = True
+
+
+class ExportRenderFailed(Conflict):
+    """The worker settled the export as failed. Not retryable: polling again changes nothing.
+
+    A `Conflict` (409) with its own stable code, so a client that stops on `render_failed` and
+    one that reads `reason_code=export_failed` both see the same answer."""
+
+    code = "render_failed"
+    http_status = 409
+
+
 class RunClaimHeld(Conflict):
     """A live lease on a run is held by another worker. **423, deliberately not 409.**
 
@@ -270,6 +286,8 @@ __all__ = [
     "DurationLimitExceeded",
     "EndpointRefused",
     "ErasureIncomplete",
+    "ExportPending",
+    "ExportRenderFailed",
     "InternalError",
     "NotFound",
     "PageLimitExceeded",

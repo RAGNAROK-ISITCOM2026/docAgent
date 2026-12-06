@@ -276,12 +276,13 @@ services:
       # web BFF. Empty (api.env.example's blank) refuses every forwarded identity, so a working
       # login would meet a 403 on every call.
       API_TRUSTED_PROXY_CIDRS: "172.28.0.241/32,172.28.0.242/32"
-      # /internal/v1 peers: the two workers. Must not overlap the asserters - settings.py refuses
-      # to start if it does - and it does not: .23x vs .24x.
-      API_INTERNAL_PEER_CIDRS: "172.28.0.231/32,172.28.0.232/32"
+      # /internal/v1 peers: the three workers. Must not overlap the asserters - settings.py
+      # refuses to start if it does - and it does not: .23x vs .24x.
+      API_INTERNAL_PEER_CIDRS: "172.28.0.231/32,172.28.0.232/32,172.28.0.233/32"
       # Bind callback authorization to each worker's identity as well as its pinned peer address.
       API_INTERNAL_OCR_SERVICE_IDS: worker-ocr
       API_INTERNAL_AGENT_SERVICE_IDS: worker-agent
+      API_INTERNAL_EXPORT_SERVICE_IDS: worker-export
       LLM_MODEL_CATALOGUE_PATH: /srv/llm/model-catalogue.json
     tmpfs:
       - /tmp:size=128m,mode=1777,noexec,nosuid,nodev
@@ -353,8 +354,8 @@ services:
     # (worker_ocr/runtime.py, engine.py), so the refusal that remains is configuration only:
     # runtime.build_runtime still exits 78 and names the variable when a required adapter
     # (storage, broker, callback, ANTIVIRUS_ENDPOINT) is absent. The deploy's health gate turns
-    # that into a failed deploy, not a silent restart loop. worker-agent stays behind the profile:
-    # its refusal is unconditional (see its own comment).
+    # that into a failed deploy, not a silent restart loop. worker-agent followed the same path
+    # (see its own comment).
     <<: *hardening
     image: docagent/worker-ocr:${GIT_SHA:-dev}
     build:
@@ -423,14 +424,13 @@ services:
   # Holds no general storage credential; tool calls go through the Tool Broker allowlist.
   # ---------------------------------------------------------------------------------------------
   worker-agent:
-    # Deliberately absent from the default `up` set. The consumer, AMQP adapter and internal API
-    # adapters exist, but entrypoint.build_dependencies() still refuses with
-    # `retrieval_stack_not_wired`: there is no real EmbeddingPort or VectorStorePort, and the RAG
-    # indexing path is not implemented. Starting this service would only create an EX_CONFIG
-    # restart loop; never replace the missing adapters with a fake embedder or empty store.
-    # CI verifies this gate. Remove the profile only after the retrieval/indexing path has real
-    # adapters and an end-to-end acceptance test.
-    profiles: ["workers"]
+    # In the default `up` set (2026-12-05). It was behind `profiles: ["workers"]` because
+    # entrypoint.build_dependencies() refused with `retrieval_stack_not_wired`. Retrieval is now
+    # in-document lexical (BM25 over the run's own document blocks, read as the run's caller via
+    # GET /internal/v1/runs/{id}/evidence-blocks), so no embedder or vector store is needed and
+    # none is faked. The refusals that remain are configuration only and exit 78 naming the
+    # variable (broker, internal API, LLM_PLATFORM_KEY_* misconfigured). Without
+    # LLM_PLATFORM_KEY_ENABLED the worker still runs, deterministically, with no LLM call.
     <<: *hardening
     image: docagent/worker-agent:${GIT_SHA:-dev}
     build:
@@ -465,12 +465,14 @@ services:
       - /tmp:size=32m,mode=1777,noexec,nosuid,nodev
       # Same as worker-ocr above; this unit runs as 10004.
       - /scratch:size=32m,mode=0770,uid=10004,gid=10004,noexec,nosuid,nodev
-    mem_limit: 768m
+    # 768m / 0.75 / 256 is the worker-agent UNIT's row in infra/capacity/budget.md; worker-export
+    # below takes 192m / 0.25 / 64 of it, so the two never sum past the row.
+    mem_limit: 576m
     mem_reservation: 256m
-    memswap_limit: 768m
-    cpus: 0.75
+    memswap_limit: 576m
+    cpus: 0.5
     cpu_shares: 512
-    pids_limit: 256
+    pids_limit: 192
     oom_score_adj: 300
     stop_grace_period: 60s
     healthcheck:
@@ -484,6 +486,59 @@ services:
       docagent-internal:
         ipv4_address: 172.28.0.231 # an /internal/v1 peer (API_INTERNAL_PEER_CIDRS)
       docagent-egress:
+    depends_on:
+      api: { condition: service_healthy }
+
+  # ---------------------------------------------------------------------------------------------
+  # worker-export — renders an approved report to PDF/DOCX/JSON. Same image as worker-agent, its
+  # own container so the renderer holds none of the agent's secrets: no LLM key, no database
+  # grant, no storage credential, no egress. It reads the result and stores the artefact only
+  # through the API's /internal/v1/exports routes, as service id `worker-export`.
+  # ---------------------------------------------------------------------------------------------
+  worker-export:
+    <<: *hardening
+    image: docagent/worker-agent:${GIT_SHA:-dev}
+    command: ["docagent-export-worker"]
+    user: "10004:10004"
+    # Shared for RABBITMQ_URL only; there is no per-queue broker identity yet
+    # (scripts/broker-topology.sh grants none). Everything else secret is blanked below, because
+    # `environment` overrides `env_file`: a key this container never needs is a key it cannot leak.
+    env_file: ["../env/worker-agent.env"]
+    environment:
+      ANTHROPIC_API_KEY: ""
+      LLM_PLATFORM_KEY_ENABLED: "false"
+      DATABASE_URL: ""
+      S3_ACCESS_KEY_ID: ""
+      S3_SECRET_ACCESS_KEY: ""
+      GITHUB_DOCS_TOKEN: ""
+      WORKER_HEARTBEAT_PATH: /scratch/healthz
+      INTERNAL_API_URL: http://api:8000
+      INTERNAL_API_SERVICE_ID: worker-export
+      # jobs/routing.py:ROUTES publishes exports with routing key "export.render", and
+      # scripts/broker-topology.sh binds a queue of that name.
+      EXPORT_JOBS_QUEUE: export.render
+    tmpfs:
+      - /tmp:size=16m,mode=1777,noexec,nosuid,nodev
+      - /scratch:size=16m,mode=0770,uid=10004,gid=10004,noexec,nosuid,nodev
+    # Its share of the worker-agent unit's row (infra/capacity/budget.md), not an addition to it.
+    mem_limit: 192m
+    mem_reservation: 96m
+    memswap_limit: 192m
+    cpus: 0.25
+    cpu_shares: 128 # a batch render never competes with the request path
+    pids_limit: 64
+    oom_score_adj: 500 # killed after worker-ocr, before worker-agent
+    stop_grace_period: 30s # SIGTERM finishes the export in flight (export/entrypoint.py)
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /scratch/healthz && test $$(( $$(date +%s) - $$(stat -c %Y /scratch/healthz) )) -lt $${WORKER_HEARTBEAT_MAX_AGE_SECONDS:-120}"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    # Internal network only: docagent-internal has no default route, so no egress by construction.
+    networks:
+      docagent-internal:
+        ipv4_address: 172.28.0.233 # an /internal/v1 peer (API_INTERNAL_PEER_CIDRS)
     depends_on:
       api: { condition: service_healthy }
 

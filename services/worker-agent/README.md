@@ -85,14 +85,16 @@ Entry points, by owner module (the contract nine modules import):
 | `agents.structurer` | `analyse_subject()`, `select_structure()`, `adapt_to_evidence()`, `resolve_template()`, `get_template()`, `TEMPLATE_REGISTRY`, `lexicons.resolve_query_terms()` |
 | `export` | `render_report()`, `collect_citations()` |
 
-The P1 run plane now has a console entry point, an AMQP consumer, and internal API adapters for
-reading commands, claiming runs and reporting outcomes. Those pieces are unit-tested; they do not
-make the worker deployable yet. `orchestrator.entrypoint.build_dependencies()` still refuses with
-`retrieval_stack_not_wired` because the real `EmbeddingPort` and `VectorStorePort` adapters are
-missing. The RAG indexing path is also unimplemented, so there is no honest evidence store for a
-run to search. Compose therefore keeps `worker-agent` behind the `workers` profile, and CI guards
-that choice. Do not start it manually: it exits with `EX_CONFIG` (78) rather than pretending to
-process a job.
+The P1 run plane has a console entry point, an AMQP consumer, and internal API adapters for
+reading commands, claiming runs, reading evidence blocks, publishing outputs and reporting
+outcomes. Retrieval is **in-document lexical** (`orchestrator/adapters/lexical_retriever.py`,
+BM25 over `GET /internal/v1/runs/{id}/evidence-blocks`) behind the same `rag.retrieval.retrieve`
+gate as the dense path; exactly one backend is wired (`rag.retrieval.assert_one_backend`). Claim
+extraction uses Claude (`orchestrator/adapters/anthropic_extractor.py`) only when the API sends an
+LLM target for the run and `LLM_PLATFORM_KEY_ENABLED` is set here; otherwise the run is
+deterministic. Outputs go to `PUT /internal/v1/runs/{id}/outputs` before the ledger settles, and
+every run settles `awaiting_review`. The worker is in the default Compose set; the
+`retrieval_stack_not_wired` refusal is gone. Dense retrieval (Embedding/VectorStore) remains P2.
 
 ## 3. Interfaces & contracts
 

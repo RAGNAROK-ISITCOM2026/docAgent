@@ -24,12 +24,14 @@ langgraph = ["langgraph>=0.2"]
 # every import of these inside `adapters/` is function-scoped, the same idiom the API uses. The
 # runtime image must install this extra (`uv sync --extra runtime`); a worker built without it
 # exits EX_CONFIG at startup instead of consuming nothing.
-runtime = ["aio-pika>=9.4", "httpx>=0.27"]
+runtime = ["aio-pika>=9.4", "httpx>=0.27", "anthropic==2.17.0"]
 dev = ["pytest>=8.0"]
 
 [project.scripts]
 # Entry point the worker-agent/worker-ocr Dockerfiles invoke as CMD.
 docagent-worker-agent = "orchestrator.entrypoint:main"
+# The export consumer: same image, its own container (`worker-export` in compose).
+docagent-export-worker = "export.entrypoint:main"
 
 # uv strips this group with `uv sync --no-dev`, which is what the runtime image does.
 [dependency-groups]

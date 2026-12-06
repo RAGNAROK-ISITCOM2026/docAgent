@@ -139,6 +139,7 @@ describe("the viewer sent to the browser", () => {
       run: false,
       review: false,
       export: false,
+      patch: false,
       admin: false,
     });
     expect(viewerFor("editor").viewer.can.upload).toBe(true);
@@ -148,6 +149,11 @@ describe("the viewer sent to the browser", () => {
     // decide which legal basis governs the corpus it uploads into.
     expect(viewerFor("editor").viewer.can.admin).toBe(false);
     expect(viewerFor("tenant_admin").viewer.can.admin).toBe(true);
+    // Report decisions: the three roles `jobs/patches.py` lets decide, and no other.
+    expect(viewerFor("editor").viewer.can.patch).toBe(true);
+    expect(viewerFor("reviewer").viewer.can.patch).toBe(true);
+    expect(viewerFor("tenant_admin").viewer.can.patch).toBe(true);
+    expect(viewerFor("auditor").viewer.can.patch).toBe(false);
   });
 
   test("platform_admin gets no tenant content affordance by default", () => {
@@ -157,6 +163,7 @@ describe("the viewer sent to the browser", () => {
       run: false,
       review: false,
       export: false,
+      patch: false,
       // Not even configuration. The API agrees: `/admin/corpora` and `/admin/providers` both
       // require `tenant_admin`, so offering the surface here would offer a refusal.
       admin: false,

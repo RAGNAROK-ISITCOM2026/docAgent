@@ -130,6 +130,16 @@ documents.
 - [`../../evaluation/harness/agent_quality/README.md`](../../evaluation/harness/agent_quality/README.md)
   — route and tool-call accuracy (spec 13).
 
+
+## Addendum 2026-12-05 — LLM availability as an input
+
+`PolicySnapshot.llm_extraction_enabled` is set by the worker from whether an extraction port is
+wired for the run (never from the stored command). True upgrades `subject_report` to
+`cited_analysis`; false downgrades claim-grounded workflows to `subject_report`; None keeps the
+original rule table. The API stores a baseline plan (`subject_report`, review required,
+`plan.rationale.api_baseline`), and `reconcile_plan` still only tightens: the review floor is
+never lowered, so every run settles `awaiting_review`.
+
 ## Related
 
 - [`0013-mandatory-human-review.md`](0013-mandatory-human-review.md) — the review the planner may

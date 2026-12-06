@@ -71,6 +71,9 @@ class RecordingAlembicOp(RecordingOp):
     def drop_column(self, *args: object, **kwargs: object) -> None:
         pass
 
+    def alter_column(self, *args: object, **kwargs: object) -> None:
+        pass
+
 
 def load_migration(path: Path):  # type: ignore[no-untyped-def]
     """Import a revision module the way Alembic does: by path, with `migrations/` importable."""
@@ -680,3 +683,34 @@ def test_a_readable_document_must_have_passed_its_scan(version_files, monkeypatc
         assert "documents_erased_is_consistent" in src
         return
     raise AssertionError("0002_documents not found")
+
+
+def test_0022_rolls_back_everything_it_creates(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The rollback plan says `downgrade` drops the table; the erasure key's index goes with it."""
+    module, recorder, rls_enabled, _, grants = run_upgrade(
+        VERSIONS / "0022_export_artifacts.py", monkeypatch
+    )
+    assert recorder.tables_created == ["export_artifacts"]
+    assert rls_enabled == ["export_artifacts"]
+    # The subject-erasure key is indexed: a subject erasure deletes by it across the tenant.
+    assert "export_artifacts_requester_idx" in recorder.indexes
+    # API only: the export worker reaches the table through /internal/v1/exports.
+    assert [(table, privileges) for table, _, privileges in grants] == [
+        ("export_artifacts", "SELECT, INSERT, UPDATE, DELETE")
+    ]
+
+    module.downgrade()
+
+    assert recorder.tables_dropped == ["export_artifacts"]
+
+
+def test_every_revision_downgrades_after_upgrading(version_files, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """Every rollback plan is executable code, not prose: `downgrade()` runs to completion.
+
+    Recorded, not executed, so this proves the downgrade reaches only DDL entry points and helpers
+    that exist; the data guards inside it (`RAISE EXCEPTION` blocks) are proven against a real
+    database by `scripts/migrate-check.sh`.
+    """
+    for path in version_files:
+        module, *_ = run_upgrade(path, monkeypatch)
+        module.downgrade()

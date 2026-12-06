@@ -154,6 +154,8 @@ def test_log_fields_are_exactly_the_published_projection(run_input: RunInput) ->
         "rag_enabled",
         "sensitivity",
         "plan_step_count",
+        "llm_bound",
+        "llm_refusal_code",
     }
 
 
@@ -242,12 +244,14 @@ def test_the_public_surface_is_exactly_the_declared_one() -> None:
     # ImportError discovered at startup on the VPS.
     assert set(ports_module.__all__) == {
         "ConsumerPort",
+        "LlmTarget",
         "PortsFactory",
         "QueueMessage",
         "RunCallbackPort",
         "RunInput",
         "RunInputPort",
         "RunLedgerPort",
+        "RunOutputPort",
     }
     for name in ports_module.__all__:
         assert hasattr(ports_module, name)

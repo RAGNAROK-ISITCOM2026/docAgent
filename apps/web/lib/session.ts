@@ -97,6 +97,9 @@ export type Viewer = {
     readonly run: boolean;
     readonly review: boolean;
     readonly export: boolean;
+    /** Accept/reject report sections and restore a version: `POST /reports/{run_id}/patch`
+     *  and `/restore`, which `jobs/patches.py` grants to editor, reviewer and tenant_admin. */
+    readonly patch: boolean;
     /**
      * Tenant configuration: the corpus-to-document-type mapping and provider activation.
      * `tenant_admin` alone, with no `platform_admin` fallback — the API refuses that role
@@ -120,6 +123,7 @@ export function toViewer(session: Session): Viewer {
       run: has("editor") || has("tenant_admin"),
       review: has("reviewer"),
       export: has("reviewer") || has("tenant_admin"),
+      patch: has("editor") || has("reviewer") || has("tenant_admin"),
       admin: has("tenant_admin"),
     },
   };

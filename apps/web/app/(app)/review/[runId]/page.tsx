@@ -33,6 +33,10 @@ export default async function ReviewPage({
   const rawBaseline = query["baseline"];
   const baselineId =
     typeof rawBaseline === "string" && RUN_ID.test(rawBaseline) ? rawBaseline : null;
+  // `export` is the export job the form queued (it writes it into the URL), so a reload keeps
+  // following it. Validated the same way; the BFF re-validates it before any upstream call.
+  const rawExport = query["export"];
+  const exportId = typeof rawExport === "string" && RUN_ID.test(rawExport) ? rawExport : null;
 
   const [run, report, baseline] = await Promise.all([
     read<Run>(session, `/runs/${encodeURIComponent(runId)}`),
@@ -129,6 +133,7 @@ export default async function ReviewPage({
               runId={runId}
               locale={locale}
               canExport={viewer?.can.export === true}
+              initialExportId={exportId}
             />
           </>
         }

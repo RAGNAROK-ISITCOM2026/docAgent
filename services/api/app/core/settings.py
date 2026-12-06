@@ -44,6 +44,9 @@ class Settings:
     internal_peer_cidrs: tuple[str, ...] = ()
     internal_ocr_service_ids: tuple[str, ...] = ()
     internal_agent_service_ids: tuple[str, ...] = ()
+    # The export worker's identities, kept apart from the agent worker's: it may claim, read and
+    # settle exports, and nothing else on the internal surface.
+    internal_export_service_ids: tuple[str, ...] = ()
 
     # Antivirus. No host means no scanner, which means every upload stays quarantined — the
     # fail-closed default, chosen rather than inherited.
@@ -97,6 +100,14 @@ class Settings:
     llm_max_output_tokens: int = 2048
     llm_allow_private_endpoints: bool = False
     llm_platform_key_enabled: bool = False
+    # The NAME of the platform key's secret in the agent worker's environment. Never a value: the
+    # API holds no provider key and sends only this name in a run's LLM target.
+    llm_platform_key_ref: str = "ANTHROPIC_API_KEY"
+    # Which registry task class answers a document question, and the per-run ceilings the worker
+    # enforces before every call. Integer micro-USD: no float near a budget.
+    llm_analyzer_task_class: str = "fast"
+    llm_run_max_tokens: int = 200_000
+    llm_run_max_cost_micros: int = 2_000_000
 
     otlp_endpoint: str | None = None
     breakglass_max_ttl_seconds: int = 3600
@@ -115,6 +126,13 @@ class Settings:
             # No trusted network means no identity may be accepted at all: fail closed.
             raise ValidationFailed(
                 "no trusted proxy network configured", setting="API_TRUSTED_PROXY_CIDRS"
+            )
+        if self.llm_analyzer_task_class not in {"economy", "reasoning", "fast"}:
+            raise ValidationFailed("unknown analyzer task class", setting="LLM_ANALYZER_TASK_CLASS")
+        if self.llm_run_max_tokens < 1 or self.llm_run_max_cost_micros < 1:
+            # A zero ceiling would refuse every call; refusing at boot says why.
+            raise ValidationFailed(
+                "per-run LLM ceilings must be positive", setting="LLM_RUN_MAX_TOKENS"
             )
         if self.db_pool_size < 1 or self.db_pool_size > 16:
             raise ValidationFailed(
@@ -140,6 +158,15 @@ class Settings:
             )
         _assert_internal_network_is_separate(self.trusted_proxy_cidrs, self.internal_peer_cidrs)
         _assert_agent_services_can_hold_a_claim(self.internal_agent_service_ids)
+        _assert_agent_services_can_hold_a_claim(self.internal_export_service_ids)
+        if set(self.internal_export_service_ids) & set(
+            self.internal_agent_service_ids + self.internal_ocr_service_ids
+        ):
+            # One identity per surface: an id on two allowlists would let one worker act on both.
+            raise ValidationFailed(
+                "an export service id must not be on another internal allowlist",
+                setting="API_INTERNAL_EXPORT_SERVICE_IDS",
+            )
         if self.antivirus_timeout_seconds <= 0 or self.antivirus_timeout_seconds > 120:
             raise ValidationFailed(
                 "antivirus timeout must be in (0, 120]s", setting="AV_SCANNER_TIMEOUT_SECONDS"
@@ -185,6 +212,10 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
         llm_max_output_tokens=_int(source, "LLM_MAX_OUTPUT_TOKENS", 2048),
         llm_allow_private_endpoints=_bool(source, "LLM_ALLOW_PRIVATE_ENDPOINTS", False),
         llm_platform_key_enabled=_bool(source, "LLM_PLATFORM_KEY_ENABLED", False),
+        llm_platform_key_ref=source.get("LLM_PLATFORM_KEY_REF") or "ANTHROPIC_API_KEY",
+        llm_analyzer_task_class=source.get("LLM_ANALYZER_TASK_CLASS") or "fast",
+        llm_run_max_tokens=_int(source, "LLM_RUN_MAX_TOKENS", 200_000),
+        llm_run_max_cost_micros=_int(source, "LLM_RUN_MAX_COST_MICROS", 2_000_000),
         otlp_endpoint=source.get("API_OTLP_ENDPOINT") or None,
         breakglass_max_ttl_seconds=_int(source, "POLICY_BREAKGLASS_MAX_TTL", 3600),
         realtime_ping_interval_seconds=_int(source, "REALTIME_PING_INTERVAL", 20),
@@ -197,6 +228,7 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
         internal_peer_cidrs=_csv(source.get("API_INTERNAL_PEER_CIDRS", "")),
         internal_ocr_service_ids=_csv(source.get("API_INTERNAL_OCR_SERVICE_IDS", "")),
         internal_agent_service_ids=_csv(source.get("API_INTERNAL_AGENT_SERVICE_IDS", "")),
+        internal_export_service_ids=_csv(source.get("API_INTERNAL_EXPORT_SERVICE_IDS", "")),
         antivirus_host=source.get("AV_SCANNER_HOST") or None,
         antivirus_port=_int(source, "AV_SCANNER_PORT", 3310),
         antivirus_timeout_seconds=_float(source, "AV_SCANNER_TIMEOUT_SECONDS", 20.0),

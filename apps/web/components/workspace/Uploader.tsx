@@ -8,6 +8,8 @@ import type { Locale } from "@/lib/i18n/config";
 import { formatBytes } from "@/lib/format";
 import { SENSITIVITY_VALUES, type Sensitivity } from "@/lib/contracts";
 
+const DOCUMENT_ID = /^[A-Za-z0-9_.:-]{1,64}$/;
+
 type State =
   | { phase: "idle" }
   | { phase: "sending" }
@@ -83,6 +85,16 @@ export function Uploader({ locale, maxBytes }: { locale: Locale; maxBytes: numbe
     pendingKey.current = null;
     form.reset();
     setSensitivity("sensitive");
+    // Open the new document: scan and OCR progress is shown there (it refreshes itself while
+    // they run). The id is shape-checked so a response cannot steer the navigation elsewhere.
+    const documentId =
+      typeof body === "object" && body !== null && "document_id" in body
+        ? (body as { document_id: unknown }).document_id
+        : null;
+    if (typeof documentId === "string" && DOCUMENT_ID.test(documentId)) {
+      router.push(`/workspace/${encodeURIComponent(documentId)}`);
+      return;
+    }
     router.refresh();
   }
 

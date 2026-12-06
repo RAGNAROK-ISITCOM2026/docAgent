@@ -25,13 +25,15 @@ cache and the operator's SSH session — not "allocated but unused inside a cont
 | `web` | 768m | 64m | 0.75 | 1024 | 256 | 0 |
 | `api` | 1280m | 128m | 1.5 | **2048** | 512 | 0 |
 | `worker-ocr` | 1536m | 512m | 1.0 | 256 | 256 | 600 |
-| `worker-agent` | 768m | 64m | 0.75 | 512 | 256 | 300 |
+| `worker-agent` unit | **768m** | 96m | **0.75** | — | **256** | — |
+| ├ `worker-agent` | 576m | 64m | 0.5 | 512 | 192 | 300 |
+| └ `worker-export` | 192m | 32m | 0.25 | 128 | 64 | 500 |
 | `postgres` | 1024m | 80m | 0.75 | 1024 | 256 | 0 |
 | `redis` | 192m | 16m | 0.25 | 512 | 128 | 0 |
 | `rabbitmq` | 384m | 40m | 0.5 | 512 | 256 | 0 |
 | `versitygw` | 256m | 32m | 0.5 | 512 | 128 | 0 |
 | `alloy` | 192m | 80m | 0.25 | 128 | 128 | 800 |
-| **Total** | **6592m** | 1072m | **6.5** | — | — | — |
+| **Total** | **6592m** | 1104m | **6.5** | — | — | — |
 
 ```
 8192m host − 6592m committed = 1600m free   →  floor of 1024m satisfied, 576m of headroom
@@ -41,6 +43,16 @@ The `edge-auth` row is the capacity-contract allocation for the whole unit; its 
 (the proxy and `tinyauth`, a pinned upstream image) **subdivide** it rather than adding to it, so
 the total is unchanged. Verified against the merged compose output: the two `mem_limit` values sum
 to exactly 192 MiB, and the steady-state total to exactly 6592 MiB.
+
+The `worker-agent` row is subdivided the same way. `worker-export` (the same image, started as
+`docagent-export-worker`) takes 192m / 0.25 / 64 of it, so the renderer runs without the agent's
+LLM key, database grant or egress, and the total is unchanged. It was split out of the row
+rather than added to it because the CI runner already spends 512m of the 576m headroom
+(`scripts/runner/github-runner@.service`); a 192m addition would have broken the floor whenever a
+build ran. Both halves are allocations, not measurements: benchmark `worker-agent`'s peak RSS on a
+full LLM run and `worker-export`'s on the largest allowed report before trusting 576m and 192m.
+The two `mem_limit` values sum to 768 MiB by arithmetic; re-verify against the merged compose
+output on the next render.
 
 Transient, not in the total: `migrations` (one-shot, borrows the `api` row: 1280m / 1.0 — it
 completes before `api` starts, so it never coexists with it) and `obs-external-preflight`
@@ -58,14 +70,14 @@ the limit should produce a clean OOM kill with a log line, which the alert rules
 the *relative weight* under contention. Hard pinning every unit to its share would waste idle
 capacity on a mostly-asynchronous workload. Under full contention the weights resolve to roughly
 `api` 32% · `edge-auth` 16% · `web` 16% · `postgres` 16% · `worker-agent` 8% · `redis` 8% ·
-`rabbitmq` 8% · `versitygw` 8% · `worker-ocr` 4% · `alloy` 2% (normalized over whoever is
+`rabbitmq` 8% · `versitygw` 8% · `worker-ocr` 4% · `alloy` 2% · `worker-export` 2% (normalized over whoever is
 runnable). `api` carries twice any other unit's weight, and `worker-ocr` the lowest of the
 application units: **CPU priority to the API** is implemented by that ratio, not by a comment.
 
 ### Why `oom_score_adj` is set only upward
 
 Positive values need no privilege and are enough to express the kill order: if the host runs out
-of memory, `alloy` dies first, then `worker-ocr`, then `worker-agent`. `api`, `web`, `edge-auth`
+of memory, `alloy` dies first, then `worker-ocr`, then `worker-export`, then `worker-agent`. `api`, `web`, `edge-auth`
 and the four stores keep the default, so the kernel never chooses the source of truth or the
 request path as its victim while a batch worker is available.
 

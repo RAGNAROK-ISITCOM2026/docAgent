@@ -193,9 +193,15 @@ const DYNAMIC_KEYS: Record<string, readonly string[]> = {
     "formatting_defect", "other",
   ],
   "audit.detectedBy.": ["auditor", "verifier", "analyzer", "human", "rule"],
-  // `audit.unpublished.*`: the disclosure shown while the endpoint is absent from the contract.
-  // It must never degrade to `error.not_found`, which would read as "this run has no findings".
-  "audit.unpublished.": ["title", "body", "built"],
+  // `AuditSummary` counters, read from `FindingPage.counts`.
+  "audit.summary.": ["findings", "open", "closed"],
+  // `PatchWorkbench`: BLOCK_DECISION_VALUES and REPORT_VERSION_ORIGIN_VALUES, interpolated per
+  // section and per history row, plus the catalogue keys it sends as `reason_key`.
+  "editor.patch.state.": ["pending", "accepted", "rejected"],
+  "editor.origin.": ["generated", "patched", "restored"],
+  "editor.section.": ["accepted", "rejected"],
+  "editor.patch.reason.": ["saved"],
+  "editor.restore.reason.": ["requested"],
 
   // ---- Analysis Center. `Claim.support` is the load-bearing one: an inferred claim may never
   // be rendered as extracted, so all three words have to exist in all three locales.

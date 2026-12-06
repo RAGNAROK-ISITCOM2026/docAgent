@@ -55,12 +55,16 @@ from orchestrator.consumer import (
 from orchestrator.decision import CANONICAL_STEPS, PolicySnapshot, WorkflowName, WorkflowPlan
 from orchestrator.errors import (
     GraphEngineUnavailable,
+    LlmBudgetExceeded,
+    LlmOutputTruncated,
+    LlmProviderRefused,
     NodeFailed,
     PlanValidationError,
     RunAdmissionRejected,
     RunContractError,
     RunDeadlineExceeded,
     RunInputUnavailable,
+    RunOutputRejected,
     RunStepLimitExceeded,
     RunToolCallLimitExceeded,
     WorkerConfigError,
@@ -646,6 +650,10 @@ TERMINAL_CASES = [
     RunStepLimitExceeded,
     RunDeadlineExceeded,
     RunToolCallLimitExceeded,
+    LlmProviderRefused,
+    LlmBudgetExceeded,
+    LlmOutputTruncated,
+    RunOutputRejected,
 ]
 
 
@@ -1182,7 +1190,8 @@ def test_a_saturated_admission_gate_is_back_pressure_not_a_verdict(
         # Simulates a concurrent delivery arriving while this run holds the slot.
         return worker.execute(_job(identity={**IDENTITY, "run_id": "run-2"}))
 
-    nested_ports = replace(ports, retrieve=reentrant_retrieve)
+    # No extractor, so the Decision Maker keeps `subject_report`, whose `retrieve` is the hook.
+    nested_ports = replace(ports, retrieve=reentrant_retrieve, extract_claims=None)
     worker = AgentRunWorker(
         config,
         ports_factory=lambda ctx, run_input: nested_ports,

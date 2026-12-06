@@ -118,6 +118,18 @@ is unverifiable, and `claim.json` refuses it rather than leaving the check to a 
    pair; the schema set models retrieval as a service. The plan should be reconciled before two
    empty files are written to satisfy it.
 
+## 6a. In-document lexical backend (2026-12-05)
+
+`rag.retrieval.retrieve` accepts exactly one backend: `embedder` + `store` (dense) **or**
+`passages` (`docagent_shared.ports.PassageSearchPort`). The shipped `passages` backend is
+`worker-agent` `orchestrator/adapters/lexical_retriever.py`: BM25 over the blocks returned by
+`GET /internal/v1/runs/{id}/evidence-blocks` (shape in `services/api/app/internal_v1.py`). Each
+block becomes a `ScoredChunk` with chunk id `document_id:version_id:block_id`, the document's
+`source_hash` (`sha256:` form), page number and sensitivity, so the pack rules in sections 1–3
+apply unchanged. The adapter refuses filter keys it does not know, a run/tenant mismatch, an
+ACL-version or corpus drift, and a frozen or RAG-disabled document; nothing is embedded or
+stored, so section 4 adds no new store.
+
 ## 7. Related
 
 - [`agent-contracts.md`](agent-contracts.md) — which agent sees a passage and which sees only statistics

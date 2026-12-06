@@ -27,6 +27,7 @@ from transport_harness import (
     edge_headers,
     make_client,
     run,
+    seed_approved_run,
 )
 
 from app.jobs.idempotency import IdempotencyRecord, derive_key, request_hash
@@ -107,8 +108,9 @@ def test_a_retried_job_returns_the_first_job(client: TestClient) -> None:
     assert first.json()["run_id"] == second.json()["run_id"]
 
 
-def test_a_retried_export_does_not_queue_a_second_render(client: TestClient) -> None:
+def test_a_retried_export_does_not_queue_a_second_render(app: Any, client: TestClient) -> None:
     """Reported by teammate F: the header was a gate but was never recorded."""
+    seed_approved_run(app)
     headers = edge_headers(**{"Idempotency-Key": "retry-the-same-export"})
     body = {"run_id": "run-1", "format": "json"}
     first = client.post("/api/v1/exports", json=body, headers=headers)
@@ -155,8 +157,9 @@ def test_the_same_key_with_a_different_body_is_a_conflict(client: TestClient) ->
     assert second.json()["details"]["field"] == "Idempotency-Key"
 
 
-def test_the_same_key_on_two_routes_does_not_collide(client: TestClient) -> None:
+def test_the_same_key_on_two_routes_does_not_collide(app: Any, client: TestClient) -> None:
     """One route constant per route, so the derived keys differ."""
+    seed_approved_run(app)
     headers = edge_headers(**{"Idempotency-Key": "shared-across-routes"})
     job = client.post("/api/v1/jobs", json=AGENT_JOB, headers=headers)
     export = client.post(

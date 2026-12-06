@@ -108,25 +108,20 @@ API_ONLY: dict[str, str] = {
     "OcrResult": "/internal/v1 surface; not published in api-v1.yaml by design",
     "RunCallback": "/internal/v1 surface; not published in api-v1.yaml by design",
     "RunCommandEnvelope": "/internal/v1 surface; not published in api-v1.yaml by design",
+    "EvidenceBlock": "/internal/v1 surface (internal_runs.py); not published by design",
+    "EvidenceBlocks": "/internal/v1 surface (internal_runs.py); not published by design",
+    "RunOutputs": "/internal/v1 surface (internal_runs.py); validates Report/Analysis/Finding",
+    "OutputsAccepted": "/internal/v1 surface (internal_runs.py); not published by design",
+    "ClaimBody": "/internal/v1 surface (internal_exports.py); not published by design",
+    "ClaimAnswer": "/internal/v1 surface (internal_exports.py); not published by design",
+    "ArtifactBody": "/internal/v1 surface (internal_exports.py); not published by design",
+    "ArtifactAnswer": "/internal/v1 surface (internal_exports.py); not published by design",
+    "FinishBody": "/internal/v1 surface (internal_exports.py); not published by design",
+    "FinishAnswer": "/internal/v1 surface (internal_exports.py); not published by design",
     "RunLedgerFinish": "/internal/v1 surface; not published in api-v1.yaml by design",
-    # --- requested of the LEAD, not yet declared (handoff I1-1, I1-2) --------------------------
-    # The envelopes around `finding.json` and `claim.json`. Those two schemas EXIST and are
-    # generated, so `Finding` and `Claim` themselves are compared automatically and are
-    # deliberately absent from this list — only the wrappers the routes return have no
-    # counterpart yet. Each entry names the route that needs the declaration, so the reason is
-    # falsifiable: the moment the lead declares one,
-    # `test_no_api_only_model_has_quietly_gained_a_counterpart` turns red and the entry has to
-    # go. That is the same guard that evicted `Governance` and `Verification`.
-    "FindingPage": "GET /runs/{run_id}/findings envelope; declaration requested of the LEAD",
-    "FindingCounts": "GET /runs/{run_id}/findings counters; declaration requested of the LEAD",
-    # The report patch surface. Sent to the lead as a shape before being built, per the brief.
-    "ReportPatchRequest": "POST /reports/{run_id}/patch body; declaration requested of the LEAD",
-    "BlockPatch": "one accept/reject decision; declaration requested of the LEAD",
-    "ReportRestoreRequest": "POST /reports/{run_id}/restore body; requested of the LEAD",
-    "ReportVersion": "an immutable report version; declaration requested of the LEAD",
-    "BlockDecisionState": "the decision standing against one section; requested of the LEAD",
-    "ReportVersionSummary": "a version with no bodies, for the history list; requested of LEAD",
-    "ReportHistory": "GET /reports/{run_id}/versions envelope; requested of the LEAD",
+    # The findings envelope and the report patch surface were declared in api-v1.yaml 1.4.0
+    # (review note docs/contracts/review-notes/0004-report-editor-and-findings.md) and are now
+    # compared like every other model.
 }
 
 

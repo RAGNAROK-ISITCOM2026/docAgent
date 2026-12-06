@@ -8,8 +8,9 @@ import { i18n } from "@/lib/i18n";
 import { directionOf } from "@/lib/i18n/config";
 import {
   FINDING_SEVERITY_VALUES,
-  type AuditorOutput,
   type Finding,
+  type FindingCounts,
+  type FindingPage,
   type Run,
 } from "@/lib/contracts";
 
@@ -21,12 +22,10 @@ import {
  * something a run did, and the same document audited twice has two results that must not be
  * merged into one verdict.
  *
- * **The endpoint is not in `api-v1.yaml` yet.** I1 is building `GET /runs/{run_id}/findings`, and
- * `schemas/finding.json` + `agents/auditor.out.json` are already published, so this surface is
- * built against the contract shape rather than waiting — and it is explicit about the state it is
- * in. A 404 renders a *named* disclosure saying the endpoint is unpublished, deliberately not the
- * generic `error.not_found`: "no such endpoint" and "this run has no findings" are different
- * facts, and a surface that conflated them would report a clean audit where there was none.
+ * Reads `GET /runs/{run_id}/findings`, served by `services/api/app/jobs/findings.py` as
+ * `FindingPage { run_id, items, counts, requires_human_review }` (api-v1.yaml 1.4.0). The payload is
+ * still shape-checked item by item: the types say what should arrive, the checks decide what
+ * renders. A 404 is the API's ordinary not-found (unknown or unreadable run).
  *
  * Nothing here closes, acknowledges or dismisses a finding. The schema requires a
  * `review_record_id` to leave the open states — "an agent never closes its own finding" — and no
@@ -37,6 +36,19 @@ export const dynamic = "force-dynamic";
 
 /** Opaque run id, per ADR 0019: validated for shape and length, nothing parsed out of it. */
 const RUN_ID = /^[A-Za-z0-9_.:-]{1,64}$/;
+
+const COUNT_KEYS = ["total", "open", "closed", "info", "low", "medium", "high", "critical"] as const;
+
+/** Counters are rendered as numbers, so anything that is not a non-negative integer reads 0. */
+function toCounts(value: unknown): Required<FindingCounts> {
+  const source = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+  const out = {} as Record<(typeof COUNT_KEYS)[number], number>;
+  for (const key of COUNT_KEYS) {
+    const raw = source[key];
+    out[key] = typeof raw === "number" && Number.isInteger(raw) && raw >= 0 ? raw : 0;
+  }
+  return out;
+}
 
 /**
  * Shape check at the trust boundary. The producing route is still in flight upstream, so a
@@ -84,7 +96,7 @@ export default async function AuditPage({
 
   const [run, audit] = await Promise.all([
     read<Run>(session, `/runs/${encodeURIComponent(runId)}`),
-    read<AuditorOutput>(session, `/runs/${encodeURIComponent(runId)}/findings`),
+    read<FindingPage>(session, `/runs/${encodeURIComponent(runId)}/findings`),
   ]);
 
   const head = (
@@ -110,28 +122,17 @@ export default async function AuditPage({
   );
 
   if (!audit.ok) {
-    // A 404 here means the path does not exist upstream — the run itself read fine above — so it
-    // is named as that rather than as "nothing found". See the docblock.
-    const unpublished = audit.error.status === 404;
+    if (audit.error.status === 404 && !run.ok) notFound();
     return (
       <div className="stack">
         {head}
-        {unpublished ? (
-          <div className="gap stack-tight">
-            <div className="section-head">
-              <h3>{t("audit.unpublished.title")}</h3>
-            </div>
-            <p>{t("audit.unpublished.body")}</p>
-            <p className="muted">{t("audit.unpublished.built")}</p>
-          </div>
-        ) : (
-          <ErrorPanel error={audit.error} t={t} />
-        )}
+        <ErrorPanel error={audit.error} t={t} />
       </div>
     );
   }
 
-  const raw = Array.isArray(audit.data?.findings) ? audit.data.findings : [];
+  const raw: unknown[] = Array.isArray(audit.data?.items) ? audit.data.items : [];
+  const counts = toCounts(audit.data?.counts);
   const findings = raw.filter(isFinding);
   const malformed = raw.length - findings.length;
 
@@ -155,9 +156,8 @@ export default async function AuditPage({
       {head}
 
       <AuditSummary
-        summary={audit.data?.summary}
+        counts={counts}
         requiresHumanReview={audit.data?.requires_human_review === true}
-        findingCount={findings.length}
         t={t}
       />
 
@@ -203,16 +203,9 @@ export default async function AuditPage({
         </div>
 
         {findings.length === 0 ? (
-          // Worded from the counters, never as "no problems found": `AuditSummary` has already
-          // said whether any check ran, and this echoes that rather than overriding it.
-          <EmptyPanel
-            title={t("audit.findings.none.title")}
-            body={
-              audit.data?.summary?.checks_run === 0
-                ? t("audit.findings.none.didNotRun")
-                : t("audit.findings.none.body")
-            }
-          />
+          // "Nothing recorded", never "no problems found": the endpoint reports what the run
+          // stored, not a verdict on the document.
+          <EmptyPanel title={t("audit.findings.none.title")} body={t("audit.findings.none.body")} />
         ) : ordered.length === 0 ? (
           <EmptyPanel
             title={t("audit.findings.filtered.title")}
