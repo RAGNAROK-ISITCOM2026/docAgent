@@ -162,6 +162,97 @@ def test_amqp_publisher_declares_every_durable_route(monkeypatch: pytest.MonkeyP
     assert channel.closed
 
 
+def test_a_queue_that_predates_the_dead_letter_arguments_is_adopted_not_fatal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The outage this pins: every unit healthy except the api, and the cause was a queue.
+
+    RabbitMQ answers a re-declaration carrying different `x-*` arguments with
+    `PRECONDITION_FAILED - inequivalent arg` and closes the channel. Every broker that served a
+    deployment made before the dead-letter arguments existed holds such a queue, so this raised
+    inside `wire()`, `/readyz` never answered, and the deploy aborted with `container api-1 is
+    unhealthy`. Verified against a real broker before this test was written.
+
+    The API must start, keep the queue it finds, and report the degradation.
+    """
+    topic = object()
+
+    class ChannelPreconditionFailed(Exception):
+        pass
+
+    monkeypatch.setitem(
+        sys.modules,
+        "aio_pika",
+        SimpleNamespace(ExchangeType=SimpleNamespace(TOPIC=topic)),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "aio_pika.exceptions",
+        SimpleNamespace(ChannelPreconditionFailed=ChannelPreconditionFailed),
+    )
+
+    declared: list[tuple[str, bool, dict[str, object]]] = []
+    bound: list[tuple[str, str]] = []
+
+    class FakeExchange:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+    class FakeQueue:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        async def bind(self, exchange: FakeExchange, *, routing_key: str) -> None:
+            bound.append((self.name, routing_key))
+
+    class FakeChannel:
+        def __init__(self) -> None:
+            self.closed = False
+
+        async def declare_exchange(
+            self, name: str, exchange_type: object, *, durable: bool
+        ) -> FakeExchange:
+            return FakeExchange(name)
+
+        async def declare_queue(
+            self,
+            name: str,
+            *,
+            durable: bool,
+            arguments: dict[str, object] | None = None,
+            passive: bool = False,
+        ) -> FakeQueue:
+            # Exactly the broker's rule: the arguments of an existing queue cannot be changed,
+            # and only a passive declaration is accepted for it.
+            if arguments and not passive:
+                raise ChannelPreconditionFailed("inequivalent arg 'x-message-ttl'")
+            declared.append((name, passive, arguments or {}))
+            return FakeQueue(name)
+
+        async def close(self) -> None:
+            self.closed = True
+
+    channels: list[FakeChannel] = []
+
+    async def fake_channel(_publisher: AmqpPublisher) -> FakeChannel:
+        channels.append(FakeChannel())
+        return channels[-1]
+
+    monkeypatch.setattr(AmqpPublisher, "_channel", fake_channel)
+    publisher = AmqpPublisher("amqp://unused", message_ttl_ms=1000, dlq_ttl_ms=9999)
+
+    # The assertion that matters: this returns instead of raising, so the app finishes starting.
+    asyncio.run(publisher.ensure_topology())
+
+    adopted = {name for name, passive, _ in declared if passive}
+    assert adopted == {route.routing_key for route in ROUTES.values()}
+    # Every adopted queue is still bound to its work exchange, so publishes keep landing.
+    for route in ROUTES.values():
+        assert (route.routing_key, route.routing_key) in bound
+    # No DLQ was invented for a queue that cannot dead-letter: that would be a lie on the broker.
+    assert not [name for name, _, _ in declared if name.endswith(".dlq")]
+
+
 def test_no_catalogue_means_no_model_is_offered() -> None:
     """An entry without its governance facts would make the activation screen overstate them."""
     assert load_model_registry(None).entries == ()

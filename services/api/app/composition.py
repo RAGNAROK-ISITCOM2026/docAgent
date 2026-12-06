@@ -424,40 +424,83 @@ class AmqpPublisher:
         return await self._connection.channel(publisher_confirms=True)
 
     async def ensure_topology(self) -> None:
-        """Declare every durable route and its dead-letter path before readiness passes."""
+        """Declare every durable route and its dead-letter path before readiness passes.
+
+        **A queue's arguments are immutable in RabbitMQ.** Re-declaring an existing queue with
+        different `x-*` arguments is answered with `PRECONDITION_FAILED - inequivalent arg`, and
+        that closes the channel. Any broker that served a deployment made before the dead-letter
+        arguments existed holds exactly such a queue, so declaring them unconditionally made this
+        method raise inside `wire()`: the API never finished starting, `/readyz` never answered,
+        and the deploy failed with `container api-1 is unhealthy` while every other unit was
+        healthy. The outage was total and the cause was a broker argument.
+
+        So a drifted queue is ADOPTED, not fought: the existing queue is confirmed passively,
+        bound to its exchange and used. The run keeps flowing. What is lost is the dead-letter
+        path for that queue -- the behaviour every release before this one had -- so it is
+        reported at WARNING with the queue's name, and `docs/runbooks/05-rabbitmq-dlq-triage.md`
+        carries the one-time migration that restores it. Starting without a DLQ is a degraded
+        broker; refusing to start is a dead API.
+        """
         import aio_pika
+        from aio_pika.exceptions import ChannelPreconditionFailed
 
         channel = await self._channel()
         try:
-            dead_letters = await channel.declare_exchange(
-                self.DLX_EXCHANGE, aio_pika.ExchangeType.TOPIC, durable=True
-            )
             for route in ROUTES.values():
-                exchange = await channel.declare_exchange(
-                    route.exchange, aio_pika.ExchangeType.TOPIC, durable=True
-                )
                 dead_letter_key = f"{route.routing_key}{self._suffix}"
-                queue = await channel.declare_queue(
-                    route.routing_key,
-                    durable=True,
-                    arguments={
-                        "x-max-length": self._max_queue_length,
-                        "x-message-ttl": self._message_ttl_ms,
-                        "x-dead-letter-exchange": self.DLX_EXCHANGE,
-                        "x-dead-letter-routing-key": dead_letter_key,
-                    },
-                )
-                await queue.bind(exchange, routing_key=route.routing_key)
-                # The DLQ is bounded by time, not by count: 7 days is long enough for an operator
-                # to drain it and short enough that a broken worker cannot fill the disk.
-                dlq = await channel.declare_queue(
-                    dead_letter_key,
-                    durable=True,
-                    arguments={"x-message-ttl": self._dlq_ttl_ms},
-                )
-                await dlq.bind(dead_letters, routing_key=dead_letter_key)
+                try:
+                    dead_letters = await channel.declare_exchange(
+                        self.DLX_EXCHANGE, aio_pika.ExchangeType.TOPIC, durable=True
+                    )
+                    exchange = await channel.declare_exchange(
+                        route.exchange, aio_pika.ExchangeType.TOPIC, durable=True
+                    )
+                    queue = await channel.declare_queue(
+                        route.routing_key,
+                        durable=True,
+                        arguments={
+                            "x-max-length": self._max_queue_length,
+                            "x-message-ttl": self._message_ttl_ms,
+                            "x-dead-letter-exchange": self.DLX_EXCHANGE,
+                            "x-dead-letter-routing-key": dead_letter_key,
+                        },
+                    )
+                    await queue.bind(exchange, routing_key=route.routing_key)
+                    # The DLQ is bounded by time, not by count: 7 days is long enough for an
+                    # operator to drain it and short enough that a broken worker cannot fill
+                    # the disk.
+                    dlq = await channel.declare_queue(
+                        dead_letter_key,
+                        durable=True,
+                        arguments={"x-message-ttl": self._dlq_ttl_ms},
+                    )
+                    await dlq.bind(dead_letters, routing_key=dead_letter_key)
+                except ChannelPreconditionFailed:
+                    # The refusal closed the channel, so everything below is on a fresh one.
+                    channel = await self._channel()
+                    await self._adopt_existing_queue(channel, route)
         finally:
             await channel.close()
+
+    async def _adopt_existing_queue(self, channel: Any, route: Any) -> None:
+        """Keep a queue whose arguments predate the dead-letter path, and say so.
+
+        Passive: it asserts the queue is there and takes it as it is. A queue that is absent
+        raises here, which is correct -- that is a broker fault, not argument drift.
+        """
+        import aio_pika
+
+        exchange = await channel.declare_exchange(
+            route.exchange, aio_pika.ExchangeType.TOPIC, durable=True
+        )
+        queue = await channel.declare_queue(route.routing_key, durable=True, passive=True)
+        # Idempotent and argument-free, so re-binding an adopted queue is always safe.
+        await queue.bind(exchange, routing_key=route.routing_key)
+        _log.warn(
+            "broker.queue_predates_dead_letter_path",
+            name=route.routing_key,
+            reason_code="queue_arguments_are_immutable",
+        )
 
     async def publish(
         self, exchange: str, routing_key: str, payload: dict[str, Any], headers: dict[str, str]
