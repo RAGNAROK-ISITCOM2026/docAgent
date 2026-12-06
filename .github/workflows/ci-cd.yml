@@ -509,7 +509,10 @@ jobs:
             docker build "${build_args[@]}" -t "$candidate" .
 
             # A failing scan fails the build: an unscanned image is not shippable.
-            trivy image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed "$candidate"
+            # --ignorefile: each entry is a dated exception (infra/docker/scan/exceptions/); the
+            # YAML form is not auto-loaded, and an expired entry stops suppressing.
+            trivy image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed \
+              --ignorefile .trivyignore.yaml "$candidate"
 
             # Promotion. :${SHA} is the ONLY tag produced: it is what compose resolves and it is
             # immutable. A `:latest` tag was written here as an operator convenience, and

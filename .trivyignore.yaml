@@ -1,0 +1,14 @@
+# Trivy suppressions for `trivy image` in .github/workflows/ci-cd.yml (passed with --ignorefile;
+# the YAML form is not auto-loaded). Every entry MUST be backed by a dated record in
+# infra/docker/scan/exceptions/ (infra/docker/scan/policy.md §4). An entry without one is a
+# policy violation; an expired entry stops suppressing and fails the build.
+
+secrets:
+  - id: gcp-service-account
+    paths:
+      - "**/site-packages/anthropic/**"
+    expired_at: 2027-01-05
+    statement: >-
+      False positive. The anthropic SDK (worker-agent, anthropic==2.17.0) quotes the literal
+      {"type": "service_account"} in docstrings for its execution-identity option; no key
+      material is present. Record: infra/docker/scan/exceptions/gcp-service-account-anthropic-sdk.md

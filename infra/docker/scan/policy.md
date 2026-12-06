@@ -72,6 +72,14 @@ control, the approver, the grant date and a hard **expiry date of at most 30 day
 suppression files that are not backed by such a record are a policy violation. An expired
 exception fails the build on the next run; it is not renewed silently.
 
+The suppression itself lives in `.trivyignore.yaml` at the repository root. CI passes it to
+`trivy image` with `--ignorefile`, and each entry carries the record's `expired_at`. Exceptions
+in force:
+
+| Record | Finding | Expires |
+| --- | --- | --- |
+| [`gcp-service-account-anthropic-sdk.md`](exceptions/gcp-service-account-anthropic-sdk.md) | secret rule `gcp-service-account`, anthropic SDK docstrings, worker-agent | 2027-01-05 |
+
 ## 5. Evidence to record per build
 
 Image reference and digest, base digests, scanner name and database version, findings by
