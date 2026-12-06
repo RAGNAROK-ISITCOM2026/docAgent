@@ -359,6 +359,23 @@ class RedisUsageCounter:
         self._client = None
 
 
+def _inequivalent_arg_errors() -> tuple[type[BaseException], ...]:
+    """The broker's `PRECONDITION_FAILED - inequivalent arg` class, as an `except` tuple.
+
+    Resolved at import time and tolerantly: aio-pika is an optional runtime client here, and the
+    unit tests stub `aio_pika` with a namespace that has no submodules. An empty tuple catches
+    nothing, which is the right answer when there is no broker client to raise it.
+    """
+    try:
+        from aio_pika.exceptions import ChannelPreconditionFailed
+    except Exception:  # noqa: BLE001 - absent or stubbed; see the docstring.
+        return ()
+    return (ChannelPreconditionFailed,)
+
+
+_INEQUIVALENT_ARG: Final = _inequivalent_arg_errors()
+
+
 class AmqpPublisher:
     """`core.broker.Publisher` over aio-pika, with publisher confirms and a bounded retry.
 
@@ -442,7 +459,6 @@ class AmqpPublisher:
         broker; refusing to start is a dead API.
         """
         import aio_pika
-        from aio_pika.exceptions import ChannelPreconditionFailed
 
         channel = await self._channel()
         try:
@@ -475,7 +491,7 @@ class AmqpPublisher:
                         arguments={"x-message-ttl": self._dlq_ttl_ms},
                     )
                     await dlq.bind(dead_letters, routing_key=dead_letter_key)
-                except ChannelPreconditionFailed:
+                except _INEQUIVALENT_ARG:
                     # The refusal closed the channel, so everything below is on a fresh one.
                     channel = await self._channel()
                     await self._adopt_existing_queue(channel, route)
