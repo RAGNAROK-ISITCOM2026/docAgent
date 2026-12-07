@@ -8,19 +8,19 @@ Each yielded block must carry `.confidence` (0..1) and geometry/language/text.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
-import time
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final, Optional
+from typing import Any, Final
 
 import cv2
 import numpy as np
 import onnxruntime as ort  # type: ignore[import-untyped]
 from PIL import Image
 
-from .errors import OcrEngineUnavailableError, OcrLanguageUnavailableError
+from .errors import OcrEngineUnavailableError
 from .ir import BBox, BlockDraft, BlockKind
 
 # These are always available (required dependencies)
@@ -31,6 +31,7 @@ PIL_AVAILABLE = True
 # shapely is truly optional - only used for polygon unclip
 try:
     from shapely.geometry import Polygon  # type: ignore[import-untyped]
+
     SHAPELY_AVAILABLE = True
 except ImportError:
     SHAPELY_AVAILABLE = False
@@ -76,9 +77,9 @@ RUNNER_ID: Final = "ocria-nano-1-onnx"
 # Charset loading
 # -----------------------------------------------------------------------------
 
+
 def _load_charset(path: Path) -> list[str]:
     """Load character set from JSON file."""
-    import json
     with path.open("r", encoding="utf-8") as f:
         data: Any = json.load(f)
     # Expected format: {"characters": ["a", "b", ...]} or list of chars
@@ -106,25 +107,26 @@ def _load_all_charsets(model_dir: Path) -> dict[str, list[str]]:
 # Pre/Post-processing utilities
 # -----------------------------------------------------------------------------
 
+
 def _preprocess_det(image: np.ndarray, input_size: tuple[int, int]) -> np.ndarray:
     """Resize and normalize image for detection model."""
     h, w = image.shape[:2]
     target_h, target_w = input_size
     scale = min(target_h / h, target_w / w)
     new_h, new_w = int(h * scale), int(w * scale)
-    
+
     # Resize
     resized = cv2.resize(image, (new_w, new_h), interpolation=cv2.INTER_LINEAR)
-    
+
     # Pad to input_size
     padded = np.zeros((target_h, target_w, 3), dtype=np.float32)
     padded[:new_h, :new_w] = resized.astype(np.float32) / 255.0
-    
+
     # Normalize (ImageNet mean/std)
     mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
     std = np.array([0.229, 0.224, 0.225], dtype=np.float32)
     padded = (padded - mean) / std
-    
+
     # HWC -> CHW -> NCHW
     return padded.transpose(2, 0, 1)[np.newaxis, ...].astype(np.float32)
 
@@ -134,19 +136,19 @@ def _preprocess_rec(image: np.ndarray, target_h: int = 48) -> np.ndarray:
     h, w = image.shape[:2]
     scale = target_h / h
     new_w = int(w * scale)
-    
+
     resized = cv2.resize(image, (new_w, target_h), interpolation=cv2.INTER_LINEAR)
-    
+
     # Normalize to [-1, 1]
     normalized = resized.astype(np.float32) / 127.5 - 1.0
-    
+
     # Pad width to multiple of 4 (model requirement)
     pad_w = ((new_w + 3) // 4) * 4
     if pad_w != new_w:
         padded = np.zeros((target_h, pad_w, 3), dtype=np.float32)
         padded[:, :new_w] = normalized
         normalized = padded
-    
+
     # HWC -> CHW -> NCHW
     return normalized.transpose(2, 0, 1)[np.newaxis, ...].astype(np.float32)
 
@@ -164,17 +166,16 @@ def _det_postprocess(
 ) -> list[np.ndarray]:
     """Decode detection heatmap to polygons (simplified DBNet post-process)."""
     h, w = orig_shape
-    pred_h, pred_w = pred.shape[:2]
-    
+
     # Threshold
     mask = (pred > box_thresh).astype(np.uint8) * 255
-    
+
     # Resize mask to original image size
     mask = cv2.resize(mask, (w, h), interpolation=cv2.INTER_NEAREST).astype(np.uint8)
-    
+
     # Find contours
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    
+
     boxes = []
     for cnt in contours:
         if cv2.contourArea(cnt) < 10:
@@ -183,19 +184,22 @@ def _det_postprocess(
         rect = cv2.minAreaRect(cnt)
         box = cv2.boxPoints(rect)
         box = box.astype(np.intp)
-        
-        # Unclip (expand) slightly - optional, requires shapely
+
+        # Unclip (expand) slightly - optional, requires shapely. Invalid or degenerate
+        # polygons keep the detector's original box rather than failing the page.
         if unclip_ratio > 1.0 and SHAPELY_AVAILABLE and Polygon is not None:
+            expanded = None
             try:
                 poly = Polygon(box)
-                expanded = poly.buffer(poly.area * (unclip_ratio - 1) / poly.length)
-                if not expanded.is_empty:
-                    box = np.array(expanded.exterior.coords).astype(np.int32)
-            except Exception:
-                pass
-        
+                if poly.length > 0:
+                    expanded = poly.buffer(poly.area * (unclip_ratio - 1) / poly.length)
+            except (AttributeError, TypeError, ValueError, ZeroDivisionError):
+                expanded = None
+            if expanded is not None and not expanded.is_empty:
+                box = np.array(expanded.exterior.coords).astype(np.int32)
+
         boxes.append(box)
-    
+
     return boxes
 
 
@@ -207,19 +211,18 @@ def _rec_postprocess(
     # logits: (1, T, C) -> (T, C)
     logits = logits[0]
     pred_ids = logits.argmax(axis=-1)
-    
+
     # CTC decode: remove blanks and consecutive duplicates
     blank = len(charset)  # Assuming last index is blank
     decoded = []
     prev = -1
     for pid in pred_ids:
-        if pid != blank and pid != prev:
-            if pid < len(charset):
-                decoded.append(charset[pid])
+        if pid != blank and pid != prev and pid < len(charset):
+            decoded.append(charset[pid])
         prev = pid
-    
+
     text = "".join(decoded)
-    
+
     # Confidence: mean of max probs for decoded positions
     max_probs = logits.max(axis=-1)
     # Only count non-blank positions that were kept
@@ -229,7 +232,7 @@ def _rec_postprocess(
         if pid != blank and pid != prev:
             confidences.append(max_probs[i])
         prev = pid
-    
+
     confidence = float(np.mean(confidences)) if confidences else 0.0
     return text, confidence
 
@@ -237,6 +240,7 @@ def _rec_postprocess(
 # -----------------------------------------------------------------------------
 # ONNX Runner
 # -----------------------------------------------------------------------------
+
 
 class OnnxOcrRunner:
     """ONNX Runtime runner for OCRia-nano-1 models."""
@@ -250,23 +254,21 @@ class OnnxOcrRunner:
         providers: Sequence[str] | None = None,
         timeout_seconds: float = 30.0,
     ) -> None:
-        import onnxruntime as ort
-        
         self.model_dir = model_dir
         self.languages = tuple(languages)
         self.available = available
         self.timeout_seconds = timeout_seconds
         self.runner_id = RUNNER_ID
-        
+
         # Session options for CPU
         sess_opts = ort.SessionOptions()
         sess_opts.intra_op_num_threads = min(4, os.cpu_count() or 4)
         sess_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-        
+
         # Providers: CPU only on this VPS
         if providers is None:
             providers = ["CPUExecutionProvider"]
-        
+
         # Load detection model
         det_path = model_dir / DET_ONNX
         if not det_path.is_file():
@@ -276,52 +278,54 @@ class OnnxOcrRunner:
             )
         self.det_session = ort.InferenceSession(str(det_path), sess_opts, providers=providers)
         self.det_input_name = self.det_session.get_inputs()[0].name
-        
+
         # Load recognition models per script
-        self.rec_sessions: dict[str, "ort.InferenceSession"] = {}
+        self.rec_sessions: dict[str, ort.InferenceSession] = {}
         self.charsets: dict[str, list[str]] = _load_all_charsets(model_dir)
-        
+
         script_to_model = {
             "latin": REC_LATIN_ONNX,
             "cjk": REC_CJK_ONNX,
             "rtl": REC_RTL_ONNX,
             "world": REC_WORLD_ONNX,
         }
-        
+
         for script, model_file in script_to_model.items():
             model_path = model_dir / model_file
             if model_path.is_file():
                 self.rec_sessions[script] = ort.InferenceSession(
                     str(model_path), sess_opts, providers=providers
                 )
-        
+
         # Table detection (optional)
         table_path = model_dir / TABLENET_ONNX
         if table_path.is_file():
-            self.table_session = ort.InferenceSession(str(table_path), sess_opts, providers=providers)
+            self.table_session = ort.InferenceSession(
+                str(table_path), sess_opts, providers=providers
+            )
             self.table_input_name = self.table_session.get_inputs()[0].name
         else:
             self.table_session = None
-        
+
         # Layout router (optional)
         router_path = model_dir / ROUTER_ONNX
         if router_path.is_file():
-            self.router_session = ort.InferenceSession(str(router_path), sess_opts, providers=providers)
+            self.router_session = ort.InferenceSession(
+                str(router_path), sess_opts, providers=providers
+            )
             self.router_input_name = self.router_session.get_inputs()[0].name
         else:
             self.router_session = None
 
     @classmethod
-    def detect(cls, env: Mapping[str, str] | None = None) -> "OnnxOcrRunner | None":
+    def detect(cls, env: Mapping[str, str] | None = None) -> OnnxOcrRunner | None:
         """Build a runner, or return None when models/runtime are absent."""
         environ = os.environ if env is None else env
-        
-        # Check for ONNX Runtime
-        try:
-            import onnxruntime as ort
-        except ImportError:
+
+        # Check for ONNX Runtime without importing it again.
+        if importlib.util.find_spec("onnxruntime") is None:
             return None
-        
+
         # Model directory must be configured
         model_dir_str = environ.get(MODEL_DIR_ENV, "").strip()
         if not model_dir_str:
@@ -329,39 +333,39 @@ class OnnxOcrRunner:
         model_dir = Path(model_dir_str)
         if not model_dir.is_dir():
             return None
-        
+
         # Required model files
         required = [DET_ONNX, REC_LATIN_ONNX, REC_WORLD_ONNX]
         for f in required:
             if not (model_dir / f).is_file():
                 return None
-        
+
         # Parse languages
         languages = _parse_languages(environ.get(LANGUAGES_ENV, ""))
         if not languages:
             languages = DEFAULT_LANGUAGES
-        
+
         # Check language availability (all scripts supported by OCRia-nano-1)
         available = frozenset(["latin", "cjk", "rtl", "world"])
-        missing = sorted(set(_lang_to_script(l) for l in languages) - available)
+        missing = sorted({_lang_to_script(language) for language in languages} - available)
         if missing:
             # Still return runner - it will raise at recognise() time per page
             pass
-        
+
         try:
             return cls(
                 model_dir=model_dir,
                 languages=languages,
                 available=available,
             )
-        except Exception:
+        except (OcrEngineUnavailableError, OSError, RuntimeError, TypeError, ValueError):
             return None
 
-    def _select_rec_model(self, language: str | None) -> tuple["ort.InferenceSession", list[str]]:
+    def _select_rec_model(self, language: str | None) -> tuple[ort.InferenceSession, list[str]]:
         """Select recognition model and charset based on language."""
         if language is None:
             return self.rec_sessions["world"], self.charsets["world"]
-        
+
         script = _lang_to_script(language)
         if script in self.rec_sessions:
             return self.rec_sessions[script], self.charsets.get(script, self.charsets["world"])
@@ -380,49 +384,49 @@ class OnnxOcrRunner:
             try:
                 pil_img = Image.open(local_path).convert("RGB")
                 image = cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
-            except Exception:
+            except (OSError, ValueError) as exc:
                 raise OcrEngineUnavailableError(
                     f"Cannot read image: {local_path}",
                     env_var=RENDER_BINARY_ENV,
-                )
-        
+                ) from exc
+
         orig_h, orig_w = image.shape[:2]
-        
+
         # --- Detection ---
         det_input = _preprocess_det(image, DEFAULT_DET_INPUT_SIZE)
         det_output = self.det_session.run(None, {self.det_input_name: det_input})
         det_map = det_output[0][0, 0]  # (H, W) heatmap
-        
+
         # Decode boxes
         boxes = _det_postprocess(det_map, (orig_h, orig_w), DEFAULT_DET_INPUT_SIZE)
-        
+
         if not boxes:
             return  # No text detected
-        
+
         # Sort boxes top-to-bottom, left-to-right
         boxes = sorted(boxes, key=lambda b: (b[:, 1].mean(), b[:, 0].mean()))
-        
+
         # --- Recognition per box ---
         for i, box in enumerate(boxes):
             # Crop rotated box
             crop = _crop_rotated_box(image, box)
             if crop.size == 0:
                 continue
-            
+
             # Select model based on language (or first configured language)
             lang = languages[0] if languages else (self.languages[0] if self.languages else None)
             rec_session, charset = self._select_rec_model(lang)
-            
+
             # Preprocess for recognition
             rec_input = _preprocess_rec(crop)
             rec_output = rec_session.run(None, {rec_session.get_inputs()[0].name: rec_input})
             logits = rec_output[0]
-            
+
             # Decode
             text, confidence = _rec_postprocess(logits, charset)
             if not text:
                 continue
-            
+
             # Compute bbox from box points
             x_coords = box[:, 0]
             y_coords = box[:, 1]
@@ -432,7 +436,7 @@ class OnnxOcrRunner:
                 x1=float(x_coords.max()) / orig_w,
                 y1=float(y_coords.max()) / orig_h,
             )
-            
+
             yield BlockDraft(
                 kind=BlockKind.PARAGRAPH,
                 text=text,
@@ -467,23 +471,23 @@ def _crop_rotated_box(image: np.ndarray, box: np.ndarray) -> np.ndarray:
     # Get rect from box
     rect = cv2.minAreaRect(box.astype(np.float32))
     center, size, angle = rect
-    
+
     # Get rotation matrix
     if angle < -45:
         angle += 90
         size = (size[1], size[0])
-    
+
     M = cv2.getRotationMatrix2D(center, angle, 1.0)
     rotated = cv2.warpAffine(image, M, (image.shape[1], image.shape[0]))
-    
+
     # Crop
     w, h = int(size[0]), int(size[1])
     x, y = int(center[0] - w / 2), int(center[1] - h / 2)
     x, y = max(0, x), max(0, y)
     w = min(w, image.shape[1] - x)
     h = min(h, image.shape[0] - y)
-    
-    return rotated[y:y+h, x:x+w]
+
+    return rotated[y : y + h, x : x + w]
 
 
 # Export for backwards compatibility

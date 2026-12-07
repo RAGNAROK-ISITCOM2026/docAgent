@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -13,6 +13,7 @@ try:
 except ImportError:
     cv2 = None  # type: ignore[assignment, misc]
 
+from worker_ocr.engine import detect_onnx_ocr_runner
 from worker_ocr.onnx_runner import (
     CV2_AVAILABLE,
     ORT_AVAILABLE,
@@ -21,16 +22,14 @@ from worker_ocr.onnx_runner import (
     _crop_rotated_box,
     _det_postprocess,
     _lang_to_script,
-    _load_charset,
     _load_all_charsets,
+    _load_charset,
     _parse_languages,
     _preprocess_det,
     _preprocess_rec,
     _rec_postprocess,
     _sigmoid,
-    OnnxOcrRunner,
 )
-from worker_ocr.engine import detect_onnx_ocr_runner
 
 
 class TestOptionalImports:
@@ -66,7 +65,7 @@ class TestCharsetLoading:
 
     def test_load_charset_empty_dict(self, tmp_path: Path) -> None:
         charset_file = tmp_path / "test_charset.json"
-        charset_file.write_text('{}')
+        charset_file.write_text("{}")
         result = _load_charset(charset_file)
         assert result == []
 
@@ -81,7 +80,7 @@ class TestCharsetLoading:
         (tmp_path / "rec_cjk.charset.json").write_text('["c", "d"]')
         (tmp_path / "rec_rtl.charset.json").write_text('["e", "f"]')
         (tmp_path / "rec_world.charset.json").write_text('["g", "h"]')
-        
+
         result = _load_all_charsets(tmp_path)
         assert "latin" in result
         assert "cjk" in result
@@ -222,7 +221,7 @@ class TestRecPostprocess:
         logits[0, 2, blank_idx] = 10.0  # blank
         logits[0, 3, 1] = 10.0  # 'b'
         logits[0, 4, blank_idx] = 10.0  # blank
-        text, conf = _rec_postprocess(logits, charset)
+        text, _conf = _rec_postprocess(logits, charset)
         assert text == "ab"
 
 
@@ -248,7 +247,7 @@ class TestDetPostprocess:
         pred = np.zeros((20, 20))
         pred[5:15, 5:15] = 1.0  # High confidence region
         boxes = _det_postprocess(pred, (200, 200), (736, 736))
-        # May or may not find boxes depending on threshold
+        assert isinstance(boxes, list)
 
 
 class TestCropRotatedBox:

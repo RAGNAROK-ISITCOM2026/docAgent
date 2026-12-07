@@ -10,6 +10,7 @@ Importing this package requires no OCR model, no PDF library, no broker and no n
 
 from __future__ import annotations
 
+from .engine import detect_onnx_ocr_runner
 from .errors import (
     DurationBudgetExceededError,
     JobContractError,
@@ -60,7 +61,6 @@ from .ocr import (
     PageRendererPort,
     require_local_model_ref,
 )
-from .engine import detect_onnx_ocr_runner
 from .onnx_runner import OnnxOcrRunner
 from .pipeline import PipelineDeps, PipelineMetrics, PipelineResult, run_pipeline
 from .ports import (

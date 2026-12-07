@@ -7,19 +7,13 @@ configures `QDRANT_URL` and `QDRANT_API_KEY` (or `QDRANT_API_KEY_PATH`).
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import TYPE_CHECKING, Any, Final
-
-from qdrant_client import QdrantClient
-from qdrant_client.http import models as qmodels
+from typing import Any, Final
 
 from docagent_shared.context import RequestContext
-from docagent_shared.evidence import Chunk, Provenance, ScoredChunk, Sensitivity
 from docagent_shared.errors import DocAgentError
-from docagent_shared.ids import ChunkId, DocumentId, TenantId, VersionId
-from docagent_shared.ports import VectorStorePort
-
-if TYPE_CHECKING:  # pragma: no cover - typing only
-    from docagent_shared.evidence import Chunk
+from docagent_shared.evidence import Chunk, Provenance, ScoredChunk, Sensitivity
+from qdrant_client import QdrantClient
+from qdrant_client.http import models as qmodels
 
 # Qdrant payload field names (must match the indexer)
 FIELD_TENANT_ID: Final = "tenant_id"
@@ -50,7 +44,7 @@ class QdrantConfigurationError(DocAgentError):
         super().__init__(message, code="qdrant_configuration_invalid")
 
 
-def _qdrant_filter(filters: Mapping[str, object]) -> "qmodels.Filter | None":
+def _qdrant_filter(filters: Mapping[str, object]) -> qmodels.Filter | None:
     """Build a Qdrant filter from the mandatory filter set.
 
     The filter keys are defined in `rag/filters.py` and must all be understood.
@@ -58,33 +52,53 @@ def _qdrant_filter(filters: Mapping[str, object]) -> "qmodels.Filter | None":
     """
     from qdrant_client.http import models as qmodels
 
-    must: list["qmodels.Condition"] = []
+    must: list[qmodels.Condition] = []
 
     for key, value in filters.items():
         if key == "tenant_id":
-            must.append(qmodels.FieldCondition(key="tenant_id", match=qmodels.MatchValue(value=str(value))))
+            must.append(
+                qmodels.FieldCondition(key="tenant_id", match=qmodels.MatchValue(value=str(value)))
+            )
         elif key == "corpus_id":
-            must.append(qmodels.FieldCondition(key="corpus_id", match=qmodels.MatchValue(value=str(value))))
+            must.append(
+                qmodels.FieldCondition(key="corpus_id", match=qmodels.MatchValue(value=str(value)))
+            )
         elif key == "acl_version":
-            must.append(qmodels.FieldCondition(key="acl_version", match=qmodels.MatchValue(value=str(value))))
+            must.append(
+                qmodels.FieldCondition(
+                    key="acl_version", match=qmodels.MatchValue(value=str(value))
+                )
+            )
         elif key == "acl_any_of":
             tokens: list[str] = []
             if isinstance(value, (list, tuple)):
                 tokens = [str(t) for t in value]
             if tokens:
-                must.append(qmodels.FieldCondition(key="acl_any_of", match=qmodels.MatchAny(any=tokens)))
+                must.append(
+                    qmodels.FieldCondition(key="acl_any_of", match=qmodels.MatchAny(any=tokens))
+                )
         elif key == "sensitivity_in":
             labels: list[str] = []
             if isinstance(value, (list, tuple)):
                 labels = [str(s) for s in value]
             if labels:
-                must.append(qmodels.FieldCondition(key="sensitivity", match=qmodels.MatchAny(any=labels)))
+                must.append(
+                    qmodels.FieldCondition(key="sensitivity", match=qmodels.MatchAny(any=labels))
+                )
         elif key == "rag_enabled":
-            must.append(qmodels.FieldCondition(key="rag_enabled", match=qmodels.MatchValue(value=bool(value))))
+            must.append(
+                qmodels.FieldCondition(
+                    key="rag_enabled", match=qmodels.MatchValue(value=bool(value))
+                )
+            )
         elif key == "frozen":
-            must.append(qmodels.FieldCondition(key="frozen", match=qmodels.MatchValue(value=bool(value))))
+            must.append(
+                qmodels.FieldCondition(key="frozen", match=qmodels.MatchValue(value=bool(value)))
+            )
         elif key == "expired":
-            must.append(qmodels.FieldCondition(key="expired", match=qmodels.MatchValue(value=bool(value))))
+            must.append(
+                qmodels.FieldCondition(key="expired", match=qmodels.MatchValue(value=bool(value)))
+            )
         else:
             # Unknown filter key: fail closed per design
             raise QdrantConfigurationError(f"Unknown vector store filter key: {key}")
@@ -92,10 +106,9 @@ def _qdrant_filter(filters: Mapping[str, object]) -> "qmodels.Filter | None":
     return qmodels.Filter(must=must) if must else None
 
 
-def _payload_to_chunk(payload: dict[str, Any], score: float) -> "ScoredChunk":
+def _payload_to_chunk(payload: dict[str, Any], score: float) -> ScoredChunk:
     """Convert a Qdrant payload to a ScoredChunk."""
-    from docagent_shared.evidence import Chunk, Provenance, ScoredChunk, Sensitivity
-    from docagent_shared.ids import ChunkId, DocumentId, TenantId, VersionId
+    from docagent_shared.evidence import ScoredChunk
 
     provenance = Provenance(
         document_id=payload["document_id"],
@@ -140,13 +153,10 @@ class QdrantVectorStore:
         self,
         vector: Sequence[float],
         *,
-        ctx: "RequestContext",
+        ctx: RequestContext,
         top_k: int,
         filters: Mapping[str, object],
-    ) -> list["ScoredChunk"]:
-        from qdrant_client.http import models as qmodels
-        from docagent_shared.evidence import ScoredChunk
-        from docagent_shared.context import RequestContext
+    ) -> list[ScoredChunk]:
 
         qdrant_filter = _qdrant_filter(filters)
 
@@ -159,7 +169,7 @@ class QdrantVectorStore:
             score_threshold=0.0,
         )
 
-        scored_chunks: list["ScoredChunk"] = []
+        scored_chunks: list[ScoredChunk] = []
         for hit in results.points:
             if hit.payload is None:
                 continue
@@ -174,7 +184,7 @@ class QdrantVectorStore:
         self._client.close()
 
 
-def build_qdrant_store(environ: Mapping[str, str]) -> "QdrantVectorStore | None":
+def build_qdrant_store(environ: Mapping[str, str]) -> QdrantVectorStore | None:
     """Build a QdrantVectorStore from environment, or return None if not configured.
 
     Required env vars:
@@ -194,12 +204,18 @@ def build_qdrant_store(environ: Mapping[str, str]) -> "QdrantVectorStore | None"
         api_key = key
     elif key_path := environ.get("QDRANT_API_KEY_PATH", "").strip():
         try:
-            api_key = open(key_path).read().strip()
+            with open(key_path, encoding="utf-8") as key_file:
+                api_key = key_file.read().strip()
         except OSError as exc:
-            raise DocAgentError(f"Cannot read QDRANT_API_KEY_PATH: {exc}", code="qdrant_configuration_invalid") from exc
+            raise DocAgentError(
+                f"Cannot read QDRANT_API_KEY_PATH: {exc}", code="qdrant_configuration_invalid"
+            ) from exc
 
     if not api_key:
-        raise DocAgentError("QDRANT_API_KEY or QDRANT_API_KEY_PATH is required when QDRANT_URL is set", code="qdrant_configuration_invalid")
+        raise DocAgentError(
+            "QDRANT_API_KEY or QDRANT_API_KEY_PATH is required when QDRANT_URL is set",
+            code="qdrant_configuration_invalid",
+        )
 
     collection = environ.get("QDRANT_COLLECTION", "").strip() or "docagent_chunks"
     timeout = int(float(environ.get("QDRANT_TIMEOUT_SECONDS", "30.0")))

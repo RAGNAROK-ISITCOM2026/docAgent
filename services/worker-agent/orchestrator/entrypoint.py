@@ -34,6 +34,8 @@ from typing import TYPE_CHECKING
 
 from docagent_shared.errors import DocAgentError
 
+from rag.qdrant_store import build_qdrant_store
+
 from .adapters import (
     DEFAULT_SERVICE_ID,
     AdapterUnavailable,
@@ -60,7 +62,6 @@ from .errors import LlmProviderRefused, WorkerConfigError
 from .logs import StderrJsonLogger
 from .ports import RunInput
 from .runtime import RuntimeDependencies, ports_factory
-from rag.qdrant_store import QdrantVectorStore, build_qdrant_store
 
 if TYPE_CHECKING:
     from docagent_shared.context import RequestContext
