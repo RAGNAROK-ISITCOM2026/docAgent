@@ -373,9 +373,6 @@ def _inequivalent_arg_errors() -> tuple[type[BaseException], ...]:
     return (ChannelPreconditionFailed,)
 
 
-_INEQUIVALENT_ARG: Final = _inequivalent_arg_errors()
-
-
 class AmqpPublisher:
     """`core.broker.Publisher` over aio-pika, with publisher confirms and a bounded retry.
 
@@ -461,13 +458,15 @@ class AmqpPublisher:
         import aio_pika
 
         channel = await self._channel()
+        # One DLX per channel, not one per route. A precondition failure closes the channel, so
+        # the adoption path below replaces both before the next route is declared.
+        dead_letters = await channel.declare_exchange(
+            self.DLX_EXCHANGE, aio_pika.ExchangeType.TOPIC, durable=True
+        )
         try:
             for route in ROUTES.values():
                 dead_letter_key = f"{route.routing_key}{self._suffix}"
                 try:
-                    dead_letters = await channel.declare_exchange(
-                        self.DLX_EXCHANGE, aio_pika.ExchangeType.TOPIC, durable=True
-                    )
                     exchange = await channel.declare_exchange(
                         route.exchange, aio_pika.ExchangeType.TOPIC, durable=True
                     )
@@ -491,10 +490,15 @@ class AmqpPublisher:
                         arguments={"x-message-ttl": self._dlq_ttl_ms},
                     )
                     await dlq.bind(dead_letters, routing_key=dead_letter_key)
-                except _INEQUIVALENT_ARG:
+                except _inequivalent_arg_errors():
+                    # Resolve the driver exception when it is raised, not at module import: aio-pika
+                    # is an optional adapter and tests or another supported version may load it later.
                     # The refusal closed the channel, so everything below is on a fresh one.
                     channel = await self._channel()
                     await self._adopt_existing_queue(channel, route)
+                    dead_letters = await channel.declare_exchange(
+                        self.DLX_EXCHANGE, aio_pika.ExchangeType.TOPIC, durable=True
+                    )
         finally:
             await channel.close()
 

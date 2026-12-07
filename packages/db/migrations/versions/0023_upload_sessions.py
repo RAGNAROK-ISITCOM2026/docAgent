@@ -1,29 +1,33 @@
-"""`upload_sessions`: tracks temporary uploads before final processing, closing the privacy `relation_absent` gap.
- 
-WHY THIS TABLE
--------------
-Uploads are transient, staged before they become permanent documents/runs. They must be tracked
-for time-based expiry and eventual erasure/purging, requiring a dedicated table to decouple
-the temporary state from the permanent document/run state, especially for the transient upload
-ID lifecycle.
- 
+"""`upload_sessions`: transient upload state with an explicit retention clock.
+
+Purpose:
+  Track staged uploads before final document processing, separately from the permanent document
+  and run state, so incomplete uploads can expire and document-scoped erasure can reach them.
+
 Tables and columns:
   upload_sessions(tenant_id, upload_id, run_id, status, expires_at, byte_size,
   object_store_uri, created_at, completed_at).
- 
+
 Personal data:
-  YES. `object_store_uri` contains a reference to the uploaded content. The upload_id is
-  tied to a run, which is tied to a tenant and subject via `run_id`. Must be subject to
-  erasure. Registered in `app/privacy/stores.py` as `postgres.upload_sessions`.
- 
+  YES. `object_store_uri` points at uploaded content and the resource ids are linkable activity
+  data. Registered as `postgres.upload_sessions` in `app/privacy/stores.py`.
+
 Retention:
-  7 days (`expires_at` default), purged by `postgres.upload_sessions` in `purge_stores.py`.
- 
+  7 days from creation, enforced by the in-row `expires_at` clock.
+
 Erasure:
-  DELETE. Tied to the run via `run_id`. Subject scope by the associated run's subject.
+  DELETE for document scope through `upload_sessions -> runs -> jobs.document_id`, and by cascade
+  from the run. Subject scope is not supported: this table stores no subject identifier.
 
 Tenant isolation:
-  `tenant_id` in the primary key, RLS forced.
+  `tenant_id` in the primary key, RLS forced, and a composite foreign key to `runs`.
+
+Expand/contract phase:
+  Expand only. A new table; no existing table is altered.
+
+Rollback plan:
+  `downgrade` drops the table and its transient upload records. Permanent documents and runs are
+  unaffected; incomplete upload sessions must be allowed to expire or be cancelled before rollback.
 """
 
 from __future__ import annotations
@@ -39,12 +43,14 @@ down_revision = "0022_export_artifacts"
 branch_labels = None
 depends_on = None
 
-MAX_UPLOAD_BYTES = 50 * 1024 * 1024 # 50 MiB limit
+MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MiB limit
 UPLOAD_STATUS = ("pending", "processing", "completed", "failed")
+
 
 def _in_list(column: str, values: tuple[str, ...]) -> str:
     quoted = ", ".join(f"'{value}'" for value in values)
     return f"{column} IN ({quoted})"
+
 
 def upgrade() -> None:
     op.create_table(
@@ -73,9 +79,13 @@ def upgrade() -> None:
             ondelete="CASCADE",
         ),
         sa.CheckConstraint(_in_list("status", UPLOAD_STATUS), name="upload_sessions_status_known"),
-        sa.CheckConstraint("byte_size >= 0 AND byte_size <= :MAX_UPLOAD_BYTES", name="upload_sessions_byte_capped"),
         sa.CheckConstraint(
-            "status <> 'completed' OR object_store_uri IS NOT NULL", name="upload_sessions_completed_has_uri"
+            f"byte_size >= 0 AND byte_size <= {MAX_UPLOAD_BYTES}",
+            name="upload_sessions_byte_capped",
+        ),
+        sa.CheckConstraint(
+            "status <> 'completed' OR object_store_uri IS NOT NULL",
+            name="upload_sessions_completed_has_uri",
         ),
     )
     enforce_ids("upload_sessions", "run_id", "upload_id")
@@ -84,6 +94,7 @@ def upgrade() -> None:
     op.create_index("upload_sessions_run_idx", "upload_sessions", ["tenant_id", "run_id"])
     op.create_index("upload_sessions_expiry_idx", "upload_sessions", ["expires_at"])
     grant("upload_sessions", ROLE_API, "SELECT, INSERT, UPDATE, DELETE")
+
 
 def downgrade() -> None:
     drop_tenant_rls("upload_sessions")
