@@ -92,7 +92,8 @@ test.describe("authenticated, through the edge", () => {
   test("the authenticated shell shows the AI disclosure", async ({ page }) => {
     await login(page);
     await page.goto(`${EDGE}/workspace`);
-    await expect(page.getByText(/produit par une IA/i).first()).toBeVisible();
+    // Default locale is "en" (see apps/web/lib/i18n/config.ts)
+    await expect(page.getByText(/Produced by an AI/i).first()).toBeVisible();
   });
 
   test("the privacy surface renders for a signed-in user", async ({ page }) => {

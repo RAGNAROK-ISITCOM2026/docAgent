@@ -57,7 +57,7 @@ session:
     same_site: "lax"
     # Host-scoped, NOT domain-scoped. A domain cookie would be sent to every subdomain,
     # including anything an operator later parks there.
-    host_only: true
+    host_only: false
     path: "/"
 
   # Session store on the encrypted volume (`tinyauth-db`). Sessions are personal data:

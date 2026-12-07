@@ -1,0 +1,58 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "instructions": [
+    "AGENTS.md",
+    "CONTRIBUTING.md",
+    "docs/*.md"
+  ],
+  "model": "nvidia/z-ai/glm-5.3-flash",
+  "small_model": "nvidia/z-ai/glm-5.3-flash",
+  "autoupdate": true,
+  "share": "manual",
+  "permission": {
+    "bash": {
+      "*": "ask",
+      "git status*": "allow",
+      "git diff*": "allow",
+      "git log*": "allow",
+      "git branch*": "allow",
+      "git show*": "allow",
+      "npm test*": "allow",
+      "bun test*": "allow",
+      "pytest*": "allow",
+      "cargo test*": "allow",
+      "go test*": "allow"
+    },
+    "edit": "allow",
+    "webfetch": "allow"
+  },
+  "agent": {
+    "architect": {
+      "description": "Plans complex features, refactors, and system designs without modifying files",
+      "mode": "subagent",
+      "model": "nvidia/nvidia/nemotron-super-49b-v1",
+      "prompt": "You are a senior software architect. Analyze the codebase, trace dependencies, identify edge cases, and output a step-by-step implementation plan. Do not edit files.",
+      "tools": {
+        "write": false,
+        "edit": false,
+        "bash": false
+      }
+    },
+    "coder": {
+      "description": "Implements clean, modular features, bug fixes, and tests from an approved plan",
+      "mode": "subagent",
+      "model": "nvidia/moonshotai/kimi-k2-instruct",
+      "prompt": "You are an implementation engineer. Write clean, modular, strictly typed code following existing project patterns and AGENTS.md rules. Keep changes scoped to the task, handle edge cases explicitly, and run relevant tests after editing."
+    },
+    "reviewer": {
+      "description": "Audits code changes for bugs, security flaws, and performance issues",
+      "mode": "subagent",
+      "model": "nvidia/openai/gpt-oss-120b",
+      "prompt": "Review recent changes critically. Focus on race conditions, unhandled errors, security vulnerabilities, and adherence to project conventions.",
+      "tools": {
+        "write": false,
+        "edit": false
+      }
+    }
+  }
+}

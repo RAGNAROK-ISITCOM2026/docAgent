@@ -15,6 +15,9 @@ Two honesty rules hold the module together.
    a page with no recognised word all raise; `pipeline._extract_page` turns them into a `failed`
    page with zero blocks and `review.py` sends it to `needs_review`. An empty string is never
    presented as a page's text.
+
+ADR 0021: Tesseract + pdftoppm supersede OCRia-nano-1 + LiteParse.
+ADR 0021 REVERTED: OCRia-nano-1 + LiteParse reinstated as primary engine.
 """
 
 from __future__ import annotations
@@ -31,6 +34,7 @@ from typing import TYPE_CHECKING, Self
 from .errors import OcrEngineUnavailableError, OcrLanguageUnavailableError
 from .ir import BBox, BlockDraft, BlockKind
 from .ocr import PageImageRef, RenderBackend
+from .onnx_runner import OnnxOcrRunner, _parse_languages
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from .jobs import OcrJob
@@ -41,6 +45,8 @@ LANGUAGES_ENV = "OCR_LANGUAGES"
 RENDER_DPI_ENV = "OCR_RENDER_DPI"
 PAGE_TIMEOUT_ENV = "OCR_PAGE_TIMEOUT_SECONDS"
 TESSDATA_ENV = "TESSDATA_PREFIX"
+MODEL_DIR_ENV = "OCR_MODEL_DIR"
+ENGINE_KIND_ENV = "OCR_ENGINE_KIND"
 
 DEFAULT_OCR_BINARY = "tesseract"
 DEFAULT_RENDER_BINARY = "pdftoppm"
@@ -553,6 +559,11 @@ def detect_render_binary(env: Mapping[str, str] | None = None) -> str | None:
     return _which(environ.get(RENDER_BINARY_ENV, "").strip() or DEFAULT_RENDER_BINARY)
 
 
+def detect_onnx_ocr_runner(env: Mapping[str, str] | None = None) -> OnnxOcrRunner | None:
+    """Detect and build ONNX OCRia-nano-1 runner, or None if not available."""
+    return OnnxOcrRunner.detect(env)
+
+
 def render_dpi(env: Mapping[str, str] | None = None) -> int:
     environ = os.environ if env is None else env
     raw = environ.get(RENDER_DPI_ENV, "").strip()
@@ -578,6 +589,8 @@ __all__ = [
     "ISO639_1_TO_TESSERACT",
     "LANGUAGES_ENV",
     "MAX_RENDER_PIXELS",
+    "MODEL_DIR_ENV",
+    "ENGINE_KIND_ENV",
     "OCR_BINARY_ENV",
     "PAGE_TIMEOUT_ENV",
     "RENDERER_ID",
@@ -586,7 +599,9 @@ __all__ = [
     "RUNNER_ID",
     "ScratchPageRenderer",
     "TesseractRunner",
+    "OnnxOcrRunner",
     "detect_render_binary",
+    "detect_onnx_ocr_runner",
     "page_timeout",
     "parse_tesseract_tsv",
     "png_dimensions",

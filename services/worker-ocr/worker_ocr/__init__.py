@@ -60,6 +60,8 @@ from .ocr import (
     PageRendererPort,
     require_local_model_ref,
 )
+from .engine import detect_onnx_ocr_runner
+from .onnx_runner import OnnxOcrRunner
 from .pipeline import PipelineDeps, PipelineMetrics, PipelineResult, run_pipeline
 from .ports import (
     ConsumerPort,
@@ -122,6 +124,7 @@ __all__ = [
     "OcrStatus",
     "OcrWorker",
     "OcrWorkerError",
+    "OnnxOcrRunner",
     "PageBudgetExceededError",
     "PageDraft",
     "PageImageRef",
@@ -154,6 +157,7 @@ __all__ = [
     "__version__",
     "assess_page",
     "build_document_ir",
+    "detect_onnx_ocr_runner",
     "is_usable_text_layer",
     "make_assessor",
     "make_block_id",

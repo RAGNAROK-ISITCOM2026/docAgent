@@ -23,7 +23,8 @@
   "overrides": [
     {
       "files": [
-        "lib/env.ts"
+        "lib/env.ts",
+        "lib/env.client.ts"
       ],
       "rules": {
         "no-restricted-syntax": "off"

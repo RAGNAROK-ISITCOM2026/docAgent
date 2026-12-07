@@ -140,14 +140,14 @@ def test_every_refusal_field_is_loggable(tmp_path: Path) -> None:
 def test_the_default_engine_is_the_one_the_current_adr_decided() -> None:
     """This module never quietly substitutes another recogniser for the decided one.
 
-    The assertion moved from OCRIA_NANO_1 to TESSERACT when ADR 0021 superseded 0003 - the
-    property under test is unchanged and is the point of the test: an unset `OCR_ENGINE_KIND`
-    resolves to the engine the repository has decided on, and a missing binary is reported
-    against THAT engine's id rather than falling through to whatever happens to be installed.
+    ADR 0021 was reverted: OCRIA_NANO_1 is the primary engine again (ADR 0003 reinstated).
+    The property under test is unchanged: an unset `OCR_ENGINE_KIND` resolves to the engine
+    the repository has decided on, and a missing binary is reported against THAT engine's id
+    rather than falling through to whatever happens to be installed.
     """
     with pytest.raises(AdaptersUnavailableError) as caught:
         build_ocr_engine({OCR_BINARY_ENV: "/nonexistent/recogniser"})
-    assert caught.value.details["engine_id"] == EngineKind.TESSERACT.value
+    assert caught.value.details["engine_id"] == EngineKind.OCRIA_NANO_1.value
 
 
 def test_the_superseded_engine_is_still_selectable_by_name() -> None:

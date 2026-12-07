@@ -60,6 +60,7 @@ from .errors import LlmProviderRefused, WorkerConfigError
 from .logs import StderrJsonLogger
 from .ports import RunInput
 from .runtime import RuntimeDependencies, ports_factory
+from rag.qdrant_store import QdrantVectorStore, build_qdrant_store
 
 if TYPE_CHECKING:
     from docagent_shared.context import RequestContext
@@ -170,7 +171,7 @@ def build_dependencies(
     api: InternalApiClient,
     settings: RetrievalSettings,
 ) -> RuntimeDependencies:
-    """The process-scoped dependencies: lexical retrieval over the API and the optional LLM."""
+    """The process-scoped dependencies: lexical retrieval over the API, optional Qdrant, and optional LLM."""
     blocks = InternalEvidenceBlocks(api)
 
     def passages(ctx: RequestContext) -> PassageSearchPort:
@@ -178,10 +179,14 @@ def build_dependencies(
             fetch=blocks.fetch, run_id=ctx.run_id, tenant_id=ctx.tenant_id, logger=logger
         )
 
+    # Optional Qdrant vector store (P2)
+    qdrant_store = build_qdrant_store(env)
+
     return RuntimeDependencies(
         logger=logger,
         clock=SystemClock(),
         passages_factory=passages,
+        store=qdrant_store,
         min_score=settings.lexical_min_score,
         extractor_factory=extractor_factory(env, logger, enabled=settings.llm_enabled),
     )

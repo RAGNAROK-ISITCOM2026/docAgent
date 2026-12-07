@@ -16,13 +16,18 @@ license = { text = "Proprietary" }
 # `httpx` and `aio-pika` are the storage/callback and broker transports; each is imported inside
 # its adapter rather than at module scope, so importing this package still opens no socket.
 #
-# The OCR recogniser and the page renderer are **system binaries** baked into the runtime image,
-# deliberately not Python dependencies: `worker_ocr.engine` detects their absence and the
-# composition root refuses to start rather than attaching an engine that returns empty pages.
+# The OCR recogniser (OCRia-nano-1) runs via ONNX Runtime on CPU; models are baked into the
+# runtime image at /opt/models/ocria-nano-1/. The page renderer (pdftoppm) is a system binary
+# installed via apt. `worker_ocr.engine` detects their absence and the composition root refuses
+# to start rather than attaching an engine that returns empty pages.
 dependencies = [
   "aio-pika>=9.4",
   "docagent-shared",
   "httpx>=0.27",
+  "numpy>=1.26",
+  "onnxruntime>=1.18",
+  "opencv-python-headless>=4.9",
+  "pillow>=10.0",
   "pydantic>=2.7",
   "pypdf>=5.1",
 ]

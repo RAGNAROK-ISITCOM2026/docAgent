@@ -25,6 +25,8 @@ langgraph = ["langgraph>=0.2"]
 # runtime image must install this extra (`uv sync --extra runtime`); a worker built without it
 # exits EX_CONFIG at startup instead of consuming nothing.
 runtime = ["aio-pika>=9.4", "httpx>=0.27", "anthropic==2.17.0"]
+# Qdrant vector store adapter (optional, P2). Installed with `uv sync --extra qdrant`.
+qdrant = ["qdrant-client>=1.11"]
 dev = ["pytest>=8.0"]
 
 [project.scripts]

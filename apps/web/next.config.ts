@@ -7,6 +7,11 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 // root or the workspace symlink of @docagent/contracts is left behind.
 const repoRoot = path.join(here, "..", "..");
 
+// Public edge URL for WebSocket connections (browser -> edge).
+// In development this defaults to http://localhost:8080.
+// In production it must be set via the NEXT_PUBLIC_EDGE_URL environment variable.
+const edgePublicUrl = process.env.NEXT_PUBLIC_EDGE_URL ?? (process.env.NODE_ENV === "development" ? "http://localhost:8080" : "");
+
 const nextConfig: NextConfig = {
   output: "standalone",
   outputFileTracingRoot: repoRoot,
@@ -41,6 +46,10 @@ const nextConfig: NextConfig = {
   compress: true,
   eslint: { ignoreDuringBuilds: false },
   typescript: { ignoreBuildErrors: false },
+  // Inject NEXT_PUBLIC_EDGE_URL into the client bundle
+  env: {
+    NEXT_PUBLIC_EDGE_URL: edgePublicUrl,
+  },
   async headers() {
     return [
       {

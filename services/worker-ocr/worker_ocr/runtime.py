@@ -39,10 +39,13 @@ from .callback import CallbackConfig, HttpOcrCallback
 from .engine import (
     DEFAULT_LANGUAGES,
     LANGUAGES_ENV,
+    MODEL_DIR_ENV,
     OCR_BINARY_ENV,
     RENDER_BINARY_ENV,
     TesseractRunner,
+    OnnxOcrRunner,
     detect_render_binary,
+    detect_onnx_ocr_runner,
     page_timeout,
     render_dpi,
     renderer_factory,
@@ -108,11 +111,9 @@ class Runtime:
 
 
 def _engine_kind(environ: Mapping[str, str]) -> EngineKind:
-    # ADR 0021 supersedes 0003: tesseract is the engine this repository ships, so it is the
-    # default an unset variable resolves to. Leaving it at OCRIA_NANO_1 pointed the default at an
-    # engine whose artefact has never existed — a worker that refuses to start is better than one
-    # that silently reads nothing, but a default naming a superseded decision is just a trap.
-    raw = environ.get(ENGINE_KIND_ENV, "").strip().lower() or EngineKind.TESSERACT.value
+    # ADR 0003 reinstated: OCRia-nano-1 is the engine this repository ships, so it is the
+    # default an unset variable resolves to.
+    raw = environ.get(ENGINE_KIND_ENV, "").strip().lower() or EngineKind.OCRIA_NANO_1.value
     try:
         return EngineKind(raw)
     except ValueError:
@@ -138,20 +139,20 @@ def build_ocr_engine(
         log.warn("ocr.engine_disabled", env_var=ENGINE_KIND_ENV, engine_id=kind.value)
         return ResolvedEngine(None, kind, tuple(DEFAULT_LANGUAGES))
 
-    runner = TesseractRunner.detect(environ)
-    if runner is None:
-        raise AdaptersUnavailableError(
-            "no OCR recogniser binary in this image",
-            env_var=[OCR_BINARY_ENV, LANGUAGES_ENV],
-            engine_id=kind.value,
-        )
-
     if kind is EngineKind.OCRIA_NANO_1:
-        # ADR 0003's engine. `from_environment` refuses a non-local, non-absolute or absent
-        # model directory, so a missing artefact is a startup refusal, never a runtime fetch.
+        # ADR 0003's engine (reinstated after ADR 0021 revert).
+        # `detect_onnx_ocr_runner` refuses a non-local, non-absolute or absent model directory,
+        # so a missing artefact is a startup refusal, never a runtime fetch.
         if not environ.get(MODEL_DIR_ENV, "").strip():
             raise AdaptersUnavailableError(
                 "the OCRia-nano-1 artefact is not configured",
+                env_var=[MODEL_DIR_ENV, ENGINE_KIND_ENV],
+                engine_id=kind.value,
+            )
+        runner = detect_onnx_ocr_runner(environ)
+        if runner is None:
+            raise AdaptersUnavailableError(
+                "ONNX Runtime or OCRia-nano-1 models not available in this image",
                 env_var=[MODEL_DIR_ENV, ENGINE_KIND_ENV],
                 engine_id=kind.value,
             )
@@ -162,23 +163,31 @@ def build_ocr_engine(
             runner.languages,
         )
 
-    # An operator-declared substitute. The descriptor names what is really attached, because the
-    # IR records the engine per page and an IR that misreports its engine is worse than one
-    # reporting an unexpected name.
+    # Tesseract fallback (operator-declared substitute)
+    tesseract_runner: TesseractRunner | None = TesseractRunner.detect(environ)
+    if tesseract_runner is None:
+        raise AdaptersUnavailableError(
+            "no OCR recogniser binary in this image",
+            env_var=[OCR_BINARY_ENV, LANGUAGES_ENV],
+            engine_id=kind.value,
+        )
+
+    # The descriptor names what is really attached, because the IR records the engine per page
+    # and an IR that misreports its engine is worse than one reporting an unexpected name.
     return ResolvedEngine(
         LiteParseOcriaEngine(
             descriptor=OcrEngineDescriptor(
-                engine_id=runner.runner_id,
-                model_id=runner.runner_id,
-                model_revision="+".join(runner.languages),
+                engine_id=tesseract_runner.runner_id,
+                model_id=tesseract_runner.runner_id,
+                model_revision="+".join(tesseract_runner.languages),
                 parser_id="none",
                 baked_at_build=True,
-                local_path=runner.binary,
+                local_path=tesseract_runner.binary,
             ),
-            runner=runner,
+            runner=tesseract_runner,
         ),
         kind,
-        runner.languages,
+        tesseract_runner.languages,
     )
 
 

@@ -475,6 +475,7 @@ jobs:
           build_base node-base toolchain "toolchain-${SHA}"
           build_base node-base runtime "${SHA}"
 
+          # ADR 0003 reinstated (ADR 0021 reverted): OCRia-nano-1 + LiteParse is the primary engine.
           # worker-ocr copies vendor/models/ocria-nano-1/ and verifies every file against
           # infra/docker/models/ocria-nano-1.sha256. Fail closed: no staged model, no OCR image.
           if [[ ! -d "$OCR_MODEL_STAGE_DIR" ]]; then

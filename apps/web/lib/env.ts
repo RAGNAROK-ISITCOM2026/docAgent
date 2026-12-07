@@ -115,3 +115,14 @@ export const BFF_TIMEOUT_MS = 10_000;
 export const BFF_UPLOAD_TIMEOUT_MS = 60_000;
 /** A job is created and we return. Nothing here ever waits on OCR or a generation. */
 export const BFF_MAX_RETRIES = 2;
+
+/** Public edge URL for WebSocket connections (browser -> edge). */
+export function getEdgeUrl(): string {
+  const raw = read("EDGE_PUBLIC_URL") ?? (isDevelopment() ? "http://localhost:8080" : "");
+  if (!raw) throw new ConfigError("EDGE_PUBLIC_URL");
+  const url = new URL(raw);
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw new ConfigError("EDGE_PUBLIC_URL");
+  }
+  return url.toString().replace(/\/+$/, "");
+}

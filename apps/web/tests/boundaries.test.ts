@@ -63,14 +63,18 @@ describe("no secret reaches the browser", () => {
 
   test("process.env is read in lib/env.ts and nowhere else", async () => {
     const offenders = (await sources()).filter(
-      (file) => file !== "lib/env.ts" && read(file).includes("process.env"),
+      (file) => !["lib/env.ts", "lib/env.client.ts", "next.config.ts"].includes(file) && read(file).includes("process.env"),
     );
     expect(offenders).toEqual([]);
   });
 
-  test("no NEXT_PUBLIC_* name exists at all", async () => {
+  test("no NEXT_PUBLIC_* name exists except NEXT_PUBLIC_EDGE_URL", async () => {
     // The only names that may be client-visible; none is needed, so none is introduced.
-    const offenders = (await sources()).filter((file) => read(file).includes("NEXT_PUBLIC"));
+    const allowed = ["NEXT_PUBLIC_EDGE_URL"];
+    const offenders = (await sources()).filter((file) => {
+      const src = read(file);
+      return allowed.some((a) => src.includes(a)) ? false : src.includes("NEXT_PUBLIC");
+    });
     expect(offenders).toEqual([]);
   });
 

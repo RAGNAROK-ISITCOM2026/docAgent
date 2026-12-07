@@ -11,9 +11,12 @@ import { test, expect } from "@playwright/test";
 const BASE_URL = process.env["DOCAGENT_E2E_BASE_URL"] ?? "http://localhost:3200";
 
 test.describe("shell", () => {
-  test("/ redirects to the workspace", async ({ page }) => {
+  test("landing page renders without authentication", async ({ page }) => {
     await page.goto("/");
-    await expect(page).toHaveURL(/\/workspace$/);
+    // The hero heading is unique on the landing page
+    await expect(page.getByRole("heading", { level: 1 })).toContainText(/Answers with sources/i);
+    // At least one CTA link to workspace exists
+    await expect(page.getByRole("link", { name: /Open the workspace/i }).first()).toBeVisible();
   });
 
   test("healthz answers without a locale cookie or a nonce", async ({ request }) => {
@@ -47,9 +50,9 @@ test.describe("shell", () => {
 });
 
 test.describe("locale negotiation", () => {
-  test("defaults to French and ltr", async ({ page }) => {
+  test("defaults to English and ltr when no Accept-Language", async ({ page }) => {
     await page.goto("/workspace");
-    await expect(page.locator("html")).toHaveAttribute("lang", "fr");
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
     await expect(page.locator("html")).toHaveAttribute("dir", "ltr");
   });
 
@@ -86,7 +89,8 @@ test.describe("locale negotiation", () => {
     ]);
     const page = await ctx.newPage();
     await page.goto("/workspace");
-    await expect(page.locator("html")).toHaveAttribute("lang", "fr");
+    // DEFAULT_LOCALE is "en" (see apps/web/lib/i18n/config.ts)
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
     await ctx.close();
   });
 });
