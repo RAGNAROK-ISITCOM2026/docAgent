@@ -59,7 +59,11 @@ RUN : "${SOURCE_DATE_EPOCH:?SOURCE_DATE_EPOCH is required for a reproducible bui
 # The artefact is staged by the CI build job (runbook 15, step 2a) into vendor/models/ocria-nano-1/
 # and verified against infra/docker/models/ocria-nano-1.sha256.
 # If the artefact is absent or fails verification, the build fails here — fail closed.
-FROM scratch AS weights
+# This stage MUST NOT be FROM scratch: the digest check needs /bin/sh and sha256sum, neither of
+# which exists in an empty image. The pinned slim runtime supplies both without adding anything
+# to the final worker image beyond the already verified /weights/ocria-nano-1/ copy.
+# pins.lock: python-runtime
+FROM python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 AS weights
 COPY vendor/models/ocria-nano-1/ /weights/ocria-nano-1/
 COPY infra/docker/models/ocria-nano-1.sha256 /weights/ocria-nano-1.sha256
 # Verify every file against the digest register. The register uses paths relative to /weights/ocria-nano-1/.
