@@ -10,10 +10,10 @@ Nothing here constructs a client. The search backend, the Tool Broker and the An
 extraction port arrive already built, or as per-run factories the entrypoint supplies; this module
 only decides, per run, which of them the graph may see.
 
-Two per-run factories exist because their adapters are run-scoped by nature: the lexical
-retriever reads only the blocks of the document the run names, and the extraction port carries
-the run's LLM target and its spend. A process-wide instance of either would let one run's budget
-or evidence leak into another's.
+Three per-run factories exist because their adapters are run-scoped by nature: the lexical
+retriever and the run's vector store read only the blocks of the document the run names, and the
+extraction port carries the run's LLM target and its spend. A process-wide instance of any of
+them would let one run's budget or evidence leak into another's.
 """
 
 from __future__ import annotations
@@ -57,6 +57,9 @@ class RuntimeDependencies:
     # `rag.retrieval.assert_one_backend` refuses any other combination at the first search.
     embedder: EmbeddingPort | None = None
     store: VectorStorePort | None = None
+    # Per run, like `passages_factory`: the vector store as one run sees it (indexes the run's
+    # document, searches only it). When set it replaces `store` for that run.
+    store_factory: Callable[[RequestContext], VectorStorePort] | None = None
     passages_factory: Callable[[RequestContext], PassageSearchPort] | None = None
     min_score: float = DEFAULT_MIN_SCORE
     max_evidence_chunks: int = DEFAULT_MAX_EVIDENCE_CHUNKS
@@ -124,6 +127,7 @@ def build_ports(
     if corpus_policy is None:
         corpus_policy = corpus_policy_from(run_input.policy)
     passages = deps.passages_factory(ctx) if deps.passages_factory is not None else None
+    store = deps.store_factory(ctx) if deps.store_factory is not None else deps.store
     extractor = deps.extractor
     if extractor is None and deps.extractor_factory is not None:
         extractor = deps.extractor_factory(ctx, run_input)
@@ -131,7 +135,7 @@ def build_ports(
         logger=deps.logger,
         clock=deps.clock,
         embedder=deps.embedder,
-        store=deps.store,
+        store=store,
         passages=passages,
         min_score=deps.min_score,
         max_evidence_chunks=deps.max_evidence_chunks,

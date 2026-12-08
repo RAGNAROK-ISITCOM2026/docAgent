@@ -11,6 +11,7 @@ import os
 import re
 from dataclasses import dataclass, field
 from typing import Final
+from urllib.parse import urlsplit
 
 from ..errors import ValidationFailed
 from .secrets import SecretRef
@@ -20,6 +21,9 @@ DB_DSN_REF_VAR: Final = "API_DB_DSN_REF"
 REDIS_URL_REF_VAR: Final = "API_REDIS_URL_REF"
 RABBITMQ_URL_REF_VAR: Final = "API_RABBITMQ_URL_REF"
 LLM_KEY_ENCRYPTION_KEY_REF_VAR: Final = "LLM_KEY_ENCRYPTION_KEY_REF"
+QDRANT_API_KEY_REF_VAR: Final = "API_QDRANT_API_KEY_REF"
+# The collection name becomes a URL path segment, so it is a fixed shape, never free text.
+QDRANT_COLLECTION_SHAPE: Final = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 REQUIRED_VARS: Final[tuple[str, ...]] = (
     "API_ENV",
@@ -66,6 +70,12 @@ class Settings:
     # A JSON array of `llm.registry.ModelEntry`. Absent means an empty registry: no model is
     # offered for activation until someone has recorded its governance facts.
     model_catalogue_path: str | None = None
+
+    # Qdrant, reached only to erase points. No URL: the store stays unwired, so unverifiable.
+    qdrant_url: str | None = None
+    qdrant_api_key: SecretRef | None = None
+    qdrant_collection: str = "docagent_chunks"
+    qdrant_timeout_seconds: float = 10.0
 
     log_level: str = "INFO"
     log_sampling_rate: float = 1.0
@@ -164,6 +174,7 @@ class Settings:
                 "redis TTL must be between 1s and 3600s", setting="API_REDIS_DEFAULT_TTL_SECONDS"
             )
         _assert_internal_network_is_separate(self.trusted_proxy_cidrs, self.internal_peer_cidrs)
+        _assert_qdrant_is_reachable_safely(self)
         _assert_agent_services_can_hold_a_claim(self.internal_agent_service_ids)
         _assert_agent_services_can_hold_a_claim(self.internal_export_service_ids)
         if set(self.internal_export_service_ids) & set(
@@ -286,6 +297,14 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
         rabbitmq_dlq_suffix=source.get("RABBITMQ_DLQ_SUFFIX") or ".dlq",
         rabbitmq_dlq_ttl_ms=_int(source, "RABBITMQ_DLQ_TTL_MS", 7 * 24 * 3_600_000),
         model_catalogue_path=source.get("LLM_MODEL_CATALOGUE_PATH") or None,
+        qdrant_url=source.get("QDRANT_URL") or None,
+        qdrant_api_key=(
+            SecretRef(source[QDRANT_API_KEY_REF_VAR])
+            if source.get(QDRANT_API_KEY_REF_VAR)
+            else None
+        ),
+        qdrant_collection=source.get("QDRANT_COLLECTION") or "docagent_chunks",
+        qdrant_timeout_seconds=_float(source, "QDRANT_TIMEOUT_SECONDS", 10.0),
     )
 
 
@@ -313,6 +332,22 @@ def _assert_internal_network_is_separate(
                     "the internal peer network overlaps the trusted proxy network",
                     setting="API_INTERNAL_PEER_CIDRS",
                 )
+
+
+def _assert_qdrant_is_reachable_safely(settings: Settings) -> None:
+    """Refused at boot: a key sent in clear to a non-HTTP scheme, or a URL with no key at all."""
+    if settings.qdrant_url is None:
+        return
+    parts = urlsplit(settings.qdrant_url)
+    if parts.scheme not in {"http", "https"} or not parts.hostname or parts.username:
+        # Userinfo is refused too: the key travels by reference, never inside a URL.
+        raise ValidationFailed("Qdrant URL must be http(s) with a host", setting="QDRANT_URL")
+    if settings.qdrant_api_key is None:
+        raise ValidationFailed("Qdrant URL is set without a key", setting=QDRANT_API_KEY_REF_VAR)
+    if not QDRANT_COLLECTION_SHAPE.fullmatch(settings.qdrant_collection):
+        raise ValidationFailed("not a collection name", setting="QDRANT_COLLECTION")
+    if not 0 < settings.qdrant_timeout_seconds <= 60:
+        raise ValidationFailed("Qdrant timeout outside (0, 60]s", setting="QDRANT_TIMEOUT_SECONDS")
 
 
 # `run_claims.holder` in B's migration is CHECKed against this shape, deliberately: a

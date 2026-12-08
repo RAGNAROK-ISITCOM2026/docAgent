@@ -126,6 +126,7 @@ from pydantic import BaseModel
 
 from .core.identity import TrustedProxies
 from .core.logging import StructuredLogger
+from .core.qdrant_points import build_qdrant_points
 from .core.settings import Settings
 from .documents.antivirus import ClamdScanner
 from .documents.objectstore import S3QuarantineWriter
@@ -4319,9 +4320,16 @@ async def wire(app: Any, settings: Settings) -> None:
     # the single failure this design cannot detect, so those two stores keep reporting
     # `unverifiable` — which is the true answer — until a counting adapter exists.
     #
-    # The nine stores with no adapter are likewise left alone. `unwired_stores` names them; a
+    # `qdrant.chunks` is wired only when `QDRANT_URL` is set: delete by tenant + document, then an
+    # exact count as the proof. Unset, it stays unwired and reports `unverifiable`, as before.
+    # The key is resolved here, so a URL whose key variable is empty refuses to boot.
+    #
+    # The other stores with no adapter are likewise left alone. `unwired_stores` names them; a
     # stand-in that returned success would close a request on stores nobody erased.
-    erasers = wiring.register("erasers", build_erasers(connection_source=pool.acquire))
+    vector_points = build_qdrant_points(settings)
+    erasers = wiring.register(
+        "erasers", build_erasers(connection_source=pool.acquire, vector_points=vector_points)
+    )
     purgers = wiring.register("purgers", build_purgers(connection_source=pool.acquire))
     # **No purge-run repository, and that is a refusal rather than an omission.**
     # `retention_purge_runs.policy_id` is `NOT NULL` with a composite FK into
@@ -4363,6 +4371,8 @@ async def wire(app: Any, settings: Settings) -> None:
 
     app.state.readiness_probes = {"database": database_probe, "broker": broker_probe}
     app.state.closeables = [publisher, depth, fanout, realtime_subscriber, usage]
+    if vector_points is not None:
+        app.state.closeables.append(vector_points)
     _log.info(
         "composition.wired",
         kind=settings.env,

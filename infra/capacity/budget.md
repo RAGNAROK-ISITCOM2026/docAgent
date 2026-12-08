@@ -1,6 +1,7 @@
 # infra/capacity/budget.md — RAM and CPU per unit, and how to recompute it
 
 > Status: **specified**, not measured. Every number below is an *allocation*, not an observation.
+> The one host-level observation so far (about 4 GB used, 2026-12-08) is in section 3a.
 > `scripts/vps-capacity-probe` and `scripts/ocr-benchmark` have **not been run**. A number that is
 > not measured is not a budget — it is a hypothesis with a limit attached.
 >
@@ -25,24 +26,29 @@ cache and the operator's SSH session — not "allocated but unused inside a cont
 | `web` | 768m | 64m | 0.75 | 1024 | 256 | 0 |
 | `api` | 1280m | 128m | 1.5 | **2048** | 512 | 0 |
 | `worker-ocr` | 1536m | 512m | 1.0 | 256 | 256 | 600 |
-| `worker-agent` unit | **768m** | 96m | **0.75** | — | **256** | — |
-| ├ `worker-agent` | 576m | 64m | 0.5 | 512 | 192 | 300 |
+| `worker-agent` unit | **1728m** | 96m | **0.75** | — | **256** | — |
+| ├ `worker-agent` | 1536m | 64m | 0.5 | 512 | 192 | 300 |
 | └ `worker-export` | 192m | 32m | 0.25 | 128 | 64 | 500 |
 | `postgres` | 1024m | 80m | 0.75 | 1024 | 256 | 0 |
 | `redis` | 192m | 16m | 0.25 | 512 | 128 | 0 |
 | `rabbitmq` | 384m | 40m | 0.5 | 512 | 256 | 0 |
 | `versitygw` | 256m | 32m | 0.5 | 512 | 128 | 0 |
 | `alloy` | 192m | 80m | 0.25 | 128 | 128 | 800 |
-| **Total** | **6592m** | 1104m | **6.5** | — | — | — |
+| **Total** | **7552m** | 1104m | **6.5** | — | — | — |
 
 ```
-8192m host − 6592m committed = 1600m free   →  floor of 1024m satisfied, 576m of headroom
+8192m host − 7552m committed = 640m free    →  floor of 1024m VIOLATED by 384m (since 2026-12-08)
+before 2026-12-08: 6592m committed, 1600m free, 576m of headroom over the floor
 ```
+
+`worker-agent` went from 576m to 1536m on 2026-12-08 for the local embedding model; see
+section 3a. The paragraphs below describe the split as it was designed at 576m.
 
 The `edge-auth` row is the capacity-contract allocation for the whole unit; its two containers
 (the proxy and `tinyauth`, a pinned upstream image) **subdivide** it rather than adding to it, so
 the total is unchanged. Verified against the merged compose output: the two `mem_limit` values sum
-to exactly 192 MiB, and the steady-state total to exactly 6592 MiB.
+to exactly 192 MiB, and the steady-state total to exactly 6592 MiB (before the 2026-12-08
+worker-agent raise; 7552 MiB by arithmetic since, not re-verified against a render).
 
 The `worker-agent` row is subdivided the same way. `worker-export` (the same image, started as
 `docagent-export-worker`) takes 192m / 0.25 / 64 of it, so the renderer runs without the agent's
@@ -51,8 +57,8 @@ rather than added to it because the CI runner already spends 512m of the 576m he
 (`scripts/runner/github-runner@.service`); a 192m addition would have broken the floor whenever a
 build ran. Both halves are allocations, not measurements: benchmark `worker-agent`'s peak RSS on a
 full LLM run and `worker-export`'s on the largest allowed report before trusting 576m and 192m.
-The two `mem_limit` values sum to 768 MiB by arithmetic; re-verify against the merged compose
-output on the next render.
+The two `mem_limit` values sum to 1728 MiB by arithmetic since 2026-12-08 (768 MiB before);
+re-verify against the merged compose output on the next render.
 
 Transient, not in the total: `migrations` (one-shot, borrows the `api` row: 1280m / 1.0 — it
 completes before `api` starts, so it never coexists with it) and `obs-external-preflight`
@@ -91,6 +97,9 @@ table* — never to raise `mem_limit` alone until free RAM drops under the floor
 
 ## 3. Optional profiles break the floor — read before enabling
 
+Figures as designed, with `worker-agent` at 576m. Since 2026-12-08 the base alone breaks the
+floor; section 3a has the current arithmetic.
+
 | Scenario | Committed | Free | Floor of 1024m |
 | --- | --- | --- | --- |
 | base + `alloy` | 6592m | 1600m | **OK** |
@@ -117,6 +126,65 @@ files deliberately do **not** shrink another unit silently.
 numbers because it has the same shape — an I/O-bound worker with one HTTPS destination — and this
 file does not invent a new allocation for it. Treat it and `worker-agent` as mutually exclusive
 until something is measured.
+
+## 3a. 2026-12-08 demo re-budget — Qdrant and a local embedder on the demo VPS
+
+Decision (maintainer, 2026-12-08): the hackathon demo VPS runs Qdrant at its specified 768m and
+`worker-agent` embeds locally with `intfloat/multilingual-e5-small` (fastembed / ONNX Runtime,
+CPU, 470 MB fp32, 384 dimensions). This is a demo-box exception to the floor, accepted on one
+host-level observation. It is **not** the production design: section 3's options still apply
+before real documents.
+
+Committed limits (ceilings, not reservations):
+
+| Set | Committed | Free on paper | Floor of 1024m |
+| --- | --- | --- | --- |
+| base + `alloy`, `worker-agent` 576m (before) | 6592m | 1600m | OK |
+| base + `alloy`, `worker-agent` 1536m | 7552m | 640m | **VIOLATED** by 384m |
+| base + `alloy` + `qdrant`, `worker-agent` 1536m (deployed) | 8320m | −128m | **over-committed** |
+| the same + CI runner (`MemoryMax=512M`) | 8832m | −640m | **over-committed** |
+
+Observed: about **4 GB used and 4 GB free** on the VPS with the stack running (maintainer,
+2026-12-08). That figure predates this change: `worker-agent` was crash-looping at the time and
+Qdrant was not running, so neither the embedder nor Qdrant is in it.
+
+**How 1536m was derived — from a workstation, not the VPS** (section 6, 2026-12-08 rows):
+
+```
+embedder process, model loaded + 64 chunks of ~256 tokens, batch 16      ~1025 MiB peak RSS
++ worker clients not in that process (aio-pika, httpx, anthropic,
+  qdrant-client): all worker imports 205 MiB − fastembed/onnxruntime 95  ~ 110 MiB
+= estimated worker-agent peak                                            ~1135 MiB
+ceil(1135 × 1.3) rounded up to 64m (section 4, step 3)                    1536m
+```
+
+What that leaves out, so the margin is thinner than 1.3×: the worker's runtime working set during a
+run (evidence blocks, HTTP buffers, an LLM response) was not measured, only its imports; the
+workstation runs Python 3.14 where the image runs 3.12; and up to 64m of tmpfs is charged to the
+same limit (near-empty in practice: export rendering lives in `worker-export`). If the VPS peak is
+above ~1180 MiB, the rule gives 1600m; above ~1330 MiB, 1792m.
+
+**Not measured yet on the VPS:** `worker-agent` peak RSS, Qdrant's RSS, and host free RAM with both
+running. Measure after the first deploy, during an indexing run:
+
+```sh
+# per-container current usage (sample repeatedly while a document is indexed)
+docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.MemPerc}}\t{{.CPUPerc}}' \
+  | grep -E 'NAME|docagent-'
+# peak since container start (cgroup v2, kernel >= 5.19); the container sees its own cgroup
+docker exec docagent-worker-agent-1 cat /sys/fs/cgroup/memory.peak
+docker exec docagent-qdrant-1 cat /sys/fs/cgroup/memory.peak
+# host side: MemAvailable must stay >= 1024 MB, and >= 2048 MB for a build (runner-preflight)
+grep MemAvailable /proc/meminfo
+```
+
+Then set `worker-agent` to `ceil(peak × 1.3)` rounded to 64m (section 4, step 3) and record the
+result in section 6. What fails if this is wrong: the container OOM-kills at 1536m (exit 137,
+restart loop, visible in the deploy health gate); the host running short shows up as
+`runner-preflight.sh` failing `mem-headroom` before a build or deploy. Kill order under host
+pressure is unchanged: `alloy` (800), `worker-ocr` (600), `worker-export` and `qdrant` (500),
+`worker-agent` (300). If the measured peak is too high, the cheaper levers are the int8 model
+(about 118 MB, but its vectors differ, so it means a new collection) or moving Qdrant off-VPS.
 
 ## 4. How to recompute the table after a benchmark
 
@@ -159,6 +227,9 @@ off-VPS from day one. Every one of those moves is gated on the same privacy chec
 
 | Date | Commit | What was measured | Corpus | Result | Evidence |
 | --- | --- | --- | --- | --- | --- |
-| — | — | *nothing yet* | — | — | — |
+| 2026-12-08 | not recorded | host memory with the stack running, before Qdrant and the embedder | none (idle) | about 4 GB used / 4 GB free | maintainer's report; no raw probe output kept |
+| 2026-12-08 | working tree | e5-small via fastembed 0.9.1, 1 ONNX thread: load + embed 64 chunks of ~256 tokens (batch 16). **Workstation, not the VPS** | synthetic text | ~1.05 GB peak RSS (`/usr/bin/time -v`); ~6 chunks/s uncapped (the VPS caps the unit at 0.5 CPU: expect less, unmeasured); model ~465 MB on disk | team lead's report; no raw output kept |
+| 2026-12-08 | working tree | worker-agent import footprint, `/usr/bin/time -v python -c "import …"`, Python 3.14 venv (image: 3.12). **Workstation** | none | bare 13 MiB; aio-pika+httpx+anthropic 98; qdrant-client 143; fastembed+onnxruntime 95; all together 205 MiB | command output in the session; not kept |
 
-This stack has never been started. Keep this table empty until it has.
+No probe or benchmark output has been recorded yet; the row above is a spot reading, not a
+`scripts/vps-capacity-probe` run.

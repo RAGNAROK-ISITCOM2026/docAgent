@@ -442,6 +442,10 @@ class EvidenceBlocks(BaseModel):
     frozen: bool
     blocks: tuple[EvidenceBlock, ...] = Field(max_length=5000)
     truncated: bool = False
+    # The document's ACL grants, for the vector indexer's chunk labels. Empty (an older API, or a
+    # document granted to nobody) means nothing is indexed: no grant, no reader.
+    acl_principals: tuple[str, ...] = Field(default=(), max_length=1000)
+    acl_roles: tuple[str, ...] = Field(default=(), max_length=16)
 
 
 class InternalEvidenceBlocks:

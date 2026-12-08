@@ -51,6 +51,47 @@ def test_a_non_numeric_setting_is_refused_without_echoing_the_value() -> None:
     assert "lots" not in str(excinfo.value.details)
 
 
+QDRANT = {"QDRANT_URL": "https://qdrant.internal:6333", "API_QDRANT_API_KEY_REF": "QDRANT_KEY"}
+
+
+def test_qdrant_is_off_by_default_and_loads_by_reference_when_set() -> None:
+    assert load_settings(ENV).qdrant_url is None
+    settings = load_settings({**ENV, **QDRANT})
+    assert settings.qdrant_api_key is not None and settings.qdrant_api_key.name == "QDRANT_KEY"
+    assert settings.qdrant_collection == "docagent_chunks"
+    assert settings.qdrant_timeout_seconds == 10.0
+
+
+def test_a_qdrant_url_without_a_key_reference_refuses_to_boot() -> None:
+    with pytest.raises(ValidationFailed) as excinfo:
+        load_settings({**ENV, "QDRANT_URL": "http://qdrant:6333"})
+    assert excinfo.value.details == {"setting": "API_QDRANT_API_KEY_REF"}
+
+
+@pytest.mark.parametrize(
+    "url", ["ftp://qdrant:6333", "qdrant:6333", "http://", "http://user:pw@qdrant:6333"]
+)
+def test_a_qdrant_url_that_is_not_plain_http_is_refused(url: str) -> None:
+    with pytest.raises(ValidationFailed) as excinfo:
+        load_settings({**ENV, **QDRANT, "QDRANT_URL": url})
+    assert excinfo.value.details == {"setting": "QDRANT_URL"}
+    assert "pw" not in str(excinfo.value.details)
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("QDRANT_COLLECTION", "../collections"),
+        ("QDRANT_TIMEOUT_SECONDS", "0"),
+        ("QDRANT_TIMEOUT_SECONDS", "600"),
+    ],
+)
+def test_qdrant_collection_and_timeout_are_bounded(name: str, value: str) -> None:
+    with pytest.raises(ValidationFailed) as excinfo:
+        load_settings({**ENV, **QDRANT, name: value})
+    assert excinfo.value.details == {"setting": name}
+
+
 def test_secret_repr_is_redacted() -> None:
     ref = SecretRef("DOCAGENT_DB_DSN")
     assert "redacted" in repr(ref) and "redacted" in f"{ref}"

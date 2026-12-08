@@ -63,7 +63,8 @@ inside the trusted proxy network (`API_TRUSTED_PROXY_CIDRS`). From any other sou
 dropped before routing, not merely ignored.
 
 **Outbound** — PostgreSQL (reduced pool), VersityGW S3, Redis (cache only), RabbitMQ publish, and
-outbound HTTPS to the tenant-activated LLM / embedding provider via `app/llm`.
+outbound HTTPS to the tenant-activated LLM / embedding provider via `app/llm`. Qdrant over HTTP
+only when `QDRANT_URL` is set, and only to erase a document's points (`core/qdrant_points.py`).
 
 **Events** — consumes `docagent.events.v1`, persists the durable journal row, then fans out over
 `/api/v1/ws` as AG-UI events.

@@ -78,6 +78,7 @@ privacy/
   erasure.py                 # [built] the executor: per-store action, per-store proof, limits
   erasure_queue.py           # [built] the docagent.privacy.erasure.v1 consumer
   erasure_stores.py          # [built] StoreEraser adapters: PostgreSQL specs, Redis, the queue
+  erasure_vectors.py         # [built] StoreEraser for qdrant.chunks over the VectorPoints port
   purge_job.py               # [built] the daily retention purge and its run record
   purge_stores.py            # [built] StorePurger adapters: bounded PostgreSQL + Redis sweeps
   rights_repository.py       # [built] PostgreSQL intake; work blocked until identity verification exists
@@ -214,6 +215,7 @@ them so their absence is a reported fact rather than a silent pass.
 > | Capability | Module | Tests |
 > |---|---|---|
 > | `StoreEraser` for 7 PostgreSQL policy ids, Redis and the queue; per-store proof, SQLSTATE→code, named refusals | `erasure_stores.py` | `test_privacy_store_adapters.py` (47) |
+> | `StoreEraser` for `qdrant.chunks`: delete by `tenant_id` + `document_id`, exact count as proof; subject/corpus scope `scope_not_supported`; missing collection `qdrant_collection_missing` (unverifiable, never a zero) | `erasure_vectors.py` + `core/qdrant_points.py` | `test_qdrant_erasure.py` (21) |
 > | `StorePurger` for 6 PostgreSQL policy ids and Redis; bounded batches, post-sweep count, no cursor | `purge_stores.py` | same |
 > | KEK state → backend selection; `RefusingKeyCustody` kept as the default and kept refusing | `key_provisioning.py` | same |
 >
@@ -247,10 +249,14 @@ them so their absence is a reported fact rather than a silent pass.
 >   stores with supported SQL proofs, plus an explicit not-provisioned result where no store
 >   exists. Other stores remain `unverifiable` / `skipped`; a partial run cannot be reported as
 >   complete, and the purge-run repository and schedule are still absent.
-> - **No adapter exists for 8 of the 17 stores** — object storage (documents and exports),
->   Qdrant, worker temp, logs, Tinyauth, backups, the provider and already-exported copies. Each
+> - **No adapter exists for 7 of the 17 stores** — object storage (documents and exports),
+>   worker temp, logs, Tinyauth, backups, the provider and already-exported copies. Each
 >   needs a credential or a client this unit does not hold. `unwired_stores()` names them and they
 >   keep reporting `unverifiable`: an absent adapter must never read as a clean sweep.
+> - **`qdrant.chunks` is wired only when `QDRANT_URL` is set** (with `API_QDRANT_API_KEY_REF`,
+>   refused at boot without it). Unset, it stays unwired and `unverifiable`. Wired, it serves
+>   document-scoped requests only; a subject or corpus request keeps it `unverifiable`. It has
+>   not been run against a live Qdrant.
 > - **Art. 5(1)(e) is still not demonstrable.** `retention_purge_runs` has a writer now, but until
 >   a purger is wired and a scheduler runs it nightly, no row is ever written.
 > - **Two schema defects make two declared erasure actions impossible**, both proven by execution

@@ -49,10 +49,25 @@ Consequences an operator must accept:
 Every container runs non-root with all capabilities dropped, so no entrypoint can `chown` a
 volume at startup. Docker initializes a fresh named volume from the image's mount-point contents
 **and ownership**, which is what makes this work for the pinned images: `postgres` (uid 70),
-`redis` (999), `rabbitmq` (999). `versity-data` and `qdrant-data` are marked `TODO(verify)` in
-the compose files because the uid of those images is not confirmed offline; if it is root, the
-operator must pre-create the volume with the right ownership before first start, and the runbook
-must say so.
+`redis` (999), `rabbitmq` (999). `versity-data` is marked `TODO(verify)` in compose.yaml because
+that image's uid is not confirmed offline; if it is root, the operator must pre-create the volume
+with the right ownership before first start, and the runbook must say so.
+
+`qdrant-data` is that case, verified 2026-12-08 against the pinned v1.15.0 image config: the image
+runs as root and does not create `/qdrant/storage`, so a fresh volume is root-owned and Qdrant,
+running as 10007, cannot write it. Once, before the first start (rootless Docker: container root
+is the runner user, so no host `sudo` is involved):
+
+```sh
+docker volume create docagent-qdrant-data
+docker run --rm --user 0:0 --network none --entrypoint chown \
+  -v docagent-qdrant-data:/qdrant/storage \
+  qdrant/qdrant:v1.15.0@sha256:709bd2656bb929b745a956260f61a6395d09f8eed72c5bf2131985ae70f95974 \
+  10007:10007 /qdrant/storage
+```
+
+Compose then warns that the volume "already exists but was not created by Docker Compose" and uses
+it. `versity-data` was fixed the same way on the VPS (chown to 10006).
 
 ## 4. The two volumes that are deliberately not backed up
 
@@ -102,7 +117,7 @@ that unit's `mem_limit`. This is the single most commonly missed line in the cap
 | `web` | `/tmp` 64m | 64m | 64 / 768 |
 | `api` | `/tmp` 128m | 128m | 128 / 1280 |
 | `worker-ocr` | `/tmp` 64m, `/scratch` 448m | 512m | 512 / 1536 — leaves ~1024m of heap |
-| `worker-agent` | `/tmp` 32m, `/scratch` 32m | 64m | 64 / 768 |
+| `worker-agent` | `/tmp` 32m, `/scratch` 32m | 64m | 64 / 1536 |
 | `postgres` | `/tmp` 64m, `/var/run/postgresql` 16m | 80m | 80 / 1024 |
 | `redis` | `/tmp` 16m | 16m | 16 / 192 |
 | `rabbitmq` | `/tmp` 32m, `/etc/rabbitmq` 8m | 40m | 40 / 384 |

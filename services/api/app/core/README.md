@@ -53,6 +53,8 @@ core/
   cache.py                 # Redis client; refuses a key without tenant scope or without TTL
   broker.py                # Publisher port + the bus guard, validated against the generated
                            #   queue model for the routing key; no content at any depth
+  qdrant_points.py         # [built] the one Qdrant adapter: delete + exact count of one
+                           #   document's points (erasure only), filter always tenant + document
   health.py                # /healthz liveness, /readyz dependency readiness
   tests/
     test_log_allowlist.py  # unknown field dropped, allowed field kept

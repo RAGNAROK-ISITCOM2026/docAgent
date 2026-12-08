@@ -1,13 +1,18 @@
-# Qdrant — profile `qdrant`, OFF BY DEFAULT. P2 only, and only after a measured RAG benchmark.
+# Qdrant — profile `qdrant`. Off in a plain `up`; the ci-cd deploy job passes this file and
+# `--profile qdrant` (2026-12-08), so the demo VPS runs it. Use this file only together with
+# `--profile qdrant`: it makes worker-agent depend on the qdrant service.
 #
-# STATUS: specified, NOT deployed. No benchmark has been run.
+# STATUS: deployed on the hackathon demo VPS from 2026-12-08. No RAG benchmark has been run and
+# Qdrant's own RSS on this host has not been measured.
 #
-# CAPACITY WARNING — read before enabling.
-# The base stack commits 6592 MB of 8192 MB, leaving ~1.56 GB free. Adding Qdrant's 768 MB
-# leaves ~0.81 GB, which BREAKS the >= 1 GB free-system-RAM floor in infra/README.md.
-# Enabling this profile therefore requires an explicit re-budget first (see
-# infra/capacity/budget.md, "Qdrant re-budget"), not just a profile flag. This file does not
-# silently shrink another unit to make room: a capacity change is a reviewed decision.
+# CAPACITY — read before copying this to a real production host.
+# On paper the committed limits no longer fit: base stack 6592m, worker-agent raised to 1536m for
+# the local embedder (+960m), plus Qdrant's 768m = 8320m committed on an 8192m host, before the CI
+# runner's 512m. That breaks the >= 1 GB free-system-RAM floor in infra/README.md. It was accepted
+# for the demo box only, on a measurement: about 4 GB used and 4 GB free with the stack running
+# (maintainer, 2026-12-08). Limits are ceilings, not reservations, so it holds only while real
+# usage stays far below them. See infra/capacity/budget.md, "2026-12-08 demo re-budget". This
+# file does not silently shrink another unit to make room: a capacity change is a reviewed decision.
 #
 # Qdrant is NEVER the source of truth for ACL or versions. Vectors are personal data: same ACL,
 # same retention, same erasure as their document. Index only corpora whose RAG the tenant enabled.
@@ -20,7 +25,12 @@ services:
     # Required, not defaulted: this overlay is merged after compose.prod.yaml, so a
     # default here would override the production pin instead of being overridden.
     image: ${QDRANT_IMAGE:?set QDRANT_IMAGE from infra/docker/pins.lock}
-    user: "${QDRANT_UID:-10007}:${QDRANT_GID:-10007}" # TODO(verify) against the pinned image
+    # Verified against the pinned v1.15.0 amd64 image config: it runs as 0:0 and creates no qdrant
+    # user (built with USER_ID=0), so 10007 is our own non-root uid. The image does not create
+    # /qdrant/storage either, so a fresh docagent-qdrant-data volume is root-owned and Qdrant
+    # cannot write it: chown the volume to 10007 once before the first start (command in
+    # infra/compose/volumes.md section 3).
+    user: "${QDRANT_UID:-10007}:${QDRANT_GID:-10007}"
     read_only: true
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
@@ -30,13 +40,18 @@ services:
       QDRANT__TELEMETRY_DISABLED: "true" # no product telemetry leaves this VPS
       QDRANT__SERVICE__ENABLE_CORS: "false"
       QDRANT__LOG_LEVEL: ${QDRANT_LOG_LEVEL:-WARN}
+      # Without a key Qdrant serves every collection to anything on docagent-internal, so the key
+      # is required, never defaulted (fail closed). It arrives in the deploy's 0600 project env
+      # file from the QDRANT_API_KEY repository secret, the same path TINYAUTH_SESSION_SECRET
+      # takes; the clients below read the same variable, so the three can never disagree.
+      QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY:?set QDRANT_API_KEY (secret store) before enabling the qdrant profile}
     volumes:
       - type: volume
         source: qdrant-data
         target: /qdrant/storage
     tmpfs:
       - /tmp:size=32m,mode=1777,noexec,nosuid,nodev
-      - /qdrant/snapshots:size=32m,mode=0770,noexec,nosuid,nodev
+      - /qdrant/snapshots:size=32m,mode=0770,uid=${QDRANT_UID:-10007},gid=${QDRANT_GID:-10007},noexec,nosuid,nodev
     mem_limit: 768m
     mem_reservation: 256m
     memswap_limit: 768m
@@ -46,8 +61,12 @@ services:
     oom_score_adj: 500
     stop_grace_period: 30s
     healthcheck:
-      # TODO(probe) confirm the readiness path on the pinned image; /readyz exists from v1.9.
-      test: ["CMD-SHELL", "wget -q -T 3 -O /dev/null http://127.0.0.1:6333/readyz"]
+      # The pinned image has no wget and no curl (its only apt packages are ca-certificates,
+      # tzdata and libunwind8), so a wget probe could never pass and would hold the deploy's health
+      # gate until it timed out. bash is present: the image's entrypoint.sh runs under it.
+      # /readyz is on Qdrant's API-key whitelist (src/actix/mod.rs in v1.15.0), so the probe
+      # needs no key.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/6333 && printf 'GET /readyz HTTP/1.0\\r\\n\\r\\n' >&3 && head -n 1 <&3 | grep -q ' 200 '"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -55,6 +74,29 @@ services:
     # Internal only. Qdrant has no egress and publishes no port; api and worker-agent reach it
     # over docagent-internal via QDRANT_URL.
     networks: [docagent-internal]
+
+  # The clients are wired here, not in the operator env files, so enabling the profile is one
+  # decision. `environment` beats `env_file`, which also means a blank QDRANT_URL= left in
+  # /etc/docagent/*.env cannot switch the vector path off behind the operator's back.
+  # QDRANT_COLLECTION is set once for both clients: if worker-agent indexed into one collection and
+  # api erased from another, erasure would count zero points in the wrong place and report success.
+  worker-agent:
+    environment:
+      QDRANT_URL: http://qdrant:6333
+      QDRANT_API_KEY: ${QDRANT_API_KEY:?set QDRANT_API_KEY (secret store) before enabling the qdrant profile}
+      QDRANT_COLLECTION: ${QDRANT_COLLECTION:-docagent_chunks}
+    depends_on:
+      qdrant: { condition: service_healthy }
+
+  # No depends_on for api on purpose: the API plane must boot and serve while Qdrant is down. It
+  # only builds its client at boot (core/qdrant_points.py) and calls Qdrant from the erasure step,
+  # where a failed delete-and-count must leave the request open rather than close it.
+  api:
+    environment:
+      QDRANT_URL: http://qdrant:6333
+      API_QDRANT_API_KEY_REF: QDRANT_API_KEY
+      QDRANT_API_KEY: ${QDRANT_API_KEY:?set QDRANT_API_KEY (secret store) before enabling the qdrant profile}
+      QDRANT_COLLECTION: ${QDRANT_COLLECTION:-docagent_chunks}
 
 volumes:
   qdrant-data:

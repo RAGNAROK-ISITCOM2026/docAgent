@@ -21,14 +21,17 @@ below is an **allocation**, not an observation — a number that is not measured
 
 ## Impact
 
-The host is 8 GB / 4 vCPU / 0 GPU. 8192m total, **6592m committed** at steady state, leaving
-1600m free against a **1024m floor** — 576m of headroom and no more.
+The host is 8 GB / 4 vCPU / 0 GPU. 8192m total. Since 2026-12-08 the demo VPS commits **8320m**
+(base 7552m with `worker-agent` at 1536m, plus `qdrant` 768m): over-committed on paper, with no
+headroom over the **1024m floor** except what real usage leaves (`infra/capacity/budget.md` §3a).
+Before that: 6592m committed, 1600m free, 576m of headroom.
 
 | Unit | `mem_limit` | of which tmpfs | `cpu_shares` | `oom_score_adj` |
 | --- | --- | --- | --- | --- |
 | `api` | 1280m | 128m | **2048** | 0 |
 | `worker-ocr` | 1536m | 512m | 256 | **600** |
-| `worker-agent` | 768m | 64m | 512 | 300 |
+| `worker-agent` | 1536m | 64m | 512 | 300 |
+| `qdrant` *(profile, deployed)* | 768m | 64m | 256 | 500 |
 | `web` | 768m | 64m | 1024 | 0 |
 | `postgres` | 1024m | 80m | 1024 | 0 |
 | `rabbitmq` | 384m | 40m | 512 | 0 |

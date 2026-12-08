@@ -76,6 +76,10 @@ class EvidenceBlocks(_Model):
     frozen: bool
     blocks: tuple[EvidenceBlock, ...]
     truncated: bool = False
+    # Who may read the document, so the worker can label each indexed chunk with the same grant.
+    # Pseudonymous principal ids and role names only, sorted so the answer is deterministic.
+    acl_principals: tuple[str, ...] = ()
+    acl_roles: tuple[str, ...] = ()
 
 
 class RunOutputs(_Model):
@@ -177,6 +181,8 @@ async def read_evidence_blocks(
         frozen=row.acl.frozen,
         blocks=tuple(blocks),
         truncated=truncated,
+        acl_principals=tuple(sorted(row.acl.principals)),
+        acl_roles=tuple(sorted(role.value for role in row.acl.roles_allowed)),
     )
 
 

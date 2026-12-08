@@ -87,14 +87,20 @@ Entry points, by owner module (the contract nine modules import):
 
 The P1 run plane has a console entry point, an AMQP consumer, and internal API adapters for
 reading commands, claiming runs, reading evidence blocks, publishing outputs and reporting
-outcomes. Retrieval is **in-document lexical** (`orchestrator/adapters/lexical_retriever.py`,
-BM25 over `GET /internal/v1/runs/{id}/evidence-blocks`) behind the same `rag.retrieval.retrieve`
-gate as the dense path; exactly one backend is wired (`rag.retrieval.assert_one_backend`). Claim
+outcomes. Retrieval goes through the `rag.retrieval.retrieve` gate with exactly one backend
+wired (`rag.retrieval.assert_one_backend`), chosen by `QDRANT_URL`: unset, it is **in-document
+lexical** (`orchestrator/adapters/lexical_retriever.py`, BM25 over
+`GET /internal/v1/runs/{id}/evidence-blocks`); set, it is **dense**: local multilingual-e5-small
+embeddings (`orchestrator/adapters/embedder.py`, extra `embeddings`) and Qdrant (extra `qdrant`).
+In dense mode each run indexes its own document on its first search and searches only that
+document (`orchestrator/adapters/run_vector_store.py`), because the API refuses citations outside
+the run's documents. Claim
 extraction uses Claude (`orchestrator/adapters/anthropic_extractor.py`) only when the API sends an
 LLM target for the run and `LLM_PLATFORM_KEY_ENABLED` is set here; otherwise the run is
 deterministic. Outputs go to `PUT /internal/v1/runs/{id}/outputs` before the ledger settles, and
 every run settles `awaiting_review`. The worker is in the default Compose set; the
-`retrieval_stack_not_wired` refusal is gone. Dense retrieval (Embedding/VectorStore) remains P2.
+`retrieval_stack_not_wired` refusal is gone. Dense retrieval is wired (2026-12-08) but its
+relevance threshold and corpus-wide search remain P2: see `rag/README.md` section 4.
 
 ## 3. Interfaces & contracts
 

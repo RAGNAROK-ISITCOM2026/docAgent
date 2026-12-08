@@ -47,6 +47,8 @@ orchestrator/
     availability.py        #   AdapterUnavailable, missing_runtime_clients
     amqp.py                #   AmqpConsumer: ConsumerPort over AMQP
     internal_api.py        #   InternalRunInput / InternalRunLedger / InternalRunCallback
+    embedder.py            #   E5Embedder: local multilingual-e5-small (extra `embeddings`)
+    run_vector_store.py    #   RunDocumentVectorStore: index the run's document, search only it
   tests/                   # 390 tests
     conftest.py            #   a fake for every port, including the five agent ports
     test_decision.py 18    test_graph.py 29     test_state.py 12      test_runs.py 65
@@ -187,7 +189,8 @@ nothing the CIDR gate does not already decide.
 **The claim route exists.** `services/api/app/internal_v1.py` implements
 `POST /internal/v1/runs/{run_id}/claim` alongside the command and callback routes. The worker's
 HTTP adapter uses the internal service identity and tenant-scoped API surface; the container is no
-longer gated: retrieval is in-document lexical (`adapters/lexical_retriever.py`), see below.
+longer gated: retrieval is in-document lexical (`adapters/lexical_retriever.py`), or dense over
+Qdrant when `QDRANT_URL` is set (`adapters/run_vector_store.py`), see below.
 
 **The status mapping is the security-relevant part**, because it decides what is retried:
 
@@ -375,6 +378,11 @@ three fixes were mutation-checked — restoring each defect turns a named test r
       zero chunks means retrieval can return nothing and therefore cannot cite anything wrong. A
       stub embedder returning plausible vectors would be worse than not starting.
       Qdrant is optional by ADR 0005 and the embedder is a capacity decision.
+- [x] Dense retrieval wired (2026-12-08): with `QDRANT_URL` set, `build_dependencies()` wires
+      `E5Embedder` (query prefix) and a per-run `RunDocumentVectorStore` instead of the lexical
+      retriever. Startup refuses `qdrant_client_not_installed` / `embeddings_client_not_installed`
+      / `embedding_model_unavailable` rather than wiring half a backend. Indexing happens on a
+      run's first search; search is scoped to the run's document.
 - [ ] Nothing populates `PolicySnapshot`'s new corpus fields yet. The producer is `services/api`;
       until it does, retrieval stays blocked — correctly, and now because of a missing *input*
       rather than a missing code path. Raised as I4-3 in `scratchpad/handoff.md`.

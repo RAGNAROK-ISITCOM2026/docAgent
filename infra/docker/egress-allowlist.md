@@ -21,6 +21,7 @@ Enforcement points, in order of preference:
 | `edge-auth` | `web`, `api`, Tinyauth | internal | outbound | routing `/` → `web`, `/api/v1` → `api`, `/ws` → `api` realtime, forward-auth sub-request | internal network |
 | `web` | `api` | internal | outbound | BFF calls only. No queue, no storage, no provider credential reaches this unit | internal network |
 | `api` | PostgreSQL, Redis, RabbitMQ, VersityGW | internal | outbound | state, cache, job publish, object refs | internal network |
+| `api` | Qdrant | internal | outbound | erasure only: delete a document's points by tenant + document, then count them; profile `qdrant` | internal network |
 | `api` | antivirus scanner | internal | outbound | mandatory scan; scanner unavailable → the document stays in quarantine | internal network |
 | `api` | Alloy collector (OTLP) | internal | outbound | traces and metrics: identifiers, model, token count, duration, cost, error code — nothing else | internal network |
 | `api` | tenant-activated LLM / embedding endpoint | 443/tcp out | outbound | provider gateway; HTTPS only, SSRF-guarded, only providers the tenant activated | firewall + SSRF guard |
@@ -28,7 +29,7 @@ Enforcement points, in order of preference:
 | `worker-ocr` | **nothing on the internet** | — | — | OCRia-nano-1 weights are baked at build time; this unit is the only one that touches raw document bytes, so it gets no path off the host | internal network only, no firewall exception exists |
 | `worker-agent` | PostgreSQL, RabbitMQ, VersityGW, Redis, Alloy | internal | outbound | run state, checkpoints, exports, telemetry | internal network |
 | `worker-agent` | tenant-activated LLM / embedding endpoint | 443/tcp out | outbound | agent generations and embeddings. No automatic fallback to another provider, no silent region change | firewall + SSRF guard |
-| `worker-agent` | Qdrant | internal (or 443 out if external) | outbound | retrieval; profile `qdrant` only, off by default. External Qdrant requires the privacy checklist first | internal network / firewall |
+| `worker-agent` | Qdrant | internal (or 443 out if external) | outbound | indexing and retrieval; profile `qdrant`, on in the ci-cd deploy since 2026-12-08 (on-VPS). External Qdrant requires the privacy checklist first | internal network / firewall |
 | `worker-agent` | GitHub API | 443/tcp out | outbound | profile `github-docs` only, off by default: read-only clone, no code execution | firewall, enabled with the profile |
 | `postgres`, `redis`, `rabbitmq`, `versitygw` | nothing | — | — | data services never initiate outbound traffic | internal network |
 | `alloy` | external Grafana / Loki / Prometheus endpoint | 443/tcp out | outbound | telemetry shipping when observability is externalised | firewall, profile `obs-external` |

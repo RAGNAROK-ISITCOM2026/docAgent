@@ -444,13 +444,17 @@ def _block_qdrant_client(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_the_entrypoint_imports_without_the_qdrant_extra(monkeypatch: pytest.MonkeyPatch) -> None:
     """Regression: a module-level qdrant import crash-looped worker-agent on the VPS."""
     _block_qdrant_client(monkeypatch)
+    # fastembed joined qdrant_client as an optional extra: the same rule holds for it.
+    monkeypatch.setitem(sys.modules, "fastembed", None)
     # Re-importing rebinds the package attribute too; registering it restores it at teardown.
     monkeypatch.setattr(sys.modules["orchestrator"], "entrypoint", entrypoint)
     monkeypatch.delitem(sys.modules, "orchestrator.entrypoint", raising=False)
     monkeypatch.delitem(sys.modules, "rag.qdrant_store", raising=False)
     reloaded = importlib.import_module("orchestrator.entrypoint")
-    assert reloaded._build_vector_store({}) is None
-    assert reloaded._build_vector_store({"QDRANT_URL": "   "}) is None
+    for env in ({}, {"QDRANT_URL": "   "}):
+        settings = reloaded.check_retrieval_settings(env)
+        assert isinstance(settings, reloaded.RetrievalSettings)
+        assert settings.vector_enabled is False
 
 
 def test_a_configured_qdrant_without_its_client_refuses_at_boot(

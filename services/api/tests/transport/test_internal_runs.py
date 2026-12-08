@@ -67,7 +67,13 @@ def _context(roles: frozenset[Role] = frozenset({Role.READER})) -> RequestContex
     )
 
 
-def _seed(app: FastAPI, *, roles: frozenset[Role] = frozenset({Role.READER})) -> FakeIrReader:
+def _seed(
+    app: FastAPI,
+    *,
+    roles: frozenset[Role] = frozenset({Role.READER}),
+    principals: frozenset[str] = frozenset(),
+    roles_allowed: frozenset[Role] = frozenset({Role.READER}),
+) -> FakeIrReader:
     now = datetime.now(UTC)
     row = DocumentRow(
         acl=AclRecord(
@@ -77,7 +83,8 @@ def _seed(app: FastAPI, *, roles: frozenset[Role] = frozenset({Role.READER})) ->
             acl_version="1",
             state=ResourceState.READY,
             sensitivity=Sensitivity.INTERNAL,
-            roles_allowed=frozenset({Role.READER}),
+            principals=principals,
+            roles_allowed=roles_allowed,
             rag_enabled=True,
         ),
         metadata=Document(
@@ -250,6 +257,7 @@ def test_evidence_blocks_are_citable_and_drop_what_cannot_be_cited() -> None:
     body = response.json()
     assert body["acl_version"] == "1" and body["corpus_id"] == "corpus-1"
     assert body["rag_enabled"] is True and body["frozen"] is False
+    assert body["acl_principals"] == [] and body["acl_roles"] == ["reader"]
     (block,) = body["blocks"]
     assert block == {
         "document_id": "doc-1",
@@ -261,6 +269,21 @@ def test_evidence_blocks_are_citable_and_drop_what_cannot_be_cited() -> None:
         "sensitivity": "internal",
     }
     assert reader.reads == 1
+
+
+def test_evidence_blocks_carry_the_documents_grants_sorted() -> None:
+    """The worker labels every indexed chunk with these, so they must be the row's own grants."""
+    app = build_app()
+    _seed(
+        app,
+        principals=frozenset({"user-9", "user-1"}),
+        roles_allowed=frozenset({Role.REVIEWER, Role.EDITOR, Role.READER}),
+    )
+    response = _get(app, "/internal/v1/runs/run-1/evidence-blocks")
+    assert response.status_code == 200, response.text[:300]
+    body = response.json()
+    assert body["acl_principals"] == ["user-1", "user-9"]
+    assert body["acl_roles"] == ["editor", "reader", "reviewer"]
 
 
 def test_another_tenant_reads_no_blocks() -> None:

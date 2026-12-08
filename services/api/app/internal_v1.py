@@ -108,6 +108,7 @@ PATCH /internal/v1/documents/{document_id}/versions/{version_id}/ocr
 GET   /internal/v1/runs/{run_id}/evidence-blocks          (internal_runs.py)
       X-Tenant-Id, Remote-Service
       200 -> {acl_version, corpus_id, rag_enabled, frozen, truncated,
+              acl_principals[], acl_roles[],   (the document's grants, sorted)
               blocks[<=5000]: {document_id, version_id, source_hash, page_number, block_id,
                                text<=20000, sensitivity}}
       read AS THE RUN'S CALLER through documents.service.read_document_text

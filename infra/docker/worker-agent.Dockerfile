@@ -6,8 +6,9 @@
 #   requires      : docagent/python-base:$GIT_SHA (the same shared layer as api and worker-ocr)
 #   scratch mounts: tmpfs /tmp, tmpfs /scratch (export rendering, checkpoint staging)
 #   listens on    : nothing. No HTTP port, no inbound socket.
-#   egress        : data unit, OTLP collector, tenant-activated provider endpoint only --
-#                   see egress-allowlist.md. No model weights in this image.
+#   egress        : data unit, Qdrant (internal), OTLP collector, tenant-activated provider
+#                   endpoint only -- see egress-allowlist.md. No generative weights in this image;
+#                   one CPU embedding model (multilingual-e5-small, ONNX) is baked at build time.
 
 ARG GIT_SHA
 ARG BASE_DIGEST
@@ -47,14 +48,35 @@ COPY services/shared/pyproject.toml /src/services/shared/
 #   worker.startup_refused error_code=runtime_extra_not_installed invalid_fields=[aio_pika, httpx]
 # and restart-looped on exit 78. The guard is correct; the image was wrong. It must be on BOTH
 # sync lines: the first is the layer that actually resolves third-party wheels.
-RUN uv sync --frozen --no-dev --extra runtime --no-install-project --no-install-package docagent-shared
+# --extra qdrant (qdrant-client) and --extra embeddings (fastembed + onnxruntime) follow the same
+# rule: on both lines, or the second sync installs what the first did not cache.
+RUN uv sync --frozen --no-dev --extra runtime --extra qdrant --extra embeddings \
+      --no-install-project --no-install-package docagent-shared
 
 COPY services/shared /src/services/shared
 COPY services/worker-agent /src/services/worker-agent
-RUN uv sync --frozen --no-dev --extra runtime --no-editable
+RUN uv sync --frozen --no-dev --extra runtime --extra qdrant --extra embeddings --no-editable
+
+# Embedding model, downloaded HERE because the runtime has no egress to Hugging Face and runs with
+# HF_HUB_OFFLINE=1. This grows the image by about 0.5 GB (onnx/model.onnx alone is 470 MB fp32).
+# fastembed fetches the repository's `main` branch, so the two files that decide the vectors are
+# checked against the digests Hugging Face published on 2026-12-08 (repo revision
+# 614241f622f53c4eeff9890bdc4f31cfecc418b3): an upstream change fails the build instead of
+# silently producing vectors that no longer match the stored collection.
+ENV FASTEMBED_CACHE_PATH=/opt/models/fastembed \
+    HF_HUB_DISABLE_TELEMETRY=1
+RUN /opt/venv/bin/python -m orchestrator.adapters.embedder \
+ && onnx="$(find /opt/models/fastembed -path '*/onnx/model.onnx' -print -quit)" \
+ && test -n "$onnx" \
+ && echo "ca456c06b3a9505ddfd9131408916dd79290368331e7d76bb621f1cba6bc8665  ${onnx}" \
+    | sha256sum --check --strict - \
+ && tokenizer="$(find /opt/models/fastembed -name tokenizer.json -print -quit)" \
+ && test -n "$tokenizer" \
+ && echo "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39  ${tokenizer}" \
+    | sha256sum --check --strict -
 
 RUN : "${SOURCE_DATE_EPOCH:?SOURCE_DATE_EPOCH is required for a reproducible build}" \
- && find /opt/venv -newermt "@${SOURCE_DATE_EPOCH}" -print0 \
+ && find /opt/venv /opt/models -newermt "@${SOURCE_DATE_EPOCH}" -print0 \
     | xargs -0r touch --no-dereference --date="@${SOURCE_DATE_EPOCH}"
 
 # ---------------------------------------------------------------- runtime ----
@@ -85,9 +107,18 @@ RUN groupadd --system --gid 10004 worker-agent \
  && install -d -o 10004 -g 10004 -m 0770 /scratch
 
 COPY --from=builder --chown=0:0 /opt/venv /opt/venv
+# Root-owned and world-readable (0644/0755 from the build umask): uid 10004 can load the model
+# but never rewrite it, and the read-only root filesystem enforces the same at run time.
+COPY --from=builder --chown=0:0 /opt/models/fastembed /opt/models/fastembed
 
-# No local weights and no local inference: this unit calls the tenant-activated endpoint over
-# HTTPS. There is no offline fallback and no silent switch to another provider.
+# No generative weights and no local generation: LLM calls go to the tenant-activated endpoint
+# over HTTPS, with no offline fallback and no silent switch to another provider. The only local
+# inference is the e5-small embedder above, which keeps document text inside this worker.
+# HF_HUB_OFFLINE=1 turns a missing model into a startup refusal, never a download attempt.
+ENV FASTEMBED_CACHE_PATH=/opt/models/fastembed \
+    HF_HUB_OFFLINE=1 \
+    HF_HUB_DISABLE_TELEMETRY=1
+
 ENV TMPDIR=/tmp \
     XDG_CACHE_HOME=/scratch \
     OMP_NUM_THREADS=1 \

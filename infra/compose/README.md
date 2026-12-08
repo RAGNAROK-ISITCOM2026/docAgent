@@ -156,7 +156,7 @@ Known gaps, not yet closed:
 | `worker-agent` | `worker-agent`, `worker-export` | LangGraph + agents + retrieval; report export renderer | Async processing, own concurrency limits and tool allowlist |
 | data | `postgres`, `redis`, `rabbitmq`, `versitygw` | Persistent stores and private queues | One trust zone, one network, no egress |
 | observability | `alloy` | Alloy collector (Grafana/Loki/Prometheus external at start) | Keep memory headroom |
-| `qdrant` *(optional)* | `qdrant` | Qdrant | Only after a measured RAG benchmark **and** a re-budget |
+| `qdrant` *(optional)* | `qdrant` | Qdrant | In the ci-cd deploy since 2026-12-08 on the demo VPS only, under a demo re-budget with no RAG benchmark ([`../capacity/budget.md`](../capacity/budget.md) §3a) |
 | `worker-github-docs` *(optional)* | `worker-github-docs` | Read-only documentation ingestion | P3, off by default |
 
 `migrations` is a one-shot inside the `api` unit, not a ninth unit: same image, same identity,
@@ -174,8 +174,9 @@ remain unverified, provider keys stay server-side, and the Anthropic transport i
 **`worker-agent` is in the default `up` set (2026-12-05).** It used to sit behind the `workers`
 profile because startup refused with `retrieval_stack_not_wired`. Retrieval is now in-document
 lexical (BM25 over the run's own document blocks, read as the run's caller through
-`GET /internal/v1/runs/{id}/evidence-blocks`), so it needs no embedder and no vector store; Qdrant
-stays out. Remaining refusals are configuration only (exit 78, variable named). With
+`GET /internal/v1/runs/{id}/evidence-blocks`), so it needs no embedder and no vector store. Since
+2026-12-08 the deploy also runs the `qdrant` profile and the image carries a local embedder, so
+`QDRANT_URL` (set by `compose.qdrant.yaml`) selects vector retrieval instead. Remaining refusals are configuration only (exit 78, variable named). With
 `LLM_PLATFORM_KEY_ENABLED` off the worker still runs, deterministically, with no LLM call; CI
 asserts worker-agent is present without a profile.
 
@@ -189,21 +190,23 @@ asserts worker-agent is present without a profile.
 | `web` | 768m | 0.75 | 1024 | 256 | Bounded Next.js server workers |
 | `api` | 1280m | 1.5 | **2048** | 512 | **CPU priority**: twice any other unit's weight |
 | `worker-ocr` | 1536m | 1.0 | 256 | 256 | Concurrency 1; 512m of that is tmpfs |
-| `worker-agent` unit | **768m** | **0.75** | — | **256** | the capacity-table row, subdivided below |
-| ├ `worker-agent` | 576m | 0.5 | 512 | 192 | Mostly I/O against the provider |
+| `worker-agent` unit | **1728m** | **0.75** | — | **256** | the capacity-table row, subdivided below |
+| ├ `worker-agent` | 1536m | 0.5 | 512 | 192 | Provider I/O plus the local e5-small embedder (sized from a workstation measurement, not the VPS) |
 | └ `worker-export` | 192m | 0.25 | 128 | 64 | Pure-Python renderers, one export at a time; internal network only |
 | `postgres` | 1024m | 0.75 | 1024 | 256 | Small connection pool |
 | `redis` | 192m | 0.25 | 512 | 128 | `maxmemory` + eviction; cache-only |
 | `rabbitmq` | 384m | 0.5 | 512 | 256 | High-watermark 0.6; queue limits + DLQ |
 | `versitygw` | 256m | 0.5 | 512 | 128 | Gateway only; data on the POSIX volume |
 | `alloy` | 192m | 0.25 | 128 | 128 | Light collection |
-| `qdrant` *(profile)* | 768m | 0.5 | 256 | 256 | **Requires re-budgeting the rows above** |
+| `qdrant` *(profile)* | 768m | 0.5 | 256 | 256 | Deployed on the demo VPS; over-commits the host on paper (budget §3a) |
 | `worker-github-docs` *(profile)* | 768m | 0.75 | 256 | 256 | Reuses `worker-agent`'s budget; no row of its own exists |
 
-Total committed: **6592m of 8192m**, leaving 1600m free — above the 1024m floor. The two
-containers of the `edge-auth` unit *share* its 192m / 0.25 / 128 row, and `worker-agent` and
-`worker-export` share the `worker-agent` unit's 768m / 0.75 / 256 row; a unit budget is
-subdivided, never increased.
+Total committed: **7552m of 8192m** without `qdrant` (640m free, **below** the 1024m floor), and
+**8320m** with it as deployed since 2026-12-08 — over-committed on paper and accepted for the demo
+VPS only on a measured ~4 GB of real use ([`../capacity/budget.md`](../capacity/budget.md) §3a).
+Before 2026-12-08 the total was 6592m. The two containers of the `edge-auth` unit *share* its
+192m / 0.25 / 128 row, and `worker-agent` and `worker-export` share the `worker-agent` unit's
+1728m / 0.75 / 256 row; a unit budget is subdivided, never increased.
 Every number traces to [`../README.md`](../README.md) section 5; the arithmetic, the
 `oom_score_adj` kill order and the recompute procedure are in
 [`../capacity/budget.md`](../capacity/budget.md). `memswap_limit` equals `mem_limit` everywhere:
@@ -386,8 +389,10 @@ them: `PRIVACY_LOG_REDACTION`, `WORKER_HEARTBEAT_PATH`, `WORKER_HEARTBEAT_MAX_AG
 - Back-pressure above `QUEUE_BACKPRESSURE_THRESHOLD`: `api` refuses with a typed error instead of
   letting the queue grow.
 - Keep >= 1024m system RAM free. **Enabling `qdrant` or `github-docs` breaks that floor** and
-  requires a re-budget first; neither file shrinks another unit silently.
-- Optional units are off by default: `qdrant`, `github-docs`, external observability.
+  requires a re-budget first; neither file shrinks another unit silently. The demo VPS runs
+  `qdrant` under the 2026-12-08 demo re-budget (`../capacity/budget.md` §3a).
+- Optional units are off in a plain `up`: `qdrant`, `github-docs`, external observability. The
+  ci-cd deploy passes `compose.qdrant.yaml` with `--profile qdrant` since 2026-12-08.
 - Agents hold no general storage credentials; each unit has its own identity and distinct secrets.
 - No Docker socket mount, no sensitive host mount, in any unit, for any reason — including
   logging and metrics. The consequence is that the collector reads OTLP rather than container

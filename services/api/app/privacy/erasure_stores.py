@@ -71,6 +71,7 @@ from typing import Any, Final, Protocol
 from ..core.logging import StructuredLogger
 from ..errors import ValidationFailed
 from .erasure import ErasureTarget, StoreProof
+from .erasure_vectors import QdrantChunksEraser, VectorPoints
 from .retention import ALL_STORES, rule_for
 from .schemas import RightsScope
 from .stores import NOT_PROVISIONED
@@ -718,6 +719,7 @@ def build_erasers(
     connection_source: ConnectionSource | None = None,
     redis_keyspace: RedisKeyspace | None = None,
     queue_references: QueueReferences | None = None,
+    vector_points: VectorPoints | None = None,
     specs: Sequence[PostgresErasureSpec] = POSTGRES_SPECS,
 ) -> dict[str, Any]:
     """The `erasers` mapping `execute_sweep` takes, keyed by policy id.
@@ -739,6 +741,8 @@ def build_erasers(
         erasers["redis.cache"] = RedisCacheEraser(redis_keyspace)
     if queue_references is not None:
         erasers["rabbitmq.queues"] = QueueReferenceEraser(queue_references)
+    if vector_points is not None:
+        erasers["qdrant.chunks"] = QdrantChunksEraser(vector_points)
 
     _log.info(
         "privacy.erasure.adapters_built",

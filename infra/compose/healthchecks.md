@@ -19,7 +19,7 @@
 | `rabbitmq` | `rabbitmq-diagnostics -q ping` | 30s | 10s | 5 | 60s | 210s |
 | `versitygw` | `nc -z 127.0.0.1 $VGW_HEALTH_PORT` — **TODO(probe)**, see §3 | 15s | 5s | 4 | 20s | 80s |
 | `alloy` | Bash TCP request to `/-/ready`; require HTTP 200 | 30s | 5s | 3 | 20s | 110s |
-| `qdrant` *(profile)* | `wget` on `http://127.0.0.1:6333/readyz` | 30s | 5s | 3 | 30s | 120s |
+| `qdrant` *(profile)* | Bash TCP request to `/readyz`; require HTTP 200 | 30s | 5s | 3 | 30s | 120s |
 | `migrations` | none — one-shot; success is exit code 0 | — | — | — | — | — |
 | `obs-external-preflight` | none — one-shot; success is exit code 0 | — | — | — | — | — |
 
@@ -40,7 +40,9 @@ attack surface for no benefit, so each probe uses something the image already ne
   `/readyz` (readiness, touches the stores), because `depends_on` must gate on readiness.
 - `web` — the Node runtime (`node -e`, `http.get`).
 - `postgres`, `redis`, `rabbitmq` — the store's own client/diagnostic binary.
-- `edge-auth`, `qdrant`, `versitygw` — BusyBox `wget` / `nc`.
+- `edge-auth`, `versitygw` — BusyBox `wget` / `nc`.
+- `qdrant` — `bash`'s `/dev/tcp`, like `alloy`: the pinned v1.15.0 image has neither `wget` nor
+  `curl` (verified from its image config, 2026-12-08). `/readyz` needs no API key.
 - `alloy` — `/bin/bash`'s `/dev/tcp`; the pinned image does not include `wget`. The `$status`
   shell variable is written as `$$status` in Compose YAML so Compose passes it through unchanged.
 
@@ -53,7 +55,8 @@ attack surface for no benefit, so each probe uses something the image already ne
 | `docagent/worker-ocr` | `sh`, `date`, `stat` (coreutils), and a loop that touches `WORKER_HEARTBEAT_PATH` |
 | `docagent/worker-agent` | same as `worker-ocr` |
 | `docagent/edge-auth-{caddy,nginx}` | BusyBox `wget`; a `/healthz` route on plaintext 8080, unauthenticated, revealing nothing |
-| third-party (`tinyauth`, `qdrant`, `versitygw`) | `wget` or `nc` — **unverified**; if absent, the probe must be replaced, not dropped |
+| third-party (`tinyauth`, `versitygw`) | `wget` or `nc` — **unverified**; if absent, the probe must be replaced, not dropped |
+| `qdrant/qdrant:v1.15.0` | `bash`, `head`, `grep` (Debian bookworm base); probe `/readyz` over Bash `/dev/tcp`, requiring HTTP 200 |
 | `grafana/alloy:v1.10.0` | `/bin/bash`; probe its `/-/ready` endpoint over Bash `/dev/tcp`, requiring HTTP 200 |
 
 If a pinned third-party image lacks its probe binary, the fix is a different probe (or an

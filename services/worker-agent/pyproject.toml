@@ -27,6 +27,9 @@ langgraph = ["langgraph>=0.2"]
 runtime = ["aio-pika>=9.4", "httpx>=0.27", "anthropic==2.17.0"]
 # Qdrant vector store adapter (optional, P2). Installed with `uv sync --extra qdrant`.
 qdrant = ["qdrant-client>=1.11"]
+# Local CPU embeddings (ONNX) for the Qdrant indexer and the query path. Pinned exactly: the
+# model's vectors must stay comparable across rebuilds, and one dimension per collection.
+embeddings = ["fastembed==0.9.1"]
 dev = ["pytest>=8.0"]
 
 [project.scripts]

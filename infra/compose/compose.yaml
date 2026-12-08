@@ -465,11 +465,15 @@ services:
       - /tmp:size=32m,mode=1777,noexec,nosuid,nodev
       # Same as worker-ocr above; this unit runs as 10004.
       - /scratch:size=32m,mode=0770,uid=10004,gid=10004,noexec,nosuid,nodev
-    # 768m / 0.75 / 256 is the worker-agent UNIT's row in infra/capacity/budget.md; worker-export
+    # 1728m / 0.75 / 256 is the worker-agent UNIT's row in infra/capacity/budget.md; worker-export
     # below takes 192m / 0.25 / 64 of it, so the two never sum past the row.
-    mem_limit: 576m
+    # 576m -> 1536m on 2026-12-08 ("2026-12-08 demo re-budget" in budget.md): the process now loads
+    # multilingual-e5-small (470 MB fp32) in onnxruntime. ceil(~1135 MiB x 1.3) from a WORKSTATION
+    # measurement (embedder ~1025 MiB peak + ~110 MiB of worker clients); the run-time working set
+    # and the VPS itself are unmeasured, so re-derive from the VPS peak before trusting it.
+    mem_limit: 1536m
     mem_reservation: 256m
-    memswap_limit: 576m
+    memswap_limit: 1536m
     cpus: 0.5
     cpu_shares: 512
     pids_limit: 192

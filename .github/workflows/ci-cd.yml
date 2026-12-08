@@ -100,8 +100,10 @@ jobs:
             -f infra/compose/compose.prod.yaml
           )
           "${production[@]}" config --quiet
-          # worker-agent is in the default deploy since in-document lexical retrieval replaced
-          # the missing vector stack (no profile). Qdrant stays out: nothing indexes into it.
+          # worker-agent is in the default set with no profile. Qdrant must stay out of THIS
+          # render (base + observability + prod): it lives only in compose.qdrant.yaml behind
+          # `--profile qdrant`, which the deploy job adds explicitly (since 2026-12-08), so the
+          # vector store can never ride into a deploy that did not ask for it.
           if ! "${production[@]}" config --format json \
             | jq -e '.services as $s
               | ($s | has("alloy"))
@@ -552,6 +554,11 @@ jobs:
       COMPOSE_FILE_MAIN: infra/compose/compose.yaml
       COMPOSE_FILE_OBSERVABILITY: infra/compose/compose.observability.yaml
       COMPOSE_FILE_PROD: infra/compose/compose.prod.yaml
+      # Qdrant joined the deploy set on 2026-12-08 (demo re-budget, infra/capacity/budget.md
+      # section 3a). Every compose call below passes this file AND `--profile qdrant`, so apply,
+      # diagnostics and rollback all see the same project. COMPOSE_PROFILES stays empty so no
+      # other profile can ride along unreviewed.
+      COMPOSE_FILE_QDRANT: infra/compose/compose.qdrant.yaml
       COMPOSE_PROFILES: ""
       GIT_SHA: ${{ needs.build.outputs.image_tag }}
       EDGE_PROXY: ${{ needs.build.outputs.edge_proxy }}
@@ -594,25 +601,11 @@ jobs:
       - name: Runner preflight
         run: scripts/runner/runner-preflight.sh --mode deploy --json
 
-      - name: Refuse deployment while disabled services are running
-        run: |
-          set -Eeuo pipefail
-          # Never activate Qdrant. Do not stop or remove anything here: if an operator has it
-          # running, fail closed and require explicit review. worker-agent left this list when it
-          # joined the default deploy (in-document lexical retrieval).
-          active=()
-          for service in qdrant; do
-            if [[ -n "$(docker ps \
-              --filter 'label=com.docker.compose.project=docagent' \
-              --filter "label=com.docker.compose.service=${service}" \
-              --quiet)" ]]; then
-              active+=("$service")
-            fi
-          done
-          if (( ${#active[@]} )); then
-            echo "::error::disabled service(s) are already running: ${active[*]}; no containers were changed"
-            exit 1
-          fi
+      # The "Refuse deployment while disabled services are running" step was removed on
+      # 2026-12-08: its only entry, qdrant, is deliberately in the deploy set since then
+      # (maintainer decision; compose.qdrant.yaml + --profile qdrant below). If a service is ever
+      # disabled again, restore that guard: fail closed when a docagent container of the disabled
+      # service is already running, and change no container.
 
       - name: Local image preflight (the deployable set is on this machine)
         run: |
@@ -684,6 +677,9 @@ jobs:
           WORKER_AGENT_RABBITMQ_URL: ${{ secrets.WORKER_AGENT_RABBITMQ_URL }}
           WORKER_AGENT_S3_ACCESS_KEY_ID: ${{ secrets.WORKER_AGENT_S3_ACCESS_KEY_ID }}
           WORKER_AGENT_S3_SECRET_ACCESS_KEY: ${{ secrets.WORKER_AGENT_S3_SECRET_ACCESS_KEY }}
+          # ---- qdrant: the server's service key, also handed to api and worker-agent by
+          # compose.qdrant.yaml, so one secret serves all three and they cannot disagree ----
+          QDRANT_API_KEY: ${{ secrets.QDRANT_API_KEY }}
           # ---- conditional: required only when the owning feature is switched on ----
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           GITHUB_DOCS_TOKEN: ${{ secrets.GITHUB_DOCS_TOKEN }}
@@ -720,6 +716,7 @@ jobs:
             WORKER_OCR_S3_ACCESS_KEY_ID WORKER_OCR_S3_SECRET_ACCESS_KEY
             WORKER_AGENT_DATABASE_URL WORKER_AGENT_RABBITMQ_URL
             WORKER_AGENT_S3_ACCESS_KEY_ID WORKER_AGENT_S3_SECRET_ACCESS_KEY
+            QDRANT_API_KEY
           )
 
           # NAME:GATE — required only when the gate variable is literally `true`. A feature that
@@ -794,12 +791,12 @@ jobs:
           fi
 
           # Third-party images by digest, read from the pin register. compose.yaml requires
-          # TINYAUTH_IMAGE and VERSITYGW_IMAGE (`${VAR:?}`); the rest replace its indicative
-          # defaults with the reviewed digest.
+          # TINYAUTH_IMAGE and VERSITYGW_IMAGE (`${VAR:?}`), compose.qdrant.yaml requires
+          # QDRANT_IMAGE; the rest replace their indicative defaults with the reviewed digest.
           pins=infra/docker/pins.lock
           [[ -f "$pins" ]] || { echo "::error::${pins} absent — refusing to resolve a floating tag"; exit 1; }
           pin_missing=()
-          for id in postgres redis rabbitmq versitygw tinyauth alloy; do
+          for id in postgres redis rabbitmq versitygw tinyauth alloy qdrant; do
             ref="$(
               awk -v want="$id" '
                 /^#/ { split(substr($0,2), f, "|"); gsub(/^[ \t]+|[ \t]+$/, "", f[1]); last = f[1]; next }
@@ -856,6 +853,8 @@ jobs:
             -f "$COMPOSE_FILE_MAIN"
             -f "$COMPOSE_FILE_OBSERVABILITY"
             -f "$COMPOSE_FILE_PROD"
+            -f "$COMPOSE_FILE_QDRANT"
+            --profile qdrant
             --env-file "$DOCAGENT_ENV_FILE"
           )
 
@@ -933,6 +932,8 @@ jobs:
             -f "$COMPOSE_FILE_MAIN"
             -f "$COMPOSE_FILE_OBSERVABILITY"
             -f "$COMPOSE_FILE_PROD"
+            -f "$COMPOSE_FILE_QDRANT"
+            --profile qdrant
             --env-file "$DOCAGENT_ENV_FILE"
           )
 
@@ -1020,6 +1021,8 @@ jobs:
             -f "$COMPOSE_FILE_MAIN"
             -f "$COMPOSE_FILE_OBSERVABILITY"
             -f "$COMPOSE_FILE_PROD"
+            -f "$COMPOSE_FILE_QDRANT"
+            --profile qdrant
             --env-file "$rb_env"
           )
           "${compose[@]}" up -d --no-build

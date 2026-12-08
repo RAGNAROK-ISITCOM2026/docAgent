@@ -13,14 +13,21 @@ deployment fails before it opens a socket:
   3. the `runtime` extra is installed;
   4. the required environment variables are present;
   5. the retrieval and LLM settings parse: the lexical threshold; when `QDRANT_URL` is set, the
-     `qdrant_client` module is installed; and — only when the platform key is enabled — a key
-     reference whose secret is present and the `anthropic` client;
+     `qdrant_client` and `fastembed` modules are installed; and — only when the platform key is
+     enabled — a key reference whose secret is present and the `anthropic` client;
   6. connect, consume, and close on the way out.
 
-Retrieval is in-document BM25 over the run's own OCR blocks, read through the internal API
-(`adapters/lexical_retriever.py`). There is still no vector backend: Qdrant is optional by ADR
-0005 and no embedder is chosen, and a stub embedder would cite the wrong passages. The LLM is
-optional: with `LLM_PLATFORM_KEY_ENABLED` unset, runs use the deterministic agents only.
+Exactly one retrieval backend is wired, chosen by `QDRANT_URL`:
+
+- unset: in-document BM25 over the run's own OCR blocks, read through the internal API
+  (`adapters/lexical_retriever.py`);
+- set: local multilingual-e5-small embeddings (`adapters/embedder.py`) and Qdrant. Each run
+  indexes its own document on its first search and searches only that document
+  (`adapters/run_vector_store.py`). The model is loaded at startup, so a missing model refuses
+  to start instead of failing the first run.
+
+Qdrant is optional by ADR 0005; there is no automatic fallback from one backend to the other. The
+LLM is optional: with `LLM_PLATFORM_KEY_ENABLED` unset, runs use the deterministic agents only.
 """
 
 from __future__ import annotations
@@ -53,18 +60,20 @@ from .adapters import (
 from .adapters.anthropic_extractor import AnthropicExtractor
 from .adapters.availability import require_client
 from .adapters.clock import SystemClock
+from .adapters.embedder import build_e5_embedders
 from .adapters.lexical_retriever import DocumentBlockLexicalRetriever
 from .adapters.llm_keys import ENV_PLATFORM_KEY_REF, platform_key_enabled, resolve_key
+from .adapters.run_vector_store import RunDocumentVectorStore
 from .consumer import AgentRunWorker, ConsumerConfig, describe_startup
 from .decision import assert_plan_grants_nothing
 from .errors import LlmProviderRefused, WorkerConfigError
 from .logs import StderrJsonLogger
 from .ports import RunInput
-from .runtime import RuntimeDependencies, ports_factory
+from .runtime import DEFAULT_MIN_SCORE, RuntimeDependencies, ports_factory
 
 if TYPE_CHECKING:
     from docagent_shared.context import RequestContext
-    from docagent_shared.ports import PassageSearchPort, VectorStorePort
+    from docagent_shared.ports import EmbeddingPort, PassageSearchPort, VectorStorePort
 
     from agents.analyzer import ExtractionPort
 
@@ -84,8 +93,8 @@ ENV_INTERNAL_API_LOCAL_ADDRESS = "INTERNAL_API_LOCAL_ADDRESS"
 # default because a lexical score is spread thinner across a question's words.
 ENV_LEXICAL_MIN_SCORE = "AGENT_LEXICAL_MIN_SCORE"
 DEFAULT_LEXICAL_MIN_SCORE = 0.15
-# Optional vector store (P2, extra `qdrant`). Unset means no vector backend, and then the
-# qdrant client is never imported: the runtime image installs only the `runtime` extra.
+# Optional vector backend (P2, extras `qdrant` and `embeddings`). Unset means BM25 only, and then
+# neither the qdrant client nor fastembed is ever imported.
 ENV_QDRANT_URL = "QDRANT_URL"
 
 REQUIRED_ENV: tuple[str, ...] = (
@@ -119,6 +128,7 @@ class RetrievalSettings:
 
     lexical_min_score: float
     llm_enabled: bool
+    vector_enabled: bool = False
 
 
 def check_retrieval_settings(env: Mapping[str, str]) -> RetrievalSettings | Refusal:
@@ -130,14 +140,13 @@ def check_retrieval_settings(env: Mapping[str, str]) -> RetrievalSettings | Refu
         return Refusal("lexical_min_score_invalid", f"{ENV_LEXICAL_MIN_SCORE} is not a number")
     if not 0.0 <= min_score <= 1.0:
         return Refusal("lexical_min_score_invalid", f"{ENV_LEXICAL_MIN_SCORE} is outside [0, 1]")
-    if _qdrant_configured(env):
-        try:
-            require_client("qdrant_client")
-        except AdapterUnavailable:
-            # Fail closed at boot: a configured vector store must not be skipped silently.
-            return Refusal("qdrant_client_not_installed", "the qdrant client is not installed")
+    vector = _check_vector_backend(env)
+    if isinstance(vector, Refusal):
+        return vector
     if not platform_key_enabled(env):
-        return RetrievalSettings(lexical_min_score=min_score, llm_enabled=False)
+        return RetrievalSettings(
+            lexical_min_score=min_score, llm_enabled=False, vector_enabled=vector
+        )
     ref = (env.get(ENV_PLATFORM_KEY_REF) or "").strip()
     if not ref or not (env.get(ref) or "").strip():
         # Enabled with no usable key: refuse at boot, never at the first paid call.
@@ -149,7 +158,27 @@ def check_retrieval_settings(env: Mapping[str, str]) -> RetrievalSettings | Refu
         require_client("anthropic")
     except AdapterUnavailable:
         return Refusal("llm_client_not_installed", "the anthropic client is not installed")
-    return RetrievalSettings(lexical_min_score=min_score, llm_enabled=True)
+    return RetrievalSettings(lexical_min_score=min_score, llm_enabled=True, vector_enabled=vector)
+
+
+def _check_vector_backend(env: Mapping[str, str]) -> bool | Refusal:
+    """True when `QDRANT_URL` selects the vector backend and both its clients are installed.
+
+    Fail closed at boot: a configured vector store must never be skipped silently, and half of
+    one (a store without an embedder) used to pass startup and then fail every run at its first
+    search with `exactly one retrieval backend must be wired`.
+    """
+    if not _qdrant_configured(env):
+        return False
+    for module, code in (
+        ("qdrant_client", "qdrant_client_not_installed"),
+        ("fastembed", "embeddings_client_not_installed"),
+    ):
+        try:
+            require_client(module)
+        except AdapterUnavailable:
+            return Refusal(code, f"{module} is not installed")
+    return True
 
 
 def extractor_factory(
@@ -177,15 +206,29 @@ def _qdrant_configured(env: Mapping[str, str]) -> bool:
     return bool((env.get(ENV_QDRANT_URL) or "").strip())
 
 
-def _build_vector_store(env: Mapping[str, str]) -> VectorStorePort | None:
-    """The optional Qdrant store, or None when `QDRANT_URL` is unset."""
-    if not _qdrant_configured(env):
-        return None
+def _vector_store_factory(
+    logger: StderrJsonLogger, env: Mapping[str, str], blocks: InternalEvidenceBlocks
+) -> tuple[EmbeddingPort, Callable[[RequestContext], VectorStorePort]]:
+    """The query embedder and a per-run vector store over one Qdrant client and one model."""
     # Function-scoped on purpose: `rag.qdrant_store` imports qdrant_client at module scope, and a
     # module-level import here crash-looped every image built without the `qdrant` extra.
     from rag.qdrant_store import build_qdrant_store
 
-    return build_qdrant_store(env)
+    store = build_qdrant_store(env)
+    if store is None:  # checked at step 5; kept so a refactor cannot wire half a backend
+        raise AdapterUnavailable("vector_store_unconfigured", missing_module="qdrant")
+    query_embedder, passage_embedder = build_e5_embedders(env)
+
+    def per_run(ctx: RequestContext) -> VectorStorePort:
+        return RunDocumentVectorStore(
+            fetch=blocks.fetch,
+            store=store,
+            passage_embedder=passage_embedder,
+            run=(ctx.run_id, ctx.tenant_id),
+            logger=logger,
+        )
+
+    return query_embedder, per_run
 
 
 def build_dependencies(
@@ -195,8 +238,21 @@ def build_dependencies(
     api: InternalApiClient,
     settings: RetrievalSettings,
 ) -> RuntimeDependencies:
-    """The process-scoped dependencies: lexical retrieval over the API, optional Qdrant, and optional LLM."""
+    """The process-scoped dependencies: one retrieval backend (BM25 or Qdrant) and optional LLM."""
     blocks = InternalEvidenceBlocks(api)
+    extractors = extractor_factory(env, logger, enabled=settings.llm_enabled)
+    if settings.vector_enabled:
+        embedder, store_factory = _vector_store_factory(logger, env, blocks)
+        return RuntimeDependencies(
+            logger=logger,
+            clock=SystemClock(),
+            embedder=embedder,
+            store_factory=store_factory,
+            # Not the BM25 threshold: cosine scores live on another scale. The runtime default
+            # until a RAG benchmark sets one (rag/README.md section 4 lists that work).
+            min_score=DEFAULT_MIN_SCORE,
+            extractor_factory=extractors,
+        )
 
     def passages(ctx: RequestContext) -> PassageSearchPort:
         return DocumentBlockLexicalRetriever(
@@ -207,9 +263,8 @@ def build_dependencies(
         logger=logger,
         clock=SystemClock(),
         passages_factory=passages,
-        store=_build_vector_store(env),
         min_score=settings.lexical_min_score,
-        extractor_factory=extractor_factory(env, logger, enabled=settings.llm_enabled),
+        extractor_factory=extractors,
     )
 
 
@@ -264,7 +319,10 @@ def main(argv: list[str] | None = None) -> int:
     if isinstance(settings, Refusal):
         logger.error("worker.startup_refused", error_code=settings.code, **startup)
         return _refuse(f"{settings.code}: {settings.detail}, refusing to start")
-    startup = dict(startup) | {"llm_bound": settings.llm_enabled}
+    startup = dict(startup) | {
+        "llm_bound": settings.llm_enabled,
+        "vector_backend": settings.vector_enabled,
+    }
 
     # 6. Wire and run.
     try:

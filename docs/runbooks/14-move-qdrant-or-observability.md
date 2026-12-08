@@ -26,17 +26,21 @@ days at normal load**:
 - API P95 degraded beyond target **because of** that component;
 - its volume's growth projects to fill the disk within **90 days**.
 
-Also use it when enabling Qdrant at all: base + `qdrant` commits **7360m of 8192m**, leaving 832m
-free, which **violates the 1024m floor**. Qdrant on this VPS is not a flag you flip.
+Also use it when enabling Qdrant at all. Since 2026-12-08 the demo VPS runs the local `qdrant`
+profile from the ci-cd deploy, with `worker-agent` raised to 1536m for a local embedder: **8320m of
+8192m committed**, accepted for that demo box only on a measured ~4 GB of real use, with no RAG
+benchmark and no ADR (`infra/capacity/budget.md` §3a). Its volume must be chowned before the first
+start (`infra/compose/volumes.md` §3). Anywhere else, Qdrant on this VPS is not a flag you flip.
 
 ## Impact
 
 | Scenario | Committed | Free | 1024m floor |
 | --- | --- | --- | --- |
-| base + `alloy` | 6592m | 1600m | OK |
-| base + `qdrant` (768m) | 7360m | 832m | **VIOLATED** |
-| base + `worker-github-docs` | 7360m | 832m | **VIOLATED** |
-| both | 8128m | 64m | absurd |
+| base + `alloy` (`worker-agent` 576m, before 2026-12-08) | 6592m | 1600m | OK |
+| base + `qdrant` (768m), same | 7360m | 832m | **VIOLATED** |
+| base + `worker-github-docs`, same | 7360m | 832m | **VIOLATED** |
+| both, same | 8128m | 64m | absurd |
+| base + `alloy` + `qdrant`, `worker-agent` 1536m (demo VPS since 2026-12-08) | 8320m | −128m | **over-committed** |
 
 Order of externalisation, cheapest privacy exposure first:
 **Grafana/Loki → Qdrant → VersityGW object storage.** The backup destination is already off-VPS

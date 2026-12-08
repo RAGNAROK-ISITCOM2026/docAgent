@@ -44,23 +44,30 @@ rag/
   reranking.py             # deterministic CPU-only lexical rerank; no model, no network
   budget.py                # Evidence Pack size bound, with per-document fairness
   evidence.py              # pack assembly and the text-free EvidenceProfile
+  indexer.py               # one document: chunk -> embed -> upsert new -> delete old; payload keys
+  qdrant_store.py          # Qdrant adapter: search, collection + payload indexes, upsert, delete
   tests/                   # test_chunking, test_embeddings, test_filters, test_retrieval,
-                           # test_reranking, test_budget, test_evidence
+                           # test_reranking, test_budget, test_evidence, test_indexer,
+                           # test_qdrant_store (qdrant-client local mode, no server)
 ```
 
 Still absent, and deliberately absent rather than stubbed — see section 4:
 
 ```
-  Qdrant adapter           # collections, payload indexes, upsert, delete-then-verify
-  indexing job             # rag.index contract exists; no consumer calls chunk_document yet
-  reindex + cut-over       # build, validate, cut over, then delete the old points
+  indexing job             # rag.index queue: no consumer. Indexing runs at a run's first search
+                           # instead (../orchestrator/adapters/run_vector_store.py, 2026-12-08)
+  reindex + cut-over       # partial: a new version upserts, then deletes the old points; there
+                           # is no separate validation step before the delete
   document profiles        # per-profile chunk size and overlap; callers pass raw numbers today
   retrieval cache          # Redis, keyed tenant + user + ACL version + corpus, mandatory TTL
   evaluation sets          # fr / Modern Standard Arabic / bilingual question sets and metrics
 ```
 
 The query path is wired end to end in `../orchestrator/nodes.py` (`retrieve -> rerank ->
-apply_budget -> build_evidence_pack`). The indexing path is not wired to anything.
+apply_budget -> build_evidence_pack`). The indexing path is wired from the run plane only: a run
+indexes its own document on its first search, and the search is scoped to that document because
+the API refuses citations outside the run's documents. Corpus-wide search needs that API rule
+changed first.
 
 ## 3. Interfaces & contracts
 
@@ -136,18 +143,25 @@ sensitivity, expiry
 - [ ] Implement document profiles with per-profile chunk size and overlap.
 - [ ] Version the chunking strategy and store its id on every chunk.
 - [ ] Implement the metadata validator; refuse any chunk missing a mandatory field.
-- [ ] Implement the embedding adapter with model, version, provider and dimension recorded.
-- [ ] Create one Qdrant collection per embedding profile; add payload indexes on `tenant_id`,
-      `document_id`, `version_id` and corpus visibility.
+- [x] Implement the embedding adapter with model, version, provider and dimension recorded
+      (`../orchestrator/adapters/embedder.py`: local multilingual-e5-small, 384 dims).
+- [~] Create one Qdrant collection per embedding profile; add payload indexes on `tenant_id`,
+      `document_id`, `version_id` and corpus visibility. Done: one collection, keyword indexes on
+      `tenant_id`, `document_id`, `corpus_id`. Missing: `version_id`, and a new collection name
+      per embedding profile is an operator step (`QDRANT_COLLECTION`), not automatic.
 - [x] Apply tenant and ACL filters inside the search from the very first indexing.
 - [ ] Add the post-retrieval ACL re-check and drop results whose ACL version has moved.
 - [x] Implement the relevance threshold and the explicit "insufficient evidence" answer.
 - [x] Implement the Evidence Pack size bound (max passages, max characters per passage).
 - [ ] Implement reindex-on-new-version with validate-then-cut-over, then delete old points.
-- [ ] Implement deletion by `tenant_id` + `document_id` followed by a control search.
+- [~] Implement deletion by `tenant_id` + `document_id` followed by a control search. The API's
+      `qdrant.chunks` eraser deletes and counts; the worker deletes a document's points when its
+      RAG opt-in is withdrawn or it is frozen. Retention-expiry purge of vectors is not wired.
 - [ ] Honour `sensitivity` and `expiry`: Sensitive documents use local embeddings by default;
       expired chunks are purged by the daily retention job.
-- [ ] Index only documents whose RAG the tenant has enabled; never the whole corpus by default.
+- [x] Index only documents whose RAG the tenant has enabled; never the whole corpus by default.
+- [ ] Set a vector relevance threshold from a benchmark. e5 cosines cluster around 0.75-0.9, so
+      the runtime default `min_score` (0.25) filters nothing today; `top_k` bounds the evidence.
 - [ ] Cache retrieval results in Redis only with the key `tenant_id + user_id + ACL version +
       corpus` and a mandatory TTL; invalidate on ACL change.
 - [ ] Build the annotated fr / Modern Standard Arabic / bilingual question sets.
