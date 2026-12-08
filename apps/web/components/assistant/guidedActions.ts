@@ -1,6 +1,5 @@
-import { MAX_SUBJECT, composeSubject } from "@/components/reader/blockScope";
 import type { ExportFormat } from "@/components/review/ExportForm";
-import type { ExportTheme, JobRequest } from "@/lib/contracts";
+import type { ExportTheme, JobRequest, Provenance } from "@/lib/contracts";
 import type { HelpTopic } from "./helpTopics";
 
 /**
@@ -10,8 +9,8 @@ import type { HelpTopic } from "./helpTopics";
  * 1. **An action runs only after a confirm click.** A guided action enters the conversation as
  *    a `pending` proposal. `confirmProposal` is the only function that hands an action back to
  *    be executed, it does so once, and only for a proposal that is still pending.
- * 2. **The subject is the user's words.** `questionJobBody` takes the typed text and a document
- *    id, and nothing else; there is no parameter through which document text could arrive.
+ * 2. **A chat message is the user's words.** `chatRequestBody` (chatProtocol.ts) takes the typed
+ *    text, the conversation, the document it was typed on and the key, and nothing else.
  * 3. **Nothing is persisted.** These are values in React state. Nothing here reads or writes
  *    storage, logs, or sends a request.
  *
@@ -47,13 +46,20 @@ export type GuidedAction =
       readonly format: ExportFormat;
       readonly theme: ExportTheme;
     }
-  | { readonly kind: "navigate"; readonly place: NavPlace };
+  | { readonly kind: "navigate"; readonly place: NavPlace }
+  /** Proposed by an AI reply that names a run: navigation only, to that run's review page. */
+  | { readonly kind: "openRunReview"; readonly runId: string }
+  /** Proposed by an AI reply (`navigate` to `editor`): the open document's Editor. */
+  | { readonly kind: "openEditor"; readonly documentId: string };
 
 /**
  * What a chip offers. Identical to a `GuidedAction` except export, which is offered without a
  * run: clicking it resolves the run first and only then proposes a concrete export to confirm.
  */
 export type ActionOffer = Exclude<GuidedAction, { kind: "export" }> | { readonly kind: "export" };
+
+/** `waiting` until the message is terminal; `refused` and `timeout` are the chat's own ends. */
+export type AiStatus = "waiting" | "answered" | "failed" | "unavailable" | "refused" | "timeout";
 
 export type ProposalStatus = "pending" | "running" | "done" | "cancelled" | "failed";
 
@@ -64,15 +70,20 @@ export type ChatEntry =
   | { readonly id: string; readonly kind: "user"; readonly text: string }
   | { readonly id: string; readonly kind: "guide"; readonly topic: HelpTopic }
   /**
-   * No topic matched. `question` is kept so "ask about this document" can send it as typed, and
-   * `documentId` records the document page it was typed on (null: not on one). The question may
-   * only ever be sent about that document — never about whichever page is open later.
+   * The AI's answer to one user message, from `waiting` (typing indicator) to a terminal state.
+   * `question` is kept only so the guide can offer a matching topic if the AI is unavailable;
+   * it is never sent again. `reply.text` is model output, already sanitised by chatProtocol.
    */
   | {
       readonly id: string;
-      readonly kind: "unknown";
+      readonly kind: "ai";
+      readonly status: AiStatus;
       readonly question: string;
-      readonly documentId: string | null;
+      readonly text: string | null;
+      readonly citations: readonly Provenance[];
+      readonly modelId: string | null;
+      readonly errorCode: string | null;
+      readonly messageKey: string | null;
     }
   | {
       readonly id: string;
@@ -83,7 +94,9 @@ export type ChatEntry =
       readonly result: ActionResult | null;
     }
   | { readonly id: string; readonly kind: "run"; readonly runId: string; readonly documentId: string }
-  | { readonly id: string; readonly kind: "error"; readonly messageKey: string };
+  | { readonly id: string; readonly kind: "error"; readonly messageKey: string }
+  /** A new conversation started because the document changed. Earlier entries stay visible. */
+  | { readonly id: string; readonly kind: "divider" };
 
 /**
  * What the current page is about. Only well-formed ids are kept.
@@ -128,19 +141,6 @@ export function routeContext(pathname: string | null, search = ""): RouteContext
   return { documentId: null, runId: null, documentRunParam: null };
 }
 
-/**
- * Whether an "unknown" entry may offer "ask about this document" right now: only on the very
- * document page it was typed on, and only for a user who may start runs. Typed on document A and
- * viewed on document B, it offers nothing — the text was never a question about B.
- */
-export function canAskFromEntry(
-  entry: Extract<ChatEntry, { kind: "unknown" }>,
-  currentDocumentId: string | null,
-  canRun: boolean,
-): boolean {
-  return canRun && entry.documentId !== null && entry.documentId === currentDocumentId;
-}
-
 /** The agent runs of a `GET /api/jobs?document_id=` answer, newest first, shape-checked. */
 function agentRunIds(body: unknown): string[] {
   if (typeof body !== "object" || body === null) return [];
@@ -173,23 +173,6 @@ export function chooseExportRun(jobPage: unknown, documentRunParam: string | nul
 /** A run id short enough for a card, long enough to tell two runs apart. */
 export function shortRunId(runId: string): string {
   return runId.length > 14 ? `${runId.slice(0, 12)}\u2026` : runId;
-}
-
-/**
- * The body of a document question: `POST /api/jobs` exactly as the reader's Composer sends it.
- *
- * `subject` is the user's own words — `composeSubject` with no scope, the Composer's own
- * helper, so trimming and the contract's 2000-character bound are applied the same way in both
- * places. `null` when there is nothing to send or too much.
- */
-export function questionJobBody(
-  typed: string,
-  documentId: string,
-  idempotencyKey: string,
-): (JobRequest & { readonly idempotency_key: string }) | null {
-  const subject = composeSubject(typed, null);
-  if (subject.length === 0 || subject.length > MAX_SUBJECT) return null;
-  return { kind: "agent", document_id: documentId, subject, idempotency_key: idempotencyKey };
 }
 
 /** "Start an analysis": the same request as the document page's Run button — no subject. */
@@ -307,4 +290,17 @@ export function actionLabelKey(action: ActionOffer): string {
   return action.kind === "navigate"
     ? `agentDot.action.navigate.${action.place}`
     : `agentDot.action.${action.kind}`;
+}
+
+type AiEntry = Extract<ChatEntry, { kind: "ai" }>;
+
+/** Updates one AI entry in place; everything else, and the question it answers, is untouched. */
+export function updateAiEntry(
+  entries: readonly ChatEntry[],
+  id: string,
+  patch: Partial<Omit<AiEntry, "id" | "kind" | "question">>,
+): readonly ChatEntry[] {
+  return entries.map((entry) =>
+    entry.id === id && entry.kind === "ai" ? { ...entry, ...patch } : entry,
+  );
 }

@@ -1,30 +1,40 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { exportRequestBody, type ExportFormat } from "@/components/review/ExportForm";
 import { useWriteKey } from "@/hooks/use-write-key";
 import type { ExportTheme } from "@/lib/contracts";
 import type { Locale } from "@/lib/i18n/config";
 import {
+  adoptConversation,
+  chatRequestBody,
+  rescope,
+  parseAssistantMessage,
+  pollUntilSettled,
+  type ActionContext,
+  type ConversationScope,
+  type ParsedMessage,
+  type PollOutcome,
+} from "./chatProtocol";
+import {
   NAV_HREF,
   analysisJobBody,
-  canAskFromEntry,
   cancelProposal,
   chooseExportRun,
   confirmProposal,
   idField,
   latestAgentRunId,
   proposeAction,
-  questionJobBody,
   refusalKey,
   settleProposal,
+  updateAiEntry,
   updateExportChoice,
   type ActionResult,
   type ChatEntry,
   type GuidedAction,
 } from "./guidedActions";
-import { matchHelpTopic, type HelpTopic } from "./helpTopics";
+import type { HelpTopic } from "./helpTopics";
 
 type Answer = { readonly ok: boolean; readonly body: unknown };
 type Outcome =
@@ -99,20 +109,35 @@ function useEntryKey(): readonly [(entryId: string) => string, () => void] {
   return [keyFor, done];
 }
 
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
 /**
  * The conversation's state and the only code that sends anything.
  *
- * Chat history lives in React state and nowhere else: it is not stored, not logged, and not
- * sent. The single exception is the text of a document question, sent as `JobRequest.subject`
- * when — and only when — the user asks for that.
+ * In the browser, chat history lives in React state only: this code never writes it to storage
+ * and never logs it. What leaves the browser is each message the user sends (to
+ * `POST /api/assistant/messages`, as `message`) and the writes of actions the user confirmed.
+ * Server-side, the API stores chat messages for up to 7 days, within reach of access and erasure
+ * requests; the in-chat notice (`agentDot.boundary`) and the privacy notice say so.
  */
 export function useAssistantConversation(locale: Locale) {
   const router = useRouter();
   const [entries, setEntries] = useState<readonly ChatEntry[]>([]);
-  const [askedIds, setAskedIds] = useState<ReadonlySet<string>>(() => new Set());
   const counter = useRef(0);
+  // The conversation is scoped to the document page (see `rescope`); null until the first page.
+  const scope = useRef<ConversationScope | null>(null);
+  const mounted = useRef(true);
   const [jobKey, jobSent] = useEntryKey();
   const [exportKey, exportSent] = useEntryKey();
+  const [chatKey, chatSent] = useEntryKey();
+
+  // Polling stops when the panel's owner unmounts; a late answer is then simply not rendered.
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   const nextId = useCallback(() => `agent-entry-${(counter.current += 1)}`, []);
   const append = useCallback(
@@ -143,6 +168,16 @@ export function useAssistantConversation(locale: Locale) {
       case "navigate":
         router.push(NAV_HREF[action.place]);
         return { ok: true, result: null };
+      case "openRunReview": {
+        const href = `/review/${encodeURIComponent(action.runId)}`;
+        router.push(href);
+        return { ok: true, result: { labelKey: "run.openReview", href } };
+      }
+      case "openEditor": {
+        const href = `/editor/${encodeURIComponent(action.documentId)}`;
+        router.push(href);
+        return { ok: true, result: { labelKey: "editor.open", href } };
+      }
       case "openReview": {
         const runId = latestAgentRunId(await documentJobs(action.documentId));
         if (runId === null) return { ok: false, messageKey: "agentDot.noRun" };
@@ -174,42 +209,6 @@ export function useAssistantConversation(locale: Locale) {
     );
   };
 
-  const askDocument = async (entryId: string, question: string, documentId: string) => {
-    if (askedIds.has(entryId)) return;
-    const body = questionJobBody(question, documentId, jobKey(entryId));
-    if (body === null) {
-      append({ id: nextId(), kind: "error", messageKey: "assistant.compose.tooLong" });
-      return;
-    }
-    setAskedIds((current) => new Set(current).add(entryId));
-    const answer = await settle(fetch("/api/jobs", jsonPost(body)));
-    const runId = answer?.ok ? idField(answer.body, "run_id") : null;
-    if (runId === null) {
-      // Unlocked again, so the same entry — and the same key — can be retried.
-      setAskedIds((current) => {
-        const next = new Set(current);
-        next.delete(entryId);
-        return next;
-      });
-      append({ id: nextId(), kind: "error", messageKey: refusalOf(answer) });
-      return;
-    }
-    jobSent();
-    append({ id: nextId(), kind: "run", runId, documentId });
-  };
-
-  /**
-   * "Ask about this document" from an unanswered help entry. The document is the one recorded on
-   * the entry when it was typed, and the request goes out only while that is still the open
-   * page's document — text typed on document A is never sent as a question about document B.
-   */
-  const askFromEntry = (entryId: string, currentDocumentId: string | null, canRun: boolean) => {
-    const entry = entries.find((candidate) => candidate.id === entryId);
-    if (entry === undefined || entry.kind !== "unknown") return;
-    if (!canAskFromEntry(entry, currentDocumentId, canRun) || entry.documentId === null) return;
-    void askDocument(entry.id, entry.question, entry.documentId);
-  };
-
   /**
    * Builds an export proposal with its run already resolved, so the confirm card can name it.
    * On a document page that means one read of the document's jobs *before* the card appears;
@@ -228,30 +227,139 @@ export function useAssistantConversation(locale: Locale) {
     setEntries((current) => proposeAction(current, id, { kind: "export", runId, ...choice }));
   };
 
-  /** A typed help message: answered from the catalogue, on the client, with no request. */
-  const askHelp = (text: string, documentId: string | null) => {
-    append({ id: nextId(), kind: "user", text });
-    const topic = matchHelpTopic(text, locale);
-    append(
-      topic === null
-        ? { id: nextId(), kind: "unknown", question: text, documentId }
-        : { id: nextId(), kind: "guide", topic },
-    );
+  const settleAi = (aiId: string, outcome: PollOutcome) => {
+    if (outcome.kind === "cancelled") return;
+    if (outcome.kind === "timeout") {
+      setEntries((current) => updateAiEntry(current, aiId, { status: "timeout" }));
+      return;
+    }
+    if (outcome.kind === "refused") {
+      setEntries((current) =>
+        updateAiEntry(current, aiId, { status: "refused", messageKey: outcome.messageKey }),
+      );
+      return;
+    }
+    showMessage(aiId, outcome.message);
   };
 
-  /** A typed document question: shown, then sent as the subject of a new agent run. */
-  const askAboutDocument = (text: string, documentId: string) => {
-    const id = nextId();
-    append({ id, kind: "user", text });
-    void askDocument(id, text, documentId);
+  const showMessage = (aiId: string, message: ParsedMessage) => {
+    const reply = message.reply;
+    if (message.state === "answered" && reply !== null) {
+      setEntries((current) =>
+        updateAiEntry(current, aiId, {
+          status: "answered",
+          text: reply.text,
+          citations: reply.citations,
+          modelId: reply.modelId,
+        }),
+      );
+      // The reply's action is a proposal like any chip's: a card that waits for a confirm.
+      if (reply.action !== null) {
+        const id = nextId();
+        const action = reply.action;
+        setEntries((current) => proposeAction(current, id, action));
+      }
+      return;
+    }
+    // `answered` without a usable reply is reported as a failure, not as an empty bubble.
+    const status = message.state === "unavailable" ? "unavailable" : "failed";
+    setEntries((current) => updateAiEntry(current, aiId, { status, errorCode: message.errorCode }));
+  };
+
+  /**
+   * The page changed (or a message is sent from it). A different document — or leaving a
+   * document page, and coming back — starts a new conversation and draws a divider under the
+   * earlier messages, which stay visible but are never sent again.
+   */
+  const enterPage = useCallback(
+    (documentId: string | null) => {
+      const next = rescope(scope.current, documentId);
+      scope.current = next.scope;
+      if (!next.changed) return;
+      const id = nextId();
+      setEntries((current) =>
+        current.length === 0 || current[current.length - 1]?.kind === "divider"
+          ? current
+          : [...current, { id, kind: "divider" }],
+      );
+    },
+    [nextId],
+  );
+
+  /**
+   * Sends one typed message to the AI and follows it to a reply.
+   *
+   * `documentId` is the document page the message was typed on, captured by the caller in the
+   * same event as the text; it is sent with this message only. The conversation id is kept for
+   * current document page so the AI sees the thread, and dropped when the page changes.
+   */
+  const send = async (text: string, documentId: string | null, rights: ActionContext["can"]) => {
+    enterPage(documentId);
+    const sendScope = scope.current ?? { documentId, conversationId: null, epoch: 0 };
+    const userId = nextId();
+    const aiId = nextId();
+    append({ id: userId, kind: "user", text });
+    append({
+      id: aiId,
+      kind: "ai",
+      status: "waiting",
+      question: text,
+      text: null,
+      citations: [],
+      modelId: null,
+      errorCode: null,
+      messageKey: null,
+    });
+    const body = chatRequestBody({
+      text,
+      conversationId: sendScope.conversationId,
+      documentId,
+      locale,
+      idempotencyKey: chatKey(userId),
+    });
+    if (body === null) {
+      setEntries((current) =>
+        updateAiEntry(current, aiId, { status: "refused", messageKey: "agentDot.ai.tooLong" }),
+      );
+      return;
+    }
+    const context: ActionContext = { documentId, can: rights };
+    const answer = await settle(fetch("/api/assistant/messages", jsonPost(body)));
+    const queued = answer?.ok ? parseAssistantMessage(answer.body, context, locale) : null;
+    if (queued === null) {
+      settleAi(aiId, { kind: "refused", messageKey: refusalOf(answer) });
+      return;
+    }
+    chatSent();
+    // Adopted only if the page is still the one the message was sent from.
+    if (scope.current !== null) {
+      scope.current = adoptConversation(scope.current, sendScope.epoch, queued.conversationId);
+    }
+    if (queued.state !== "queued" && queued.state !== "running") {
+      showMessage(aiId, queued);
+      return;
+    }
+    const outcome = await pollUntilSettled({
+      read: async () => {
+        const read = await settle(
+          fetch(`/api/assistant/messages/${encodeURIComponent(queued.messageId)}`),
+        );
+        if (read === null) return null;
+        if (!read.ok) return { ok: false, messageKey: refusalKey(read.body) };
+        const message = parseAssistantMessage(read.body, context, locale);
+        return message === null ? { ok: false, messageKey: "error.unexpected" } : { ok: true, message };
+      },
+      sleep,
+      now: () => Date.now(),
+      cancelled: () => !mounted.current,
+    });
+    settleAi(aiId, outcome);
   };
 
   return {
     entries,
-    askedIds,
-    askHelp,
-    askAboutDocument,
-    askFromEntry,
+    enterPage,
+    send: (text: string, documentId: string | null, rights: ActionContext["can"]) => void send(text, documentId, rights),
     prepareExport: (source: ExportSource, choice: { format: ExportFormat; theme: ExportTheme }) =>
       void prepareExport(source, choice),
     showTopic: (topic: HelpTopic) => append({ id: nextId(), kind: "guide", topic }),

@@ -64,6 +64,14 @@ export type FindingCounts = Schemas["FindingCounts"];
 
 export type ExportRequest = Schemas["ExportRequest"];
 export type ExportTheme = Schemas["ExportTheme"];
+
+// The conversational assistant (api-v1.yaml 1.7.0). `reply.text` is model output: UNTRUSTED,
+// rendered as text only. `reply.action` is a proposal the user confirms; it grants nothing.
+export type AssistantMessageRequest = Schemas["AssistantMessageRequest"];
+export type AssistantMessage = Schemas["AssistantMessage"];
+export type AssistantMessageState = Schemas["AssistantMessageState"];
+export type AssistantReply = Schemas["AssistantReply"];
+export type AssistantAction = Schemas["AssistantAction"];
 // Hyphenated because the generator names it after the schema file, not after the title.
 export type ExportManifest = Schemas["export-manifest"];
 
@@ -179,6 +187,45 @@ export const EXPORT_FORMAT_VALUES = ["pdf", "docx", "json", "csv"] as const;
 export const EXPORT_THEME_VALUES = ["classique", "moderne", "rapport", "original"] as const;
 /** The contract's `default`, so a request that names no theme renders the same either way. */
 export const DEFAULT_EXPORT_THEME: ExportTheme = "classique";
+
+/** `AssistantMessageState`. The last three are terminal: polling stops on them. */
+export const ASSISTANT_MESSAGE_STATE_VALUES = [
+  "queued",
+  "running",
+  "answered",
+  "failed",
+  "unavailable",
+] as const;
+
+/** `AssistantMessageRequest.locale`. */
+export const ASSISTANT_LOCALE_VALUES = ["fr", "ar", "en"] as const;
+
+/** `AssistantAction.kind`. Four proposals; none of them approves, rejects or configures. */
+export const ASSISTANT_ACTION_KIND_VALUES = [
+  "start_analysis",
+  "open_review",
+  "export",
+  "navigate",
+] as const;
+
+/** `AssistantAction.target`, for `navigate`. */
+export const ASSISTANT_ACTION_TARGET_VALUES = [
+  "workspace",
+  "review",
+  "privacy",
+  "admin",
+  "editor",
+] as const;
+
+/**
+ * `ResourceId` exactly (api-v1.yaml): the assistant's ids are checked against the contract's own
+ * alphabet, which is narrower than the BFF's generic `isId` (no `.` and no `:`).
+ */
+export const RESOURCE_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** `AssistantMessageRequest.message` and `AssistantReply.text` bounds. */
+export const ASSISTANT_MESSAGE_MAX = 2000;
+export const ASSISTANT_REPLY_MAX = 8000;
 
 export const RIGHTS_KIND_VALUES = [
   "access",

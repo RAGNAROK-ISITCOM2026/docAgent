@@ -8,23 +8,19 @@ import { messageKeyFor } from "@/lib/bff/errors";
 import type { ExportTheme } from "@/lib/contracts";
 import type { Translate } from "@/lib/i18n/client";
 import type { Locale } from "@/lib/i18n/config";
-import {
-  actionLabelKey,
-  canAskFromEntry,
-  shortRunId,
-  type ActionOffer,
-  type ChatEntry,
-} from "./guidedActions";
+import { AiAnswer } from "./AiAnswer";
+import { actionLabelKey, shortRunId, type ActionOffer, type ChatEntry } from "./guidedActions";
 import type { HelpTopic } from "./helpTopics";
 
 /**
  * The conversation, rendered. Presentational: it holds no state and makes no request — every
  * button hands its intent back to `AgentDot`, which owns the confirm gate.
  *
- * Two voices, labelled so neither passes for the other: a **guide** reply is a curated catalogue
- * entry, deterministic and written by people; a **run** is AI analysis and says that it
- * requires human review. What the user typed is rendered as text (React escapes it) and never
- * becomes a link, an attribute or an action.
+ * Three voices, labelled so none passes for another: a **guide** reply is a curated catalogue
+ * entry, deterministic and written by people; a **chat** reply is AI output and says it is not
+ * reviewed; a **run** is a formal AI analysis that requires human review. What the user typed and
+ * what the model wrote are rendered as text (React escapes it, `asDisplayText` already removed
+ * bidi controls) and never become a link, an attribute or an action.
  */
 export type LogHandlers = {
   readonly onConfirm: (id: string) => void;
@@ -33,21 +29,14 @@ export type LogHandlers = {
     id: string,
     choice: { readonly format?: ExportFormat; readonly theme?: ExportTheme },
   ) => void;
-  /** Sends an unanswered entry's text about the document it was typed on (see `askFromEntry`). */
-  readonly onAskDocument: (entryId: string) => void;
   readonly onPropose: (offer: ActionOffer) => void;
+  /** Shows a guide topic locally: the fallback when the AI is unavailable. */
+  readonly onTopic: (topic: HelpTopic) => void;
 };
 
 export type LogContext = {
   readonly t: Translate;
   readonly locale: Locale;
-  /** Set when "ask about this document" is possible: a document is open and runs are allowed. */
-  /** The open page's document, if it is a document page. */
-  readonly currentDocumentId: string | null;
-  /** Affordance flag: the user may start agent runs. */
-  readonly canRun: boolean;
-  /** Entry ids whose question has already been sent, so the button cannot send it twice. */
-  readonly askedIds: ReadonlySet<string>;
   /** The newest run entry. Only it holds a live stream; older ones link to their run page. */
   readonly liveRunEntryId: string | null;
   /** The related action offered under a topic's answer, if the user may take it here. */
@@ -70,11 +59,18 @@ export function AssistantLog({
         <span className="agent-msg__label">{t("agentDot.label.guide")}</span>
         <p>{t("agentDot.intro")}</p>
       </li>
-      {entries.map((entry) => (
-        <li key={entry.id} className={`agent-msg agent-msg--${voiceOf(entry)} motion-fade`}>
-          <EntryView entry={entry} context={context} handlers={handlers} />
-        </li>
-      ))}
+      {entries.map((entry) =>
+        entry.kind === "divider" ? (
+          // Earlier messages stay readable above the line; none of them is sent again.
+          <li key={entry.id} className="agent-divider" role="separator" aria-label={t("agentDot.newConversation")}>
+            <span>{t("agentDot.newConversation")}</span>
+          </li>
+        ) : (
+          <li key={entry.id} className={`agent-msg agent-msg--${voiceOf(entry)} motion-fade`}>
+            <EntryView entry={entry} context={context} handlers={handlers} />
+          </li>
+        ),
+      )}
     </ol>
   );
 }
@@ -82,6 +78,7 @@ export function AssistantLog({
 function voiceOf(entry: ChatEntry): string {
   if (entry.kind === "user") return "user";
   if (entry.kind === "run") return "ai";
+  if (entry.kind === "ai") return entry.status === "answered" ? "chat" : "chat-pending";
   if (entry.kind === "error") return "error";
   if (entry.kind === "proposal") return "action";
   return "guide";
@@ -110,8 +107,8 @@ function EntryView({
       );
     case "guide":
       return <TopicAnswer topic={entry.topic} context={context} handlers={handlers} />;
-    case "unknown":
-      return <UnknownAnswer entry={entry} context={context} handlers={handlers} />;
+    case "ai":
+      return <AiAnswer entry={entry} context={context} handlers={handlers} />;
     case "proposal":
       return <ProposalCard entry={entry} context={context} handlers={handlers} />;
     case "run":
@@ -131,6 +128,9 @@ function EntryView({
           {t(entry.messageKey)}
         </p>
       );
+    case "divider":
+      // Drawn by AssistantLog itself as a separator, never as a message bubble.
+      return null;
   }
 }
 
@@ -163,45 +163,6 @@ function TopicAnswer({
   );
 }
 
-function UnknownAnswer({
-  entry,
-  context,
-  handlers,
-}: {
-  entry: Extract<ChatEntry, { kind: "unknown" }>;
-  context: LogContext;
-  handlers: LogHandlers;
-}) {
-  const { t } = context;
-  const asked = context.askedIds.has(entry.id);
-  // Offered only on the document page the text was typed on. Elsewhere the button is absent,
-  // and if the text was typed on another document a note says why, rather than letting it be
-  // sent as a question about whatever document is open now.
-  const canAsk = canAskFromEntry(entry, context.currentDocumentId, context.canRun);
-  const typedElsewhere =
-    context.canRun && entry.documentId !== null && entry.documentId !== context.currentDocumentId;
-  return (
-    <>
-      <span className="agent-msg__label">{t("agentDot.label.guide")}</span>
-      <p>{canAsk ? t("agentDot.unknown.document") : t("agentDot.unknown")}</p>
-      {typedElsewhere ? <p className="dga-help">{t("agentDot.askDocument.otherDocument")}</p> : null}
-      {canAsk ? (
-        <>
-          <button
-            type="button"
-            className="dga-button dga-button--primary dga-button--sm press"
-            disabled={asked}
-            onClick={() => handlers.onAskDocument(entry.id)}
-          >
-            {asked ? t("agentDot.askDocument.sent") : t("agentDot.askDocument")}
-          </button>
-          <p className="dga-help">{t("agentDot.askDocument.help")}</p>
-        </>
-      ) : null}
-    </>
-  );
-}
-
 /**
  * A guided action waiting for the user. Nothing has happened yet, and the card says so: the
  * action runs only from the confirm button, and only once (`confirmProposal`).
@@ -230,11 +191,12 @@ export function ProposalCard({
       </p>
       <p className="dga-help">{t(`agentDot.confirm.${action.kind}`)}</p>
 
-      {/* The run this export is of, resolved before the card appeared. The confirm sends
-          exactly this id; the full id is in the title for anyone who needs to compare it. */}
-      {action.kind === "export" ? (
+      {/* The run this card acts on, known before the card appeared (resolved by the chat, or
+          named by the AI's reply). The confirm uses exactly this id; the full id is in the title
+          for anyone who needs to compare it. */}
+      {action.kind === "export" || action.kind === "openRunReview" ? (
         <p className="agent-proposal__run">
-          {t("agentDot.export.run")}{" "}
+          {t(action.kind === "export" ? "agentDot.export.run" : "agentDot.review.run")}{" "}
           <code title={action.runId}>
             <bdi>{shortRunId(action.runId)}</bdi>
           </code>

@@ -114,7 +114,7 @@ app/(app)/layout.tsx
    privacy/page.tsx                         # Privacy Center
 app/api/  session · documents · documents/[id] · documents/[id]/versions
           admin/models · admin/corpora · admin/corpora/[id] · admin/providers/[id]
-          jobs · jobs/[id] · runs/[id] · runs/[id]/events · runs/[id]/review
+          jobs · jobs/[id] · assistant/messages · assistant/messages/[id] · runs/[id] · runs/[id]/events · runs/[id]/review
           reports/[id] · exports · exports/[id] · exports/[id]/manifest
           privacy/rights-requests · .../[requestId]
 app/loading.tsx                             # designed, announced, layout-stable
@@ -125,7 +125,7 @@ components/  ui.ts (barrel over ds/) · UiI18n · DocumentText · LocaleSwitch
 lib/  bff/{client,server,route,headers,errors} · session · env · net/cidr
       agui · sanitize · format · i18n/{config,client,index} · contracts · server-only
 hooks/  use-run-stream · use-citation-target · use-reduced-motion · use-write-key
-messages/en.json  fr.json  ar.json           # 961 keys, identical key sets
+messages/en.json  fr.json  ar.json           # 968 keys, identical key sets
 middleware.ts  next.config.ts  tests/
 types/  css.d.ts · bun-test.d.ts             # ambient declarations only, no runtime value
 ```
@@ -215,44 +215,61 @@ dialog: focus moves to the input on open, Escape closes it from anywhere inside,
 focus to the button, and every control is a native button, select or radio. The panel is hidden in
 print and its motion collapses under `prefers-reduced-motion` like every other entrance.
 
-It does three things and calls no model and no new endpoint:
+It is a conversational AI chat (api-v1.yaml 1.7.0), with the written guide and guided actions
+around it:
 
-1. **Platform help, answered on the client.** `helpTopics.ts` holds seven topic ids (upload and
-   quarantine, asking a question, why answers wait for review, the editor, export and PDF themes,
-   the Privacy Center, what Admin configures). Each is `agentDot.topic.<id>.{title,answer,keywords}`
-   in all three catalogues. Typed text is normalised (case, accents, harakat, alef variants) and
-   scored against the interface locale's keywords, then the other locales'; Latin keywords match a
-   word start, Arabic keywords match inside a word because the article and conjunctions attach to
-   it. No match offers the topic chips and, on a document page, "ask the agents about this document".
-   The unanswered entry records the document page it was typed on, and the button exists only
-   while that same document is open (`canAskFromEntry`); the request uses the entry's document,
-   never the current page's, so text typed on document A cannot be sent as a question about B.
-   These replies are labelled **Guide**.
-2. **Document questions.** On `/workspace/{documentId}` (and only if `can.run`), the user can
-   switch to "This document" or use the fallback button. The question is sent to `POST /api/jobs`
-   exactly as the Composer sends it: `questionJobBody` uses the Composer's `composeSubject` and
-   `MAX_SUBJECT`, takes the typed text, the document id and the key and nothing else, and no scope
-   marker is added. The run is then followed with `useRunStream`; `awaiting_review` links to
-   `/review/{run_id}`, `completed` links to the document with `?run=`. Run messages are labelled
-   **AI analysis — requires human review**.
-3. **Guided actions, behind a confirm click.** Start an analysis of the open document, open the
-   review of its newest run, export a run (format plus PDF theme), or navigate to Workspace,
-   Review, Privacy and (for `can.admin`) Admin. A chip only *proposes*; `confirmProposal` in
-   `guidedActions.ts` is the only function that hands an action out to run, once, for a pending
-   (or failed, on an explicit retry click) proposal. An export's run is resolved *before* its
-   card is shown — the run page's own run; on a document page, the document's job list (its
-   `?run=` only if that list confirms it is an agent run of this document, otherwise the newest);
-   else the run last started in the chat — the card shows the short run id, and the confirm
-   exports exactly that run. The only routes it calls are `POST /api/jobs`,
-   `GET /api/jobs?document_id=` (a read: when an export card is prepared, and after the confirm of
-   "open the review") and `POST /api/exports` — the action vocabulary cannot express approving or rejecting a review, an
-   admin write, or a provider change. A refusal (a 403 included) shows the BFF's `message_key`
-   translated; upstream text never reaches the screen.
+1. **Every typed message goes to the AI.** `useAssistantConversation.send` posts it to
+   `POST /api/assistant/messages` (`message`, the panel's `conversation_id`, `locale`, and
+   `document_id` when it was typed on `/workspace/{documentId}` — read in the same submit event,
+   so a message is only ever about the page it was typed on), then polls
+   `GET /api/assistant/messages/{id}` from 1 s with ×1.5 back-off to a 4 s ceiling, and stops on
+   `answered`, `failed` or `unavailable`, on a refused read, when the panel unmounts, or after
+   60 s with a translated timeout. A typing indicator (a polite `role="status"` with hidden text)
+   stands in for the reply. `chatProtocol.ts` holds these rules as pure functions.
+2. **Replies are text, labelled "AI · not reviewed".** `reply.text` passes through
+   `asDisplayText` and is rendered as React text inside the design system's isolating `bdi`:
+   paragraphs, line breaks and `-`/`*`/`•` bullet lists, no markdown and no markup. Citations are
+   the existing `CitationLink` chips (which refuse an uncitable provenance), and the model id is
+   shown small.
+3. **A reply's `action` is a proposal.** `parseAssistantAction` maps it onto the assistant's own
+   guided actions and drops it whole on an unknown `kind` or `target`, a malformed id, a run named
+   but malformed, an export without a concrete `run_id`, any document other than the one the
+   message was typed on, or a right the user lacks (`can.run`, `can.export`, `can.admin`). What
+   survives becomes a confirm card like any chip's; nothing runs without the confirm click.
+4. **The guide is optional and instant.** The seven topics (`helpTopics.ts`,
+   `agentDot.topic.<id>.{title,answer,keywords}`) are chips answered on the client; typed text is
+   never matched against them. When the AI answers `unavailable` the chat says so — for
+   `provider_not_activated`, that an admin can turn it on in Admin → Providers — and then offers
+   the guide: the topic matching the question (keyword matching per locale) and every topic as a
+   chip. Guide replies are labelled **Guide**.
+5. **Guided actions, behind a confirm click.** Start an analysis of the open document (a full,
+   human-reviewed run, followed with `useRunStream`; labelled **AI analysis — requires human
+   review**), open the review of its newest run or of a run a reply named, open the document's
+   Editor, export a run (format plus PDF theme), or navigate to Workspace, Review, Privacy and
+   (for `can.admin`) Admin. `confirmProposal` in `guidedActions.ts` is the only function that
+   hands an action out to run, once, for a pending (or failed, on an explicit retry click)
+   proposal. An export's run is resolved *before* its card is shown — the run page's own run; on
+   a document page, the document's job list (its `?run=` only if that list confirms it is an
+   agent run of this document, otherwise the newest); else the run last started in the chat — the
+   card shows the short run id, and the confirm exports exactly that run. The only routes the
+   assistant calls are `POST`/`GET /api/assistant/messages`, `POST /api/jobs`,
+   `GET /api/jobs?document_id=` and `POST /api/exports` — the action vocabulary cannot express
+   approving or rejecting a review, an admin write, or a provider change. A refusal (a 403
+   included) shows the BFF's `message_key` translated; upstream text never reaches the screen.
 
-Chat history is React state only: nothing is stored, logged or sent, except the text of a document
-question the user explicitly asked to send, as `JobRequest.subject`. Each conversation entry is one
-logical write for `useWriteKey`: a retry of the same entry keeps its idempotency key, a new entry
-rotates it.
+In the browser, chat history is React state only: this app never stores or logs it. What leaves
+the browser is each message the user sends, and the writes of actions the user confirmed. The API
+stores chat messages server-side for up to 7 days, covered by access and erasure requests; the
+in-chat notice, the AI disclosure and the privacy notice state this, and that chat replies are
+not human-reviewed and come from the organisation's activated provider with no fallback. Each conversation entry is
+one logical write for `useWriteKey`: a retry of the same entry keeps its idempotency key, a new
+entry rotates it. The conversation id is scoped to the document page and never persisted: moving
+to another `/workspace/{documentId}`, or off a document page and back, starts a new conversation
+(`rescope` in `chatProtocol.ts`) — fail closed, so the AI's thread never carries one document's
+context into another. A divider ("New conversation — different document") marks the change;
+earlier messages stay visible but are never sent. An answer still in flight when the page changed
+cannot hand its old conversation id to the new scope (`adoptConversation` checks the scope's
+epoch).
 
 ### PDF themes in the export form
 
@@ -394,6 +411,8 @@ of it. A uuid-shaped check used to sit in eleven places and refused every id the
 | `GET /api/documents/{id}` | `GET /documents/{document_id}` |
 | `GET /api/documents/{id}/versions` | `GET /documents/{document_id}/versions` |
 | `GET`/`POST` `/api/jobs` | `GET`/`POST` `/jobs` |
+| `POST /api/assistant/messages` | `POST /assistant/messages` — forwards only `message` (1–2000, non-blank), `conversation_id`, `document_id` (contract `ResourceId`), `locale` (`fr`/`ar`/`en`); a malformed optional field is refused (400) rather than dropped; the key travels as `Idempotency-Key`, never in the body |
+| `GET /api/assistant/messages/{id}` | `GET /assistant/messages/{message_id}` — id checked against `ResourceId` first |
 | `GET /api/jobs/{id}` | `GET /jobs/{job_id}` |
 | `GET /api/runs/{id}` | `GET /runs/{run_id}` |
 | `GET /api/runs/{id}/events?last_sequence=N` | `GET /runs/{run_id}/events?last_sequence=N` (SSE pass-through) |
@@ -790,6 +809,15 @@ are blocked on a contract, not on effort.
 
 Toolchain: `node` v26.13, `bun` 1.4.2, `tsc` 7.0.2 at `node_modules/.bin/tsc`, workspace
 dependencies installed. Nothing was installed for this app's work.
+
+**Executed** (2026-12-08, conversational assistant against contract 1.7.0)
+
+- `bun run test` from the repo root — exit 0; `@docagent/web` **518 pass, 0 fail**, 26 files
+  (`tests/assistant-chat.test.ts` is new; `tests/agent-dot.test.ts` lost the tests of the removed
+  forced-choice and typed-question-as-run paths).
+- `bash scripts/lint.sh --js-only` — exit 0. `bash scripts/typecheck.sh --ts-only` — exit 0.
+- Not verified: no call was made to a live `/assistant/messages` backend; the chat is coded and
+  tested against the contract only, with stubbed upstream answers.
 
 **Executed** (2026-12-08, floating assistant and PDF theme picker)
 

@@ -5094,6 +5094,26 @@ legend {
   list-style: none;
 }
 
+/* A new conversation: a hairline with its reason, across the log. Logical, so it reads the
+   same in both directions. */
+.agent-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--dga-space-2);
+  color: var(--dga-color-ink-muted);
+  font-size: var(--dga-font-size-2xs);
+  font-weight: var(--dga-font-weight-semibold);
+  letter-spacing: var(--dga-letter-spacing-wide);
+  text-transform: uppercase;
+}
+
+.agent-divider::before,
+.agent-divider::after {
+  content: "";
+  flex: 1;
+  border-block-start: var(--dga-border-width-thin) solid var(--dga-color-border);
+}
+
 .agent-msg {
   align-self: start;
   max-inline-size: 92%;
@@ -5140,6 +5160,97 @@ legend {
    colour, say that it waits for a human. */
 .agent-msg--ai {
   border-inline-start: var(--dga-border-width-thick) solid var(--dga-color-status-awaiting-review);
+}
+
+/* A chat reply is AI output too, but unreviewed by design: the running hue on its edge, and
+   its label says "not reviewed" in words. Pending replies stay quiet until they settle. */
+.agent-msg--chat,
+.agent-msg--chat-pending {
+  border-inline-start: var(--dga-border-width-thick) solid var(--dga-color-status-running);
+}
+
+.agent-msg__label--chat::before {
+  background: var(--dga-color-status-running);
+}
+
+.agent-reply p {
+  margin: 0 0 var(--dga-space-2);
+}
+
+.agent-reply ul {
+  margin: 0 0 var(--dga-space-2);
+  padding-inline-start: var(--dga-space-5);
+}
+
+.agent-reply li {
+  margin-block-end: var(--dga-space-1);
+}
+
+.agent-reply > :last-child {
+  margin-block-end: 0;
+}
+
+.agent-msg__cites {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dga-space-1);
+  margin-block-start: var(--dga-space-2);
+}
+
+.agent-msg__model {
+  display: block;
+  margin-block-start: var(--dga-space-2);
+  color: var(--dga-color-ink-muted);
+  font-family: var(--dga-font-mono);
+  font-size: var(--dga-font-size-2xs);
+}
+
+.agent-fallback {
+  margin-block-start: var(--dga-space-2);
+  padding-block-start: var(--dga-space-2);
+  border-block-start: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+}
+
+/* Three dots that rise in turn: the one loop in the panel, and only while a reply is being
+   written. Under reduced motion they sit still and the hidden status text says the same. */
+.agent-typing {
+  display: flex;
+  align-items: center;
+  min-block-size: 1.25rem;
+  margin: 0;
+}
+
+.agent-typing__dots {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.agent-typing__dots span {
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: var(--dga-radius-pill);
+  background: var(--dga-color-ink-muted);
+  animation: agent-typing 1.2s var(--dga-easing-standard) infinite;
+}
+
+.agent-typing__dots span:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.agent-typing__dots span:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes agent-typing {
+  0%, 60%, 100% { opacity: 0.35; transform: none; }
+  30% { opacity: 1; transform: translateY(-3px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-typing__dots span {
+    animation: none;
+    opacity: 0.6;
+  }
 }
 
 .agent-msg--action {
@@ -5297,34 +5408,6 @@ legend {
   padding-block: var(--dga-space-3);
   padding-inline: var(--dga-space-4);
   border-block-start: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
-}
-
-.agent-dot__modes {
-  display: inline-flex;
-  justify-self: start;
-  gap: 2px;
-  padding: 2px;
-  border: var(--dga-border-width-thin) solid var(--dga-color-border);
-  border-radius: var(--dga-radius-pill);
-  background: var(--dga-color-surface-sunken);
-}
-
-.agent-dot__mode {
-  padding-block: var(--dga-space-1);
-  padding-inline: var(--dga-space-3);
-  border: 0;
-  border-radius: var(--dga-radius-pill);
-  background: transparent;
-  color: var(--dga-color-ink-muted);
-  font: inherit;
-  font-size: var(--dga-font-size-xs);
-  font-weight: var(--dga-font-weight-semibold);
-  cursor: pointer;
-}
-
-.agent-dot__mode[aria-pressed="true"] {
-  background: var(--dga-color-primary);
-  color: var(--dga-color-on-primary);
 }
 
 .agent-dot__compose {

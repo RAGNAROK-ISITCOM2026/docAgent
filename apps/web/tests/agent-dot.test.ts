@@ -1,18 +1,19 @@
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { MAX_SUBJECT } from "../components/reader/blockScope.ts";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { AssistantLog } from "../components/assistant/AssistantLog.tsx";
+import { translator } from "../lib/i18n/client.ts";
 import {
   NAV_PLACES,
   analysisJobBody,
-  canAskFromEntry,
   cancelProposal,
   chooseExportRun,
   confirmProposal,
   idField,
   latestAgentRunId,
   proposeAction,
-  questionJobBody,
   refusalKey,
   routeContext,
   settleProposal,
@@ -39,6 +40,22 @@ const code = (file: string): string =>
 const catalog = (locale: string): Record<string, string> => JSON.parse(read(`messages/${locale}.json`));
 
 const RUN_ID = `run-${"a1b2c3d4".repeat(4)}`;
+
+function renderLog(entries: readonly ChatEntry[]): string {
+  return renderToStaticMarkup(
+    createElement(AssistantLog, {
+      entries,
+      context: { t: translator("en"), locale: "en", liveRunEntryId: null, topicAction: () => null },
+      handlers: {
+        onConfirm: () => {},
+        onCancel: () => {},
+        onExportChoice: () => {},
+        onTopic: () => {},
+        onPropose: () => {},
+      },
+    }),
+  );
+}
 const DOC_ID = "doc-0001";
 
 // ------------------------------------------------------------ keyword matching
@@ -134,34 +151,6 @@ test("a malformed id in the path or in ?run= is not taken", () => {
   assert.equal(routeContext("/workspace/%E0%A4%A").documentId, null);
   assert.equal(routeContext(`/workspace/${DOC_ID}`, "?run=../secrets").documentRunParam, null);
   assert.equal(routeContext(`/review/${"a".repeat(65)}`).runId, null);
-});
-
-// ------------------------------------------------------------ the subject
-
-test("a document question sends the user's own words and nothing else", () => {
-  const body = questionJobBody("  What is the notice period?  ", DOC_ID, "k-1");
-  assert.deepEqual(body, {
-    kind: "agent",
-    document_id: DOC_ID,
-    subject: "What is the notice period?",
-    idempotency_key: "k-1",
-  });
-  assert.deepEqual(Object.keys(body!).sort(), ["document_id", "idempotency_key", "kind", "subject"]);
-});
-
-test("an empty or over-long question is not sent", () => {
-  assert.equal(questionJobBody("   ", DOC_ID, "k"), null);
-  assert.equal(questionJobBody("x".repeat(MAX_SUBJECT + 1), DOC_ID, "k"), null);
-  assert.equal(questionJobBody("x".repeat(MAX_SUBJECT), DOC_ID, "k")?.subject?.length, MAX_SUBJECT);
-});
-
-test("the subject builder has no parameter through which document text could arrive", () => {
-  // Three parameters: the typed text, the document id, the key. A fourth would be a channel.
-  assert.equal(questionJobBody.length, 3);
-  // And the conversation hook builds the subject only through it.
-  const hook = code("components/assistant/useAssistantConversation.ts");
-  assert.equal(hook.includes("subject"), false, "the hook must not spell a subject itself");
-  assert.ok(hook.includes("questionJobBody(question, documentId, jobKey(entryId))"));
 });
 
 test("start an analysis sends no subject at all", () => {
@@ -262,9 +251,6 @@ test("rendering a proposal makes no request; it shows a confirm button", async (
         context: {
           t: translator("en"),
           locale: "en",
-          currentDocumentId: null,
-          canRun: false,
-          askedIds: new Set<string>(),
           liveRunEntryId: null,
           topicAction: () => null,
         },
@@ -272,7 +258,7 @@ test("rendering a proposal makes no request; it shows a confirm button", async (
           onConfirm: () => {},
           onCancel: () => {},
           onExportChoice: () => {},
-          onAskDocument: () => {},
+          onTopic: () => {},
           onPropose: () => {},
         },
       }),
@@ -304,9 +290,6 @@ test("typed text is rendered as escaped text, and each voice is labelled", async
       context: {
         t,
         locale: "en",
-        currentDocumentId: DOC_ID,
-        canRun: true,
-        askedIds: new Set<string>(),
         liveRunEntryId: null,
         topicAction: () => null,
       },
@@ -314,7 +297,7 @@ test("typed text is rendered as escaped text, and each voice is labelled", async
         onConfirm: () => {},
         onCancel: () => {},
         onExportChoice: () => {},
-        onAskDocument: () => {},
+        onTopic: () => {},
         onPropose: () => {},
       },
     }),
@@ -328,18 +311,27 @@ test("typed text is rendered as escaped text, and each voice is labelled", async
 
 // ------------------------------------------------------------ what it may call
 
-test("the assistant calls only the job, job list and export routes", () => {
+test("the assistant calls only the chat, job, job list and export routes", () => {
   const sources = [
     "components/assistant/AgentDot.tsx",
     "components/assistant/AssistantLog.tsx",
+    "components/assistant/AiAnswer.tsx",
     "components/assistant/useAssistantConversation.ts",
     "components/assistant/guidedActions.ts",
+    "components/assistant/chatProtocol.ts",
     "components/assistant/helpTopics.ts",
   ].map(code);
   const targets = sources.flatMap((source) =>
-    [...source.matchAll(/fetch\(\s*[`"']([^`"'?]*)/g)].map((match) => match[1]),
+    [...source.matchAll(/fetch\(\s*[`"']([^`"'?]*)/g)].map((match) =>
+      match[1]!.replace(/\$\{[^}]*\}/g, ":id"),
+    ),
   );
-  assert.deepEqual([...new Set(targets)].sort(), ["/api/exports", "/api/jobs"]);
+  assert.deepEqual([...new Set(targets)].sort(), [
+    "/api/assistant/messages",
+    "/api/assistant/messages/:id",
+    "/api/exports",
+    "/api/jobs",
+  ]);
   for (const source of sources) {
     // No review decision, no admin write, no provider change, and nothing persisted or logged.
     assert.equal(/\/api\/runs\/[^"'`]*review|\/api\/admin|\/review"\s*,\s*\{\s*method/.test(source), false);
@@ -352,7 +344,21 @@ test("the action vocabulary has no approve, reject or admin write", () => {
   const kinds = [...source.matchAll(/readonly kind: "([a-zA-Z]+)"/g)].map((match) => match[1]);
   assert.deepEqual(
     [...new Set(kinds)].sort(),
-    ["analyse", "error", "export", "guide", "navigate", "openReview", "proposal", "run", "unknown", "user"],
+    [
+      "ai",
+      "analyse",
+      "divider",
+      "error",
+      "export",
+      "guide",
+      "navigate",
+      "openEditor",
+      "openReview",
+      "openRunReview",
+      "proposal",
+      "run",
+      "user",
+    ],
   );
   assert.deepEqual([...NAV_PLACES], ["workspace", "review", "privacy", "admin"]);
 });
@@ -389,6 +395,7 @@ test("every key the assistant and the theme picker use exists in fr, ar and en",
   for (const file of [
     "components/assistant/AgentDot.tsx",
     "components/assistant/AssistantLog.tsx",
+    "components/assistant/AiAnswer.tsx",
     "components/assistant/useAssistantConversation.ts",
     "components/review/ExportThemePicker.tsx",
     "components/review/ExportForm.tsx",
@@ -401,10 +408,9 @@ test("every key the assistant and the theme picker use exists in fr, ar and en",
     for (const part of ["title", "answer", "keywords"]) used.add(`agentDot.topic.${topic}.${part}`);
   }
   for (const place of NAV_PLACES) used.add(`agentDot.action.navigate.${place}`);
-  for (const kind of ["analyse", "openReview", "export", "navigate"]) {
-    used.add(`agentDot.confirm.${kind}`);
-  }
-  for (const kind of ["analyse", "openReview", "export"]) used.add(`agentDot.action.${kind}`);
+  const kinds = ["analyse", "openReview", "openRunReview", "openEditor", "export", "navigate"];
+  for (const kind of kinds) used.add(`agentDot.confirm.${kind}`);
+  for (const kind of kinds.filter((name) => name !== "navigate")) used.add(`agentDot.action.${kind}`);
   for (const theme of EXPORT_THEME_VALUES) {
     used.add(`review.export.theme.${theme}`);
     used.add(`review.export.theme.${theme}.description`);
@@ -429,80 +435,6 @@ test("every topic has keywords in every locale", () => {
   }
 });
 
-// ------------------------------------------------------------ review fix 1: no cross-document ask
-
-const OTHER_DOC = "doc-0002";
-const typedOn = (documentId: string | null): Extract<ChatEntry, { kind: "unknown" }> => ({
-  id: "u-typed",
-  kind: "unknown",
-  question: "what is the notice period?",
-  documentId,
-});
-
-test("an unanswered entry may be asked only on the document page it was typed on", () => {
-  assert.equal(canAskFromEntry(typedOn(DOC_ID), DOC_ID, true), true);
-  // Typed on A, now viewing B: the text was never a question about B.
-  assert.equal(canAskFromEntry(typedOn(DOC_ID), OTHER_DOC, true), false);
-  assert.equal(canAskFromEntry(typedOn(DOC_ID), null, true), false);
-  // Typed off any document, now on one: still not a question about it.
-  assert.equal(canAskFromEntry(typedOn(null), DOC_ID, true), false);
-  assert.equal(canAskFromEntry(typedOn(DOC_ID), DOC_ID, false), false);
-});
-
-async function renderLog(entries: readonly ChatEntry[], currentDocumentId: string | null): Promise<string> {
-  const { renderToStaticMarkup } = await import("react-dom/server");
-  const { createElement } = await import("react");
-  const { AssistantLog } = await import("../components/assistant/AssistantLog.tsx");
-  const { translator } = await import("../lib/i18n/client.ts");
-  return renderToStaticMarkup(
-    createElement(AssistantLog, {
-      entries,
-      context: {
-        t: translator("en"),
-        locale: "en",
-        currentDocumentId,
-        canRun: true,
-        askedIds: new Set<string>(),
-        liveRunEntryId: null,
-        topicAction: () => null,
-      },
-      handlers: {
-        onConfirm: () => {},
-        onCancel: () => {},
-        onExportChoice: () => {},
-        onAskDocument: () => {},
-        onPropose: () => {},
-      },
-    }),
-  );
-}
-
-test("the ask button is rendered on the typing document and absent on another", async () => {
-  const { translator } = await import("../lib/i18n/client.ts");
-  const t = translator("en");
-  const button = `>${t("agentDot.askDocument")}</button>`;
-
-  const same = await renderLog([typedOn(DOC_ID)], DOC_ID);
-  assert.ok(same.includes(button));
-
-  const other = await renderLog([typedOn(DOC_ID)], OTHER_DOC);
-  assert.equal(other.includes(button), false);
-  assert.ok(other.includes(t("agentDot.askDocument.otherDocument")));
-
-  const elsewhere = await renderLog([typedOn(null)], DOC_ID);
-  assert.equal(elsewhere.includes(button), false);
-});
-
-test("the ask path sends the entry's own document, never the open page's", () => {
-  const hook = code("components/assistant/useAssistantConversation.ts");
-  assert.ok(hook.includes("canAskFromEntry(entry, currentDocumentId, canRun)"));
-  assert.ok(hook.includes("askDocument(entry.id, entry.question, entry.documentId)"));
-  assert.ok(hook.includes('kind: "unknown", question: text, documentId'));
-  // The surface hands over only the entry id: no question and no document from the page.
-  const dot = code("components/assistant/AgentDot.tsx");
-  assert.ok(dot.includes("onAskDocument: (entryId) => chat.askFromEntry(entryId, documentId, can.run)"));
-});
-
 // ------------------------------------------------------------ review fix 2: the export run is named before the confirm
 
 const jobPage = (...items: { kind: string; run_id: string }[]) => ({ items });
@@ -521,7 +453,7 @@ test("a document page's ?run= is used only when the document's own job list cont
 });
 
 test("the export card names its run, and the confirm hands out exactly that run", async () => {
-  const html = await renderLog(proposeAction([], "p1", exporting), null);
+  const html = renderLog(proposeAction([], "p1", exporting));
   assert.ok(html.includes(`title="${RUN_ID}"`));
   assert.ok(html.includes(shortRunId(RUN_ID)));
   const gate = confirmProposal(proposeAction([], "p1", exporting), "p1");
@@ -542,3 +474,4 @@ test("the run is resolved before the proposal exists, and never after the confir
   assert.ok(prepare.indexOf("chooseExportRun") < prepare.indexOf("proposeAction"));
   assert.equal(prepare.includes("fetch(\"/api/exports\""), false, "preparing writes nothing");
 });
+

@@ -2,10 +2,9 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
-import { MAX_SUBJECT } from "@/components/reader/blockScope";
 import { defaultExportFormat } from "@/components/review/ExportForm";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
-import { DEFAULT_EXPORT_THEME } from "@/lib/contracts";
+import { ASSISTANT_MESSAGE_MAX, DEFAULT_EXPORT_THEME } from "@/lib/contracts";
 import { translator } from "@/lib/i18n/client";
 import type { Locale } from "@/lib/i18n/config";
 import { AssistantLog } from "./AssistantLog";
@@ -16,17 +15,16 @@ import { useAssistantConversation, type ExportSource } from "./useAssistantConve
 /** Affordance flags from `toViewer`. A hidden chip is a courtesy; the API re-decides. */
 export type AgentDotCan = { readonly run: boolean; readonly export: boolean; readonly admin: boolean };
 
-type Mode = "help" | "document";
-
 /**
  * The floating assistant on every authenticated page: a round button at the end corner that
  * opens a chat panel. Logical positioning, so it sits bottom-right in French and English and
  * bottom-left in Arabic with no direction-specific rule.
  *
- * It answers platform questions from a curated catalogue (instant, client-side, no model), sends
- * a document question as a normal agent run when the user asks for that, and proposes a few
- * guided actions that run only after a confirm click — with the user's own permissions, through
- * the BFF routes the rest of the app already uses. It cannot approve or reject a review, write
+ * Every typed message goes to the AI assistant (`POST /api/assistant/messages`, then polled),
+ * with the open document when it was typed on a document page. The help topics are optional
+ * chips answered instantly from the catalogue, and the fallback when the AI is unavailable.
+ * Guided actions — from a chip or proposed by a reply — run only after a confirm click, with the
+ * user's own permissions, through the BFF routes the rest of the app already uses. It cannot approve or reject a review, write
  * an admin route, or change a provider; there is no action for any of those.
  *
  * The panel is a non-modal dialog: the page stays usable beside it. Opening moves focus to the
@@ -41,19 +39,23 @@ export function AgentDot({ locale, can }: { locale: Locale; can: AgentDotCan }) 
   const inputId = useId();
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
-  const [mode, setMode] = useState<Mode>("help");
   const buttonRef = useRef<HTMLButtonElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const chat = useAssistantConversation(locale);
 
   const { documentId, runId: pageRunId } = routeContext(pathname);
-  const canAskDocument = documentId !== null && can.run;
-  const documentMode = mode === "document" && canAskDocument;
 
   useEffect(() => {
     if (open) inputRef.current?.focus();
   }, [open]);
+
+  // The conversation follows the document page: a different document, or leaving a document
+  // page and coming back, starts a new one (see `rescope` in chatProtocol.ts).
+  const { enterPage } = chat;
+  useEffect(() => {
+    enterPage(documentId);
+  }, [documentId, enterPage]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: "end", behavior: reducedMotion ? "auto" : "smooth" });
@@ -138,10 +140,9 @@ export function AgentDot({ locale, can }: { locale: Locale; can: AgentDotCan }) 
     event.preventDefault();
     const text = draft.trim();
     if (text.length === 0) return;
-    if (documentMode && documentId !== null) chat.askAboutDocument(text, documentId);
-    // The document page it was typed on travels with an unanswered entry, so a later
-    // "ask about this document" can only ever mean this document.
-    else chat.askHelp(text, documentId);
+    // Every typed message goes to the AI. `documentId` is read in this same event from the page
+    // the text was typed on, so the message can only ever be about that document.
+    chat.send(text, documentId, can);
     setDraft("");
   }
 
@@ -189,9 +190,6 @@ export function AgentDot({ locale, can }: { locale: Locale; can: AgentDotCan }) 
               context={{
                 t,
                 locale,
-                currentDocumentId: documentId,
-                canRun: can.run,
-                askedIds: chat.askedIds,
                 liveRunEntryId: latestChatRun?.id ?? null,
                 topicAction,
               }}
@@ -199,8 +197,8 @@ export function AgentDot({ locale, can }: { locale: Locale; can: AgentDotCan }) 
                 onConfirm: chat.confirm,
                 onCancel: chat.cancel,
                 onExportChoice: chat.chooseExport,
-                onAskDocument: (entryId) => chat.askFromEntry(entryId, documentId, can.run),
                 onPropose: offer,
+                onTopic: chat.showTopic,
               }}
             />
             <div ref={endRef} />
@@ -238,23 +236,8 @@ export function AgentDot({ locale, can }: { locale: Locale; can: AgentDotCan }) 
           </div>
 
           <form className="agent-dot__form" onSubmit={submit}>
-            {canAskDocument ? (
-              <div className="agent-dot__modes" role="group" aria-label={t("agentDot.mode.label")}>
-                {(["help", "document"] as const).map((value) => (
-                  <button
-                    key={value}
-                    type="button"
-                    className="agent-dot__mode"
-                    aria-pressed={mode === value}
-                    onClick={() => setMode(value)}
-                  >
-                    {t(`agentDot.mode.${value}`)}
-                  </button>
-                ))}
-              </div>
-            ) : null}
             <label className="dga-visually-hidden" htmlFor={inputId}>
-              {documentMode ? t("agentDot.input.document") : t("agentDot.input.help")}
+              {documentId !== null ? t("agentDot.input.document") : t("agentDot.input.help")}
             </label>
             <div className="agent-dot__compose">
               <textarea
@@ -262,9 +245,9 @@ export function AgentDot({ locale, can }: { locale: Locale; can: AgentDotCan }) 
                 ref={inputRef}
                 className="dga-control agent-dot__input"
                 rows={2}
-                maxLength={MAX_SUBJECT}
+                maxLength={ASSISTANT_MESSAGE_MAX}
                 value={draft}
-                placeholder={documentMode ? t("agentDot.input.document") : t("agentDot.input.help")}
+                placeholder={documentId !== null ? t("agentDot.input.document") : t("agentDot.input.help")}
                 onChange={(event) => setDraft(event.currentTarget.value)}
                 onKeyDown={(event) => {
                   // Enter sends, Shift+Enter breaks the line; an IME composition is never cut.
@@ -278,7 +261,7 @@ export function AgentDot({ locale, can }: { locale: Locale; can: AgentDotCan }) 
                 type="submit"
                 className="dga-button dga-button--primary agent-dot__send press"
                 disabled={draft.trim().length === 0}
-                aria-label={documentMode ? t("agentDot.send.document") : t("agentDot.send")}
+                aria-label={t("agentDot.send")}
               >
                 <svg viewBox="0 0 16 16" className="dga-icon agent-dot__send-icon" aria-hidden="true" focusable="false">
                   <path d="M2.5 8h10M8.5 4l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
@@ -286,7 +269,7 @@ export function AgentDot({ locale, can }: { locale: Locale; can: AgentDotCan }) 
               </button>
             </div>
             <p className="agent-dot__note">
-              {documentMode ? t("agentDot.askDocument.help") : t("agentDot.boundary")}
+              {documentId !== null ? t("agentDot.boundary.document") : t("agentDot.boundary")}
             </p>
           </form>
         </section>
