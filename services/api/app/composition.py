@@ -3642,6 +3642,37 @@ _SETTLE_RUN: Final = """
 """
 
 
+# The worker settles in its own vocabulary (`completed`, `awaiting_review`, ...); the column only
+# accepts these four (`run_claims_settled_status_known`, migration 0010). Writing the worker's
+# value raw failed the CHECK, the settle 500'd, the worker requeued, and a run that had already
+# reached `awaiting_review` re-executed ~140 times a second (2026-12-08). The ledger records
+# only that the delivery is finished; whether a reviewer is needed lives in `runs.state`.
+_SETTLED_STATUS: Final[Mapping[str, str]] = {
+    "succeeded": "succeeded",
+    "completed": "succeeded",
+    "awaiting_review": "succeeded",
+    "failed": "failed",
+    "cancelled": "cancelled",
+    "timed_out": "timed_out",
+}
+
+
+def settled_status(status: str) -> str:
+    """The `run_claims.settled_status` for a worker's terminal status; a non-terminal one raises.
+
+    `pending` and `running` have no mapping on purpose: settling a run that has not finished
+    would make every redelivery a duplicate and drop work nobody completed.
+    """
+    mapped = _SETTLED_STATUS.get(status)
+    if mapped is None:
+        raise InternalError(
+            "only a finished run can be settled",
+            reason_code="settle_status_not_terminal",
+            state=status,
+        )
+    return mapped
+
+
 class PostgresRunLedger:
     """The run lease as a row, so "exactly one worker executes this run" survives a second replica.
 
@@ -3709,7 +3740,9 @@ class PostgresRunLedger:
                 state=status,
             )
         async with _tenant_scope(self._pool, tenant_id) as connection:
-            await connection.execute(_SETTLE_RUN, tenant_id, run_id, holder, status, failure_code)
+            await connection.execute(
+                _SETTLE_RUN, tenant_id, run_id, holder, settled_status(status), failure_code
+            )
         _log.info("ledger.run_settled", run_id=run_id, state=status, error_code=failure_code)
 
 
