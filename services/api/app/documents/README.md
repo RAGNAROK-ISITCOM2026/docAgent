@@ -64,6 +64,19 @@ documents/
 - `POST /api/v1/documents/uploads/{upload_id}/complete` → validation report + `document_id`.
 - `GET /api/v1/documents`, `GET /api/v1/documents/{document_id}`,
   `GET /api/v1/documents/{document_id}/versions/{version_id}`.
+- `GET /api/v1/documents/{document_id}/versions/{version_id}/text` — the extracted text; each
+  block carries `confidence` and `bbox` (page fractions) when the stored IR has them. A malformed
+  box is dropped to `null`; a pixel box (the Tesseract path) is converted with the page size.
+- `GET /api/v1/documents/{document_id}/versions/{version_id}/original` (`original.py`, contract
+  1.8.0) — the original PDF for the in-app viewer. `document:read` before the read and again
+  after it; frozen (art. 18) → 409 `document_restricted`; erasure-blocked, quarantined, foreign
+  → 404; not yet accepted → 404/409 `original_not_available`; not a PDF → 409
+  `original_not_pdf`. Any sensitivity. `Content-Disposition: attachment` (no filename) and
+  `Content-Security-Policy: sandbox; default-src 'none'` (the viewer fetch()es the bytes; a
+  directly opened URL must not render on our origin), `Cache-Control: no-store`,
+  `X-Content-Type-Options: nosniff`. The bytes are streamed from storage, abandoned past the
+  cap, digest-checked against the version's content hash (`objectstore.read_original`), and
+  never logged (the route logs `document_id`, `version_id`, `byte_count` only).
 - `POST /api/v1/documents/{document_id}/tags`, `.../favourite`,
   `POST /api/v1/documents/{document_id}/rectifications` (called by `../privacy`).
 

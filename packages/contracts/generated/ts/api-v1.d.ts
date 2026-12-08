@@ -366,6 +366,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/documents/{document_id}/versions/{version_id}/original": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                document_id: components["parameters"]["DocumentId"];
+                version_id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * The original uploaded PDF of one version, for in-app viewing
+         * @description Served only to a caller the ACL admits to read the document, re-checked on the result;
+         *     a frozen (Art. 18), erasure-blocked, quarantined or not-yet-accepted document is refused.
+         *     PDF only (another upload type answers 409 `original_not_pdf`). The response is
+         *     `Cache-Control: no-store` and `Content-Disposition: inline` with no filename. The bytes
+         *     are document content: never logged.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    document_id: components["parameters"]["DocumentId"];
+                    version_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The PDF */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/pdf": string;
+                    };
+                };
+                403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+                503: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/jobs": {
         parameters: {
             query?: never;
@@ -1729,6 +1782,16 @@ export interface components {
             language?: string | null;
             kind?: string | null;
             reading_index?: number | null;
+            /** @description Extraction confidence for this block, when the extractor reports one. */
+            confidence?: number | null;
+            /** @description Where the block sits on its page, as fractions of the page width/height (0 = left/top, 1 = right/bottom), in the stored page frame. Absent when the extractor recorded no position. */
+            bbox?: components["schemas"]["BlockBox"] | null;
+        };
+        BlockBox: {
+            x0: number;
+            y0: number;
+            x1: number;
+            y1: number;
         };
         DocumentTextPage: {
             page_number: number;

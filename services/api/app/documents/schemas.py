@@ -56,6 +56,19 @@ class DocumentVersion(_Model):
     created_at: datetime
 
 
+class BlockBox(_Model):
+    """Where a block sits on its page: fractions of the page width/height, 0 = left/top.
+
+    In the stored page frame (rotation is recorded, not corrected). The /text projection builds
+    one only from a box that is in range and ordered; anything else becomes `null`, never a 500.
+    """
+
+    x0: float = Field(ge=0.0, le=1.0)
+    y0: float = Field(ge=0.0, le=1.0)
+    x1: float = Field(ge=0.0, le=1.0)
+    y1: float = Field(ge=0.0, le=1.0)
+
+
 class DocumentTextBlock(_Model):
     """One extracted block. `text` is document content: untrusted, and never logged."""
 
@@ -66,6 +79,9 @@ class DocumentTextBlock(_Model):
     language: str | None = Field(default=None, max_length=16)
     kind: str | None = Field(default=None, max_length=32)
     reading_index: int | None = Field(default=None, ge=0)
+    # Extraction confidence, when the extractor reported one (1.0 for a native text layer).
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    bbox: BlockBox | None = None
 
 
 class DocumentTextPage(_Model):
@@ -147,6 +163,7 @@ class Provenance(_Model):
 
 
 __all__ = [
+    "BlockBox",
     "ContentHash",
     "Document",
     "DocumentAccepted",

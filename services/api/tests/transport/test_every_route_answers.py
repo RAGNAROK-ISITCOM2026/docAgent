@@ -87,6 +87,13 @@ PUBLIC_CALLS: tuple[Call, ...] = (
         "/api/v1/documents/doc-missing/versions/v-missing/text",
         {},
     ),
+    # The original PDF for the in-app viewer: the same `read_document` gate answers 404 first.
+    Call(
+        "GET",
+        "/api/v1/documents/{document_id}/versions/{version_id}/original",
+        "/api/v1/documents/doc-missing/versions/v-missing/original",
+        {},
+    ),
     Call("GET", "/api/v1/jobs", "/api/v1/jobs", {}),
     Call(
         "POST",

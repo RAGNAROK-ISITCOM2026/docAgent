@@ -114,6 +114,16 @@ by users is unclassified: a screener should count chat as a channel through whic
 data can reach the provider. **Open item:** the legal basis and purpose for chat processing have
 not been validated; the operator and each tenant must record them before real use.
 
+**New read path (2026-12-08, contract 1.8.0).** Original uploaded PDFs are now viewable in-app
+by any user who may read the document (any sensitivity, by maintainer decision), through
+`GET /documents/{id}/versions/{vid}/original`: `document:read` checked before and after the read,
+the version digest verified, frozen (art. 18), erasure-blocked, erased, quarantined and
+not-accepted documents refused; served `no-store` as a sandboxed attachment without a filename.
+The route logs `document_id`, `version_id` and `byte_count` (identifiers and a count, never the
+bytes, a digest or a filename). No new store and no new recipient. For **Sensitive** documents
+the access to the whole file widens from the OCR worker only (the export `original` theme refuses
+Sensitive) to every user with `document:read`; a screener should weigh this per Sensitive corpus.
+
 **Mitigations that are specified but NOT implemented** — the residual risks a DPIA must weigh. They
 must not be presented as controls:
 

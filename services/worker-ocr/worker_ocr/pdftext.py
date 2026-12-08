@@ -8,18 +8,30 @@ the pages this module cannot read.
 pypdf is pure Python: no system binary, no network, no model. It is the one extraction
 dependency this package declares, which is why the OCR engine can stay absent without the
 native path going with it.
+
+Block POSITIONS come from poppler (`pdfbbox.py`, `pdftotext -bbox-layout`, already in the image
+for `pdftoppm`). They are attached to pypdf's paragraphs after the fact; the text, its order and
+the block ids are unchanged, and a page poppler cannot position keeps `bbox=None` (fail open for
+positions only).
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from io import BytesIO
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .ir import NATIVE_TEXT_CONFIDENCE, BlockDraft, BlockKind
 from .native import NativePageText, NativeTextPort
+from .pdfbbox import LAYOUT_TIMEOUT_SECONDS, PageLayout, align, read_layout
+from .validation import ValidationLimits
+
+LayoutReader = Callable[[bytes], Mapping[int, PageLayout]]
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
+    from docagent_shared.ports import LoggerPort
+
     from .jobs import OcrJob
 
 EXTRACTOR_ID = "pypdf-text-layer"
@@ -70,12 +82,25 @@ class PypdfNativeSource:
     `needs_review` page. An exception here would lose a whole document over one bad page.
     """
 
-    def __init__(self, reader: Any, *, language: str | None = None) -> None:
+    def __init__(
+        self,
+        reader: Any,
+        *,
+        language: str | None = None,
+        layout: Mapping[int, PageLayout] | None = None,
+    ) -> None:
         self._reader = reader
         self._language = language
+        self._layout: Mapping[int, PageLayout] = layout or {}
 
     @classmethod
-    def open(cls, data: bytes, *, language: str | None = None) -> PypdfNativeSource | None:
+    def open(
+        cls,
+        data: bytes,
+        *,
+        language: str | None = None,
+        layout_reader: LayoutReader | None = None,
+    ) -> PypdfNativeSource | None:
         """Return a source, or None when these bytes are not a readable, unencrypted PDF.
 
         None becomes `source_unreadable` upstream: the pipeline fails the job loudly instead of
@@ -96,7 +121,15 @@ class PypdfNativeSource:
         except Exception:  # noqa: BLE001 - pypdf raises a wide family on malformed input and
             # its messages quote file structure. Only "unreadable" crosses this boundary.
             return None
-        return cls(reader, language=language)
+        # One poppler run for the whole document, AFTER pypdf accepted the bytes. `{}` on any
+        # failure: positions are optional, the text layer is not.
+        layout = (layout_reader or read_layout)(data)
+        return cls(reader, language=language, layout=layout)
+
+    def _positioned(
+        self, blocks: tuple[BlockDraft, ...], page_number: int
+    ) -> tuple[BlockDraft, ...]:
+        return _positioned_blocks(blocks, self._layout.get(page_number))
 
     def page_count(self) -> int:
         try:
@@ -115,7 +148,7 @@ class PypdfNativeSource:
         except Exception:  # noqa: BLE001 - a broken font map or a damaged content stream: this
             # page has no usable layer, so it is routed to OCR.
             text = ""
-        blocks = paragraph_blocks(text, language=self._language)
+        blocks = self._positioned(paragraph_blocks(text, language=self._language), page_number)
         if not blocks:
             # An empty layer is reported as an empty page, not as a missing page: the router
             # needs to know the page exists in order to send it to OCR.
@@ -135,6 +168,17 @@ class PypdfNativeSource:
             extractor=EXTRACTOR_ID,
             language=self._language,
         )
+
+
+def _positioned_blocks(
+    blocks: tuple[BlockDraft, ...], layout: PageLayout | None
+) -> tuple[BlockDraft, ...]:
+    """The same blocks, in the same order, with a box where poppler confirms where they are."""
+    boxes = align([block.text for block in blocks], layout)
+    return tuple(
+        block if box is None else block.model_copy(update={"bbox": box})
+        for block, box in zip(blocks, boxes, strict=True)
+    )
 
 
 def _mediabox(page: Any) -> tuple[float | None, float | None]:
@@ -167,8 +211,24 @@ class ImageSource:
         return NativePageText(page_number=page_number, text="", extractor=IMAGE_EXTRACTOR_ID)
 
 
+# Positions may spend at most this share of the job's duration budget (and never more than
+# LAYOUT_TIMEOUT_SECONDS): they run before the per-page loop, which checks the same budget.
+POSITIONS_BUDGET_SHARE = 0.2
+
+
+def positions_timeout(job: OcrJob, limits: ValidationLimits) -> float:
+    effective = limits.narrowed(
+        max_pages=job.max_pages, max_duration_seconds=job.max_duration_seconds
+    )
+    return min(LAYOUT_TIMEOUT_SECONDS, effective.max_duration_seconds * POSITIONS_BUDGET_SHARE)
+
+
 def native_source_factory(
-    *, languages: Sequence[str] = ()
+    *,
+    languages: Sequence[str] = (),
+    scratch_dir: Path | None = None,
+    limits: ValidationLimits | None = None,
+    logger: LoggerPort | None = None,
 ) -> Callable[[bytes, OcrJob], NativeTextPort | None]:
     """Build the `PipelineDeps.native_source` factory.
 
@@ -183,7 +243,21 @@ def native_source_factory(
         media_type = sniff_media_type(data)
         if media_type is MediaType.PDF:
             hint = job.languages[0] if job.languages else operator_default
-            return PypdfNativeSource.open(data, language=hint)
+            caps = limits or ValidationLimits()
+            pages = caps.narrowed(
+                max_pages=job.max_pages, max_duration_seconds=job.max_duration_seconds
+            ).max_pages
+            return PypdfNativeSource.open(
+                data,
+                language=hint,
+                layout_reader=lambda pdf: read_layout(
+                    pdf,
+                    scratch_dir=scratch_dir,
+                    timeout_seconds=positions_timeout(job, caps),
+                    max_pages=pages,
+                    logger=logger,
+                ),
+            )
         if media_type is not None:
             return ImageSource()
         # Validation has already refused anything else; reaching here means the bytes are not

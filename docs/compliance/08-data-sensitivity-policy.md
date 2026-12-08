@@ -143,6 +143,19 @@ authorisations. A chat with no document carries only the user's own words and is
 what a user types. A frozen (art. 18) or no-longer-readable document is refused before any call
 (`document_not_readable`). Proved by `services/api/tests/transport/test_assistant.py`.
 
+**Viewing the original in-app (contract 1.8.0) — maintainer decision, [NEEDS-SIGNOFF per
+tenant].** Any user who holds `document:read` on a document may VIEW its whole original PDF in
+the application, at any sensitivity, Sensitive included
+(`GET /documents/{id}/versions/{vid}/original`). The response is `no-store`, served as a sandboxed
+attachment with no filename, so a directly opened URL does not render on the platform's origin
+and only the in-app viewer shows it; frozen, erasure-blocked, erased, quarantined and
+not-accepted documents are refused. This **differs** from the export `original` theme, which
+refuses Sensitive documents (`source_sensitive`): an export is a durable copy that leaves the
+platform, while the viewer shows the file to a reader who is already authorised to read its full
+text, inside the platform, without keeping a copy. The rule "Sensitive gets minimal excerpts"
+therefore applies to what leaves (exports, providers), not to what an authorised reader sees.
+Each tenant must confirm this for its Sensitive corpora.
+
 ## 7. The tenant_admin decision record
 
 When a tenant authorises Sensitive content to leave the VPS, the record must contain: the date and

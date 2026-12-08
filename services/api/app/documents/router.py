@@ -22,6 +22,7 @@ from fastapi import (
     Path,
     Query,
     Request,
+    Response,
     UploadFile,
     status,
 )
@@ -58,7 +59,9 @@ from ..privacy.service import assert_upload_allowed
 from . import service
 from .antivirus import scan_upload
 from .objectstore import store_original_or_refuse
+from .original import read_original_pdf
 from .schemas import (
+    BlockBox,
     Document,
     DocumentAccepted,
     DocumentPage,
@@ -461,6 +464,58 @@ async def read_version_text(
 
 
 @router.get(
+    "/documents/{document_id}/versions/{version_id}/original",
+    response_class=Response,
+    responses={200: {"content": {"application/pdf": {}}}},
+    summary="The original uploaded PDF of one version, for in-app viewing",
+)
+async def read_version_original(
+    context: ContextDep,
+    document_id: str,
+    version_id: Annotated[str, Path(max_length=64)],
+    quota_policy: QuotaDep,
+    repository: Annotated[object, Depends(get_document_repository)],
+    rights_repository: Annotated[object, Depends(get_rights_repository)],
+    reader: Annotated[object, Depends(get_quarantine_writer)],
+) -> Response:
+    """The PDF the viewer draws the extracted blocks over. Gates and order: `original.py`.
+
+    The viewer `fetch()`es these bytes and renders them itself, so the response is built to NOT
+    render when the URL is opened directly: `attachment` with no filename (the API stores none),
+    and `Content-Security-Policy: sandbox; default-src 'none'`, so the browser's native PDF viewer
+    never runs the file as a document on our origin. `no-store` keeps no cached copy; `nosniff`
+    keeps the bytes the PDF they were checked to be.
+    """
+    if reader is None:
+        raise StorageUnavailable("object storage is not configured")
+    content = await read_original_pdf(
+        context,
+        document_id,
+        version_id,
+        repository=repository,
+        rights_repository=rights_repository,
+        reader=reader,
+        max_bytes=quota_policy.max_file_bytes,
+    )
+    _log.info(
+        "document.original.read",
+        document_id=document_id,
+        version_id=version_id,
+        byte_count=len(content),
+    )
+    return Response(
+        content=content,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": "attachment",
+            "Content-Security-Policy": "sandbox; default-src 'none'",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.get(
     "/documents/{document_id}/analysis",
     response_model=Analysis,
     summary="The Analyzer's claims for this document's most recent analysed run",
@@ -532,6 +587,8 @@ def _text_page(page: Mapping[str, Any]) -> DocumentTextPage:
             reading_index=block.get("reading_index")
             if isinstance(block.get("reading_index"), int)
             else None,
+            confidence=_fraction(block.get("confidence")),
+            bbox=_block_box(block.get("bbox"), page),
         )
         for block in _as_sequence(page.get("blocks"))
         if str(block.get("block_id") or "") and str(block.get("text") or "")
@@ -544,6 +601,41 @@ def _text_page(page: Mapping[str, Any]) -> DocumentTextPage:
         needs_review=bool(page.get("needs_review")),
         blocks=blocks,
     )
+
+
+def _fraction(value: object) -> float | None:
+    """A number in [0, 1], or None. A bool is not a number here, and NaN fails both bounds."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if 0.0 <= value <= 1.0 else None
+
+
+def _block_box(value: object, page: Mapping[str, Any]) -> BlockBox | None:
+    """The stored box as page fractions, or None. Malformed boxes are dropped, never a 500.
+
+    The contract is fractions (`document-ir.json#/$defs/bbox`), and the native and ONNX paths
+    write fractions. The Tesseract path writes render PIXELS with the render size as the page
+    `width`/`height` (`worker_ocr/engine.py:parse_tesseract_tsv`), so a box with any coordinate
+    above 1 is divided by that page size; if the page reports none, the box is dropped.
+    """
+    if not isinstance(value, Mapping):
+        return None
+    coords = [value.get(key) for key in ("x0", "y0", "x1", "y1")]
+    if not all(isinstance(c, (int, float)) and not isinstance(c, bool) for c in coords):
+        return None
+    x0, y0, x1, y1 = (float(c) for c in coords)  # type: ignore[arg-type]
+    if max(x0, y0, x1, y1) > 1.0:
+        width, height = page.get("width"), page.get("height")
+        if not all(
+            isinstance(d, (int, float)) and not isinstance(d, bool) and d > 0
+            for d in (width, height)
+        ):
+            return None
+        x0, x1 = x0 / float(width), x1 / float(width)  # type: ignore[arg-type]
+        y0, y1 = y0 / float(height), y1 / float(height)  # type: ignore[arg-type]
+    if not (0.0 <= x0 < x1 <= 1.0 and 0.0 <= y0 < y1 <= 1.0):
+        return None
+    return BlockBox(x0=x0, y0=y0, x1=x1, y1=y1)
 
 
 def _short(value: object, limit: int) -> str | None:

@@ -87,6 +87,7 @@ only when `QDRANT_URL` is set, and only to erase a document's points (`core/qdra
 | Restore an earlier version | `POST /api/v1/reports/{run_id}/restore` | the same | a new version copied from `target_version`; never a rewind |
 | Read the version history | `GET /api/v1/reports/{run_id}/versions[/{version}]` | reader (ACL) | the chain of versions and the decisions standing against each |
 | List / read provider activations | `GET /api/v1/admin/providers[/{provider_id}]` | tenant_admin + `provider:admin` | the tenant's activations, active or not. No key material — the shape has no field for one |
+| View a version's original PDF | `GET /api/v1/documents/{document_id}/versions/{version_id}/original` | `document:read` (any sensitivity), re-checked after the read; frozen, erasure-blocked, erased, quarantined or not-accepted refused | the PDF as `Content-Disposition: attachment` (no filename) with `Content-Security-Policy: sandbox; default-src 'none'`, `no-store`, `nosniff` — fetched by the viewer, never rendered on our origin when opened directly; 409 `original_not_pdf` for another upload type (`app/documents/original.py`) |
 
 The findings row previously described a route that did not exist, and the accept/reject row named
 `POST /api/v1/suggestions/{id}/decision`, which also did not. The patch is **report-scoped**

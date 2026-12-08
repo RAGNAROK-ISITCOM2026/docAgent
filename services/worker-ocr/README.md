@@ -52,6 +52,8 @@ worker-ocr/
     validation.py          # magic bytes, size/page caps, sha256, encrypted PDF, antivirus gate
     native.py              # PDF text layer first; per-page route to OCR only where it is needed
     pdftext.py             # NativeTextPort over pypdf: the author's own characters, exact
+    pdfbbox.py             # block positions for the native layer: poppler `pdftotext
+                           #   -bbox-layout`, aligned to pypdf's paragraphs (page fractions)
     ocr.py                 # OcrEnginePort and the LiteParse/OCRia adapter; lazy, local-only
     engine.py              # CPU recogniser + page renderer adapters; absence is detected
     ir.py                  # Document IR: pages, blocks, bbox, provenance, status, review reasons
@@ -160,6 +162,25 @@ Document IR as built (`worker_ocr.ir`, `ir_version = "1.0"`; the JSON Schema in
   `provenance.block_id` by construction.
 - `bbox` is present only when the extractor produced coordinates; it is never invented, and an
   out-of-page box is kept and flagged as `suspicious_layout` rather than silently clamped.
+- **Native PDF pages now carry positions (2026-12-08).** `pdfbbox.py` runs poppler's
+  `pdftotext -bbox-layout` once per document (the binary ships with `poppler-utils`, already in
+  the image for `pdftoppm`; no new Python dependency) and aligns its words to pypdf's
+  paragraphs: the box is the union of the matched words as fractions of the page size poppler
+  reports, kept only when at least 60% of the paragraph's words match. The text, its order and
+  the block ids are unchanged. Any failure (binary missing, deadline, non-zero exit, a report
+  over 32 MiB, a scratch area that cannot be created, an unmatched paragraph) leaves `bbox` null
+  for that block — positions fail open, the text never does. Bounds: only pages `1..max_pages`
+  are asked for (`-f 1 -l`); the deadline is min(30 s, 20% of the job's duration budget); output
+  is read in chunks and the child KILLED at the cap or the deadline; the child runs under
+  `RLIMIT_AS` 512 MiB and an `RLIMIT_CPU` matching the deadline (POSIX); alignment is capped per
+  page (20 000 words, 512 paragraphs, 500 tokens each, a 2 000-word search window). Argv list,
+  scrubbed environment, stdin closed, stderr discarded, private temp dir under the scratch tmpfs,
+  removed afterwards; a failed cleanup logs `reason_code` only, never the path.
+- **Known unit mismatch, not fixed here:** the Tesseract path writes `bbox` in render PIXELS
+  (`engine.parse_tesseract_tsv`) with the render size as the page `width`/`height`, while the
+  ONNX and native paths write page fractions as the contract requires. The API's `/text`
+  projection converts pixel boxes with the page size; the producer should be fixed to write
+  fractions.
 - `text` is stored exactly as extracted — no normalisation, no reordering, no bidi rewriting.
   `reading_index` is the extractor's own order, which for right-to-left text is already logical.
   Arabic folding (tatweel, diacritics, alef/ya/ta-marbuta, Arabic-Indic digits) lives in

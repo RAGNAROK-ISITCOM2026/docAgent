@@ -261,18 +261,35 @@ def test_a_missing_bucket_is_created_once() -> None:
 
 
 class _BodyClient(_FakeClient):
-    """Answers a GET with a fixed body, so the read side's checks run on real bytes."""
+    """Streams a fixed body in chunks, so the read side's checks run on real bytes and the test
+    can see how many chunks were pulled before the read was abandoned."""
 
-    def __init__(self, body: bytes) -> None:
-        super().__init__([200])
+    def __init__(self, body: bytes, *, status: int = 200, chunk: int = 4) -> None:
+        super().__init__([status])
         self._body = body
+        self._status = status
+        self._chunk = chunk
+        self.chunks_served = 0
 
-    async def request(
-        self, method: str, url: str, *, headers: dict[str, str], content: bytes | None
-    ) -> _Response:
-        response = await super().request(method, url, headers=headers, content=content)
-        response.content = self._body
-        return response
+    def stream(self, method: str, url: str, *, headers: dict[str, str]) -> Any:
+        self.calls.append({"method": method, "url": url, "headers": headers, "content": None})
+        client = self
+
+        class _Stream:
+            status_code = client._status
+
+            async def __aenter__(self) -> Any:
+                return self
+
+            async def __aexit__(self, *exc: object) -> None:
+                return None
+
+            async def aiter_bytes(self) -> Any:
+                for start in range(0, len(client._body), client._chunk):
+                    client.chunks_served += 1
+                    yield client._body[start : start + client._chunk]
+
+        return _Stream()
 
 
 def _read_original(body: bytes, *, expected: str, max_bytes: int = 1024) -> tuple[bytes, Any]:
@@ -303,3 +320,27 @@ def test_an_oversized_original_is_a_verdict_not_a_storage_fault() -> None:
 
     with pytest.raises(PayloadTooLarge):
         _read_original(PDF, expected="sha256:" + hashlib.sha256(PDF).hexdigest(), max_bytes=4)
+
+
+def test_an_oversized_original_is_abandoned_mid_stream_not_loaded_whole() -> None:
+    from app.errors import PayloadTooLarge
+
+    client = _BodyClient(b"%PDF-" + b"0" * 4000, chunk=10)
+    writer = S3QuarantineWriter(_CONFIG, client=client)
+    with pytest.raises(PayloadTooLarge):
+        asyncio.run(
+            writer.read_original(
+                "doc-1/v-1", tenant_id=TENANT_A, expected_sha256="sha256:" + "0" * 64, max_bytes=50
+            )
+        )
+    assert client.chunks_served <= 6  # stopped just past 50 bytes, not after 4 KB
+
+
+def test_a_refused_original_read_is_storage_unavailable() -> None:
+    writer = S3QuarantineWriter(_CONFIG, client=_BodyClient(b"", status=404))
+    with pytest.raises(StorageUnavailable):
+        asyncio.run(
+            writer.read_original(
+                "doc-1/v-1", tenant_id=TENANT_A, expected_sha256="sha256:" + "0" * 64, max_bytes=50
+            )
+        )

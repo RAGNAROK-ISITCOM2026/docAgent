@@ -54,6 +54,7 @@ from .objectstore import S3Config, S3ObjectStore, missing_storage_env
 from .ocr import MODEL_DIR_ENV, LiteParseOcriaEngine, OcrEngineDescriptor
 from .pdftext import native_source_factory
 from .pipeline import PipelineDeps, SystemClock
+from .validation import ValidationLimits
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from .worker import WorkerConfig
@@ -199,6 +200,7 @@ def build_pipeline_deps(
     languages: Sequence[str],
     environ: Mapping[str, str],
     logger: LoggerPort,
+    limits: ValidationLimits | None = None,
 ) -> PipelineDeps:
     """Assemble `PipelineDeps` from already-built adapters.
 
@@ -208,7 +210,9 @@ def build_pipeline_deps(
     return PipelineDeps(
         storage=storage,
         antivirus=antivirus,
-        native_source=native_source_factory(languages=languages),
+        native_source=native_source_factory(
+            languages=languages, scratch_dir=scratch_dir, limits=limits, logger=logger
+        ),
         renderer=renderer_factory(
             scratch_dir=scratch_dir,
             binary=render_binary,
@@ -290,6 +294,7 @@ def build_runtime(
         languages=resolved.languages,
         environ=environ,
         logger=log,
+        limits=config.limits,
     )
     return Runtime(
         consumer=consumer,

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: DocAgent API
-  version: 1.7.0
+  version: 1.8.0
   description: |
     The only DocAgent HTTP surface. Served behind `edge-auth`; this service is never
     reachable from the internet directly.
@@ -158,6 +158,26 @@ paths:
         "200": { description: Extracted text, content: { application/json: { schema: { $ref: "#/components/schemas/DocumentText" } } } }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /documents/{document_id}/versions/{version_id}/original:
+    parameters:
+      - { $ref: "#/components/parameters/DocumentId" }
+      - { name: version_id, in: path, required: true, schema: { type: string, maxLength: 64 } }
+    get:
+      tags: [documents]
+      summary: The original uploaded PDF of one version, for in-app viewing
+      description: |
+        Served only to a caller the ACL admits to read the document, re-checked on the result;
+        a frozen (Art. 18), erasure-blocked, quarantined or not-yet-accepted document is refused.
+        PDF only (another upload type answers 409 `original_not_pdf`). The response is
+        `Cache-Control: no-store` and `Content-Disposition: inline` with no filename. The bytes
+        are document content: never logged.
+      responses:
+        "200": { description: The PDF, content: { application/pdf: { schema: { type: string, format: binary } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
 
   /jobs:
@@ -709,6 +729,22 @@ components:
         language: { type: [string, "null"], maxLength: 16, description: "The block's own language, so a bilingual document keeps per-block direction." }
         kind: { type: [string, "null"], maxLength: 32 }
         reading_index: { type: [integer, "null"], minimum: 0 }
+        confidence: { type: [number, "null"], minimum: 0, maximum: 1, description: "Extraction confidence for this block, when the extractor reports one." }
+        bbox:
+          description: "Where the block sits on its page, as fractions of the page width/height (0 = left/top, 1 = right/bottom), in the stored page frame. Absent when the extractor recorded no position."
+          oneOf:
+            - { $ref: "#/components/schemas/BlockBox" }
+            - { type: "null" }
+
+    BlockBox:
+      type: object
+      additionalProperties: false
+      required: [x0, y0, x1, y1]
+      properties:
+        x0: { type: number, minimum: 0, maximum: 1 }
+        y0: { type: number, minimum: 0, maximum: 1 }
+        x1: { type: number, minimum: 0, maximum: 1 }
+        y1: { type: number, minimum: 0, maximum: 1 }
 
     DocumentTextPage:
       type: object

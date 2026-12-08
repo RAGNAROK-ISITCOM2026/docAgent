@@ -191,15 +191,12 @@ class S3QuarantineWriter:
         The deposit is written there (`store_original`) and stays there: `worker-ocr` reads it from
         the same key. `expected_sha256` is the version's recorded content hash and is mandatory:
         a body that does not hash to it is not the version the citations name, so it is refused
-        (closed) rather than served. The cap is applied to the body actually received, and an
+        (closed) rather than served. The body is STREAMED and the read is abandoned as soon as it
+        passes `max_bytes`, so an oversized or wrong object never lands in API memory whole; an
         oversized body is `PayloadTooLarge`, a verdict, not a retryable storage fault.
         """
         key = _tenant_key(object_ref, tenant_id)
-        response = await self._request("GET", self._config.quarantine_bucket, key)
-        body: bytes = response.content
-        if len(body) > max_bytes:
-            _log.warn("document.original.oversize", byte_count=len(body))
-            raise PayloadTooLarge("stored original exceeds the read cap")
+        body = await self._stream_get(self._config.quarantine_bucket, key, max_bytes=max_bytes)
         if f"sha256:{hashlib.sha256(body).hexdigest()}" != expected_sha256:
             # Never log either digest: both are derived from document bytes.
             _log.error("document.original.digest_mismatch", byte_count=len(body))
@@ -219,6 +216,52 @@ class S3QuarantineWriter:
             return False
         await self._request("PUT", bucket, "")
         return True
+
+    def _signed(
+        self,
+        method: str,
+        bucket: str,
+        key: str,
+        *,
+        payload_sha256: str,
+        extra_headers: dict[str, str] | None = None,
+    ) -> tuple[str, dict[str, str]]:
+        import httpx
+
+        path = f"/{bucket}/{key}" if key else f"/{bucket}"
+        url = f"{self._config.endpoint}{uri_encode(path, encode_slash=False)}"
+        host = httpx.URL(self._config.endpoint).netloc.decode("ascii")
+        headers = sigv4_headers(
+            config=self._config,
+            method=method,
+            host=host,
+            path=path,
+            payload_sha256=payload_sha256,
+            extra_headers=extra_headers,
+        )
+        return url, headers
+
+    async def _stream_get(self, bucket: str, key: str, *, max_bytes: int) -> bytes:
+        """GET with the body read in chunks; abandoned (connection closed) past `max_bytes`."""
+        url, headers = self._signed("GET", bucket, key, payload_sha256=EMPTY_SHA256)
+        received = bytearray()
+        try:
+            async with self._client.stream("GET", url, headers=headers) as response:
+                status = int(response.status_code)
+                if status >= 400:
+                    # The body is an S3 error document naming the key: never read.
+                    _log.error("document.upload.storage_refused", status_code=status)
+                    raise StorageUnavailable("object storage refused the read")
+                async for chunk in response.aiter_bytes():
+                    received.extend(chunk)
+                    if len(received) > max_bytes:
+                        _log.warn("document.original.oversize", byte_count=len(received))
+                        raise PayloadTooLarge("stored original exceeds the read cap")
+        except (StorageUnavailable, PayloadTooLarge):
+            raise
+        except Exception:  # noqa: BLE001 - transport errors quote the URL (tenant, document ids).
+            raise StorageUnavailable("object storage is unreachable") from None
+        return bytes(received)
 
     async def _request(
         self,
