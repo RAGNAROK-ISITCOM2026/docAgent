@@ -129,7 +129,12 @@ test("AGUI_EVENT_VALUES is exactly schemas/agui-event.json serverEvent", () => {
 
 test("the contract patterns are the ones the API enforces", () => {
   // A reason_key with an underscore is rejected by the API; the UI must not be able to offer one.
-  expect(OPENAPI).toContain('pattern: "^[a-z0-9.]+$"');
+  // Read from review-decision.json, where reason_key is declared. The old check searched the
+  // OpenAPI text and only matched ReportSection's keys, which accept `_` since contract 1.5.0.
+  const reviewDecision = JSON.parse(
+    readFileSync(new URL("schemas/review-decision.json", CONTRACTS), "utf8"),
+  ) as { properties: { reason_key: { pattern: string } } };
+  expect(reviewDecision.properties.reason_key.pattern).toBe("^[a-z0-9.]+$");
   expect(REASON_KEY_PATTERN.test("review.reason.evidence.insufficient")).toBe(true);
   expect(REASON_KEY_PATTERN.test("review.reason.evidence_insufficient")).toBe(false);
   expect(REASON_KEY_PATTERN.test("Review.Reason")).toBe(false);
