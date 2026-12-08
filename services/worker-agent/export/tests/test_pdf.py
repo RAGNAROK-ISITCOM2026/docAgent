@@ -142,7 +142,8 @@ def test_arabic_inside_a_latin_locale_renders_instead_of_refusing() -> None:
 def test_rendering_is_byte_identical_and_carries_no_clock() -> None:
     doc = _french_document()
     first = render_pdf(doc, theme="moderne", proof=PROOF).content
-    assert first == render_pdf(doc, theme="moderne", proof=PROOF).content
+    second = render_pdf(doc, theme="moderne", proof=PROOF).content
+    assert first == second, _first_difference(first, second)
     assert b"/CreationDate" not in first and b"/ModDate" not in first
 
 
@@ -276,3 +277,13 @@ def test_every_citation_reaches_the_pdf_as_a_resolvable_reference() -> None:
     doc = document(cited_section("s1", provenances=(prov(page=7, block="b-7"),)))
     _, extracted = _pages_text(render_pdf(doc).content)
     assert "p.7" in extracted and "#b-7" in extracted and "doc-1" in extracted
+
+
+def _first_difference(first: bytes, second: bytes) -> str:
+    """A short failure message: CI keeps only the last 15 lines, which a bytes repr would fill."""
+    if first == second:
+        return ""
+    at = next(
+        (i for i, (a, b) in enumerate(zip(first, second)) if a != b), min(len(first), len(second))
+    )
+    return f"sizes {len(first)}/{len(second)}, first difference at {at}: {first[max(0, at - 40) : at + 40]!r} vs {second[max(0, at - 40) : at + 40]!r}"

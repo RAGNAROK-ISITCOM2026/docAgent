@@ -99,7 +99,9 @@ def test_a_citation_into_another_document_is_not_stamped_on_this_one() -> None:
 @needs_engine
 def test_the_original_render_is_deterministic() -> None:
     doc, source = _cited_on(2), _source()
-    assert render_original_pdf(doc, source).content == render_original_pdf(doc, source).content
+    first = render_original_pdf(doc, source).content
+    second = render_original_pdf(doc, source).content
+    assert first == second, _first_difference(first, second)
 
 
 def test_an_image_upload_is_refused_naming_classique() -> None:
@@ -284,3 +286,13 @@ def test_the_note_and_the_repr_carry_identifiers_only() -> None:
     assert note_text(doc.citations) == "DocAgent: [1] #b-1"
     source = _source(b"%PDF-secret-bytes")
     assert "secret" not in repr(source) and "byte_size=17" in str(source)
+
+
+def _first_difference(first: bytes, second: bytes) -> str:
+    """A short failure message: CI keeps only the last 15 lines, which a bytes repr would fill."""
+    if first == second:
+        return ""
+    at = next(
+        (i for i, (a, b) in enumerate(zip(first, second)) if a != b), min(len(first), len(second))
+    )
+    return f"sizes {len(first)}/{len(second)}, first difference at {at}: {first[max(0, at - 40) : at + 40]!r} vs {second[max(0, at - 40) : at + 40]!r}"
