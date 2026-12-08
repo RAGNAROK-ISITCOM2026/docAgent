@@ -146,7 +146,9 @@ class RunDocumentVectorStore:
         documents = sorted({block.document_id for block in blocks.blocks})
         if not documents:
             return []
-        scoped = {**filters, "document_id_in": tuple(documents)}
+        # The tenant is restated from the run's context, not inherited from `filters`: the query
+        # carries its own scope, and `ci-verify-tenant-scoping.sh` can see it.
+        scoped = {**filters, "tenant_id": str(ctx.tenant_id), "document_id_in": tuple(documents)}
         hits = self._store.search(vector, ctx=ctx, top_k=top_k, filters=scoped)
         # Re-checked, not trusted: a hit outside the run's documents would fail the run's outputs.
         return [hit for hit in hits if str(hit.chunk.provenance.document_id) in documents]
