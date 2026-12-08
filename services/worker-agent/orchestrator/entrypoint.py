@@ -12,8 +12,9 @@ deployment fails before it opens a socket:
   2. the consume configuration parses and sits inside the budget envelope;
   3. the `runtime` extra is installed;
   4. the required environment variables are present;
-  5. the retrieval and LLM settings parse: the lexical threshold, and — only when the platform
-     key is enabled — a key reference whose secret is present and the `anthropic` client;
+  5. the retrieval and LLM settings parse: the lexical threshold; when `QDRANT_URL` is set, the
+     `qdrant_client` module is installed; and — only when the platform key is enabled — a key
+     reference whose secret is present and the `anthropic` client;
   6. connect, consume, and close on the way out.
 
 Retrieval is in-document BM25 over the run's own OCR blocks, read through the internal API
@@ -33,8 +34,6 @@ from types import FrameType
 from typing import TYPE_CHECKING
 
 from docagent_shared.errors import DocAgentError
-
-from rag.qdrant_store import build_qdrant_store
 
 from .adapters import (
     DEFAULT_SERVICE_ID,
@@ -65,7 +64,7 @@ from .runtime import RuntimeDependencies, ports_factory
 
 if TYPE_CHECKING:
     from docagent_shared.context import RequestContext
-    from docagent_shared.ports import PassageSearchPort
+    from docagent_shared.ports import PassageSearchPort, VectorStorePort
 
     from agents.analyzer import ExtractionPort
 
@@ -85,6 +84,9 @@ ENV_INTERNAL_API_LOCAL_ADDRESS = "INTERNAL_API_LOCAL_ADDRESS"
 # default because a lexical score is spread thinner across a question's words.
 ENV_LEXICAL_MIN_SCORE = "AGENT_LEXICAL_MIN_SCORE"
 DEFAULT_LEXICAL_MIN_SCORE = 0.15
+# Optional vector store (P2, extra `qdrant`). Unset means no vector backend, and then the
+# qdrant client is never imported: the runtime image installs only the `runtime` extra.
+ENV_QDRANT_URL = "QDRANT_URL"
 
 REQUIRED_ENV: tuple[str, ...] = (
     ENV_BROKER_URL,
@@ -128,6 +130,12 @@ def check_retrieval_settings(env: Mapping[str, str]) -> RetrievalSettings | Refu
         return Refusal("lexical_min_score_invalid", f"{ENV_LEXICAL_MIN_SCORE} is not a number")
     if not 0.0 <= min_score <= 1.0:
         return Refusal("lexical_min_score_invalid", f"{ENV_LEXICAL_MIN_SCORE} is outside [0, 1]")
+    if _qdrant_configured(env):
+        try:
+            require_client("qdrant_client")
+        except AdapterUnavailable:
+            # Fail closed at boot: a configured vector store must not be skipped silently.
+            return Refusal("qdrant_client_not_installed", "the qdrant client is not installed")
     if not platform_key_enabled(env):
         return RetrievalSettings(lexical_min_score=min_score, llm_enabled=False)
     ref = (env.get(ENV_PLATFORM_KEY_REF) or "").strip()
@@ -165,6 +173,21 @@ def extractor_factory(
     return build
 
 
+def _qdrant_configured(env: Mapping[str, str]) -> bool:
+    return bool((env.get(ENV_QDRANT_URL) or "").strip())
+
+
+def _build_vector_store(env: Mapping[str, str]) -> VectorStorePort | None:
+    """The optional Qdrant store, or None when `QDRANT_URL` is unset."""
+    if not _qdrant_configured(env):
+        return None
+    # Function-scoped on purpose: `rag.qdrant_store` imports qdrant_client at module scope, and a
+    # module-level import here crash-looped every image built without the `qdrant` extra.
+    from rag.qdrant_store import build_qdrant_store
+
+    return build_qdrant_store(env)
+
+
 def build_dependencies(
     logger: StderrJsonLogger,
     env: Mapping[str, str],
@@ -180,14 +203,11 @@ def build_dependencies(
             fetch=blocks.fetch, run_id=ctx.run_id, tenant_id=ctx.tenant_id, logger=logger
         )
 
-    # Optional Qdrant vector store (P2)
-    qdrant_store = build_qdrant_store(env)
-
     return RuntimeDependencies(
         logger=logger,
         clock=SystemClock(),
         passages_factory=passages,
-        store=qdrant_store,
+        store=_build_vector_store(env),
         min_score=settings.lexical_min_score,
         extractor_factory=extractor_factory(env, logger, enabled=settings.llm_enabled),
     )

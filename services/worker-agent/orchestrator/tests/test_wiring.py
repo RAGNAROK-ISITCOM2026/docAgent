@@ -12,8 +12,10 @@ Three things are pinned here:
 
 from __future__ import annotations
 
+import importlib
 import io
 import json
+import sys
 
 import pytest
 from docagent_shared.context import RequestContext, Role
@@ -429,6 +431,37 @@ def test_an_enabled_platform_key_with_its_secret_passes_without_echoing_it() -> 
     settings = entrypoint.check_retrieval_settings(env)
     assert settings == entrypoint.RetrievalSettings(lexical_min_score=0.15, llm_enabled=True)
     assert "sk-test-sentinel-value" not in repr(settings)
+
+
+def _block_qdrant_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A None entry in sys.modules makes `import qdrant_client` raise and `find_spec` answer None:
+    # the state of the runtime image, which installs only the `runtime` extra.
+    for name in [m for m in sys.modules if m == "qdrant_client" or m.startswith("qdrant_client.")]:
+        monkeypatch.delitem(sys.modules, name)
+    monkeypatch.setitem(sys.modules, "qdrant_client", None)
+
+
+def test_the_entrypoint_imports_without_the_qdrant_extra(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Regression: a module-level qdrant import crash-looped worker-agent on the VPS."""
+    _block_qdrant_client(monkeypatch)
+    # Re-importing rebinds the package attribute too; registering it restores it at teardown.
+    monkeypatch.setattr(sys.modules["orchestrator"], "entrypoint", entrypoint)
+    monkeypatch.delitem(sys.modules, "orchestrator.entrypoint", raising=False)
+    monkeypatch.delitem(sys.modules, "rag.qdrant_store", raising=False)
+    reloaded = importlib.import_module("orchestrator.entrypoint")
+    assert reloaded._build_vector_store({}) is None
+    assert reloaded._build_vector_store({"QDRANT_URL": "   "}) is None
+
+
+def test_a_configured_qdrant_without_its_client_refuses_at_boot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fail closed: a configured vector store is never skipped because its client is absent."""
+    _block_qdrant_client(monkeypatch)
+    refusal = entrypoint.check_retrieval_settings({"QDRANT_URL": "http://qdrant:6333"})
+    assert isinstance(refusal, entrypoint.Refusal)
+    assert refusal.code == "qdrant_client_not_installed"
+    assert "qdrant:6333" not in refusal.detail
 
 
 def test_no_refusal_ever_prints_a_credential(
