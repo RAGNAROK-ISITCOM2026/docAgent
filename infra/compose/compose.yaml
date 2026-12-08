@@ -303,7 +303,12 @@ services:
       start_period: 30s
     # docagent-egress carries only the antivirus scanner and, when externalized, the OTLP
     # endpoint. Per-destination filtering is host nftables; see networks.md.
-    networks: [docagent-internal, docagent-egress]
+    networks:
+      docagent-internal:
+        # Workers that also share docagent-egress with the API call it by this name, which only
+        # resolves here, so their pinned 172.28.0.23x address is the peer the API checks.
+        aliases: [api-internal]
+      docagent-egress:
     depends_on:
       migrations: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
@@ -456,7 +461,11 @@ services:
     environment:
       WORKER_HEARTBEAT_PATH: /scratch/healthz
       # An origin, not a path: the adapter appends /internal/v1/... itself.
-      INTERNAL_API_URL: http://api:8000
+      # `api-internal`, not `api`: both units also sit on docagent-egress, where `api` can resolve
+      # to the API's egress address, so the call left from this worker's egress IP and the API
+      # refused it as `untrusted_peer` (2026-12-08). The alias exists on docagent-internal only,
+      # so the call always originates from 172.28.0.231.
+      INTERNAL_API_URL: http://api-internal:8000
       INTERNAL_API_SERVICE_ID: worker-agent
       # jobs/routing.py:ROUTES publishes agent runs with routing key "agent.run", and
       # scripts/broker-topology.sh binds a queue of that name; worker-agent.env.example is blank.

@@ -466,6 +466,13 @@ class AgentRunWorker:
         """
         try:
             claimed = self._ledger.claim(job.run_id, tenant_id=job.tenant_id, attempt=job.attempt)
+        except AuthorizationError as exc:
+            # A verdict on this worker's rights, not an outage: a requeue replays the same refusal
+            # at once. On 2026-12-08 an untrusted-peer refusal looped ~250 times a second here.
+            # Dead-lettered for an operator; nothing ran and nothing is reported or settled.
+            self.logger.error("agent.run_refused", **job.log_fields(), error_code=exc.code)
+            self.runs_failed += 1
+            return RunOutcome(status=RunStatus.FAILED, error_code=exc.code, requeue=False)
         except Exception:  # noqa: BLE001 - the ledger is the source of truth for idempotency;
             # without a claim this delivery cannot be executed safely, so it returns to the queue
             # as back-pressure rather than ending the consume loop with the delivery undecided.

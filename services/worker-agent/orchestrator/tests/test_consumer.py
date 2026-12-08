@@ -639,6 +639,19 @@ def test_a_ledger_outage_on_claim_is_back_pressure_not_a_dead_loop(
     _assert_no_personal_data(harness.logger)
 
 
+def test_a_refused_claim_dead_letters_instead_of_requeueing(make_harness: MakeHarness) -> None:
+    # Regression: the API refusing this worker (untrusted peer) was requeued like an outage, and
+    # the same refusal replayed ~250 times a second. A verdict goes to the DLQ, once.
+    harness = make_harness(ledger=FakeLedger(claim_error=AuthorizationError(SUBJECT_SENTINEL)))
+    consumer = FakeConsumer([_message()])
+    assert harness.worker.run(consumer, max_messages=1) == 1
+    assert consumer.decisions == [("dlq", "dt-1")]
+    assert harness.run_input.calls == []  # nothing ran without a claim
+    assert harness.ledger.finishes == []  # no claim, so nothing to settle
+    assert harness.fields_of("agent.run_refused")["error_code"] == AuthorizationError.code
+    _assert_no_personal_data(harness.logger)
+
+
 # =========================================== 2. retryable versus terminal errors
 
 TERMINAL_CASES = [
