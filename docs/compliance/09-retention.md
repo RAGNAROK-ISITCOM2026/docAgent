@@ -86,6 +86,7 @@ starts from.
 | 14 | Erasure register | 36 months — must outlive the backup rotation it is replayed against | verified | deletion | PostgreSQL `erasure_register` |
 | 15 | Retention policies and purge records | while active, then 36 months | superseded / finished | deletion | PostgreSQL |
 | 16 | Backups | 30 days rolling | archive creation | expiry, plus erasure replay on restore | backup destination |
+| 18 | Assistant conversations (ADR 0023): the user's messages, generated replies, cited block ids | **7 days** | message sent | deletion by the purge job; until it runs, expired rows are excluded from every read but remain on disk — the purge job is **not yet scheduled** (§4) | PostgreSQL `assistant_messages` |
 | 17 | Provider-side copies | the provider's stated retention — **not the operator's to set** | submission | the provider's own expiry; a deletion request in mode C where the API allows | external provider |
 
 Rows 13–15 are kept under a legal-obligation rationale: they are the evidence that a request was

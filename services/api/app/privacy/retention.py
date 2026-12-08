@@ -38,6 +38,9 @@ RETENTION_TABLE: Final[tuple[RetentionRule, ...]] = (
     # out, and the report it was rendered from stays re-renderable for its own 30 days.
     RetentionRule("postgres.export_artifacts", 7 * _DAY, StoreAction.DELETE),
     RetentionRule("postgres.upload_sessions", 7 * _DAY, StoreAction.DELETE),
+    # Assistant chat turns (0024). 7 days: a conversation is a convenience, not a record, and
+    # the in-row `expires_at` CHECK makes a longer life impossible (ADR 0023).
+    RetentionRule("postgres.assistant_messages", 7 * _DAY, StoreAction.DELETE),
     RetentionRule("postgres.run_events", 30 * _DAY, StoreAction.DELETE),
     RetentionRule("postgres.audit_journal", 365 * _DAY, StoreAction.PSEUDONYMISE),
     # AG-UI resume journal (0007_agui_event_journal). 7 days because a client more than

@@ -18,6 +18,7 @@ from fastapi.responses import JSONResponse
 
 from . import API_PREFIX
 from .api_v1 import router as api_v1_router
+from .assistant.internal import router as internal_assistant_router
 from .composition import dispose, wire
 from .core.health import liveness, readiness
 from .core.logging import StructuredLogger, configure_logging
@@ -126,6 +127,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(internal_runs_router)
     app.include_router(internal_exports_router)
     app.include_router(internal_export_source_router)
+    app.include_router(internal_assistant_router)
     # The tenant is resolved from the authenticated principal, never from a forwarded header, so
     # the middleware needs the account source. Both adapters are read off `app.state` like every
     # other one (see `core.deps.get_adapter`); when they are absent the middleware refuses every

@@ -90,13 +90,20 @@ def queue_models() -> dict[str, type[BaseModel]]:
     falling back to the structural guard, because a weaker check chosen by accident is the one
     failure mode this module exists to prevent.
     """
-    from docagent_contracts.queues import agent_runs, export_jobs, ocr_jobs, privacy_erasure
+    from docagent_contracts.queues import (
+        agent_runs,
+        assistant_reply,
+        export_jobs,
+        ocr_jobs,
+        privacy_erasure,
+    )
 
     return {
         "ocr.extract": ocr_jobs.DocagentOcrJobMessage,
         "agent.run": agent_runs.DocagentAgentRunMessage,
         "export.render": export_jobs.DocagentExportJobMessage,
         "privacy.erase": privacy_erasure.DocagentPrivacyErasureMessage,
+        "assistant.reply": assistant_reply.DocagentAssistantReplyMessage,
     }
 
 

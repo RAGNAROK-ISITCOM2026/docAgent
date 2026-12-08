@@ -43,7 +43,7 @@ for DPA status and for tenant notice before a sub-processor change.
 | 2 | Backup destination | `<to be completed>` | off-VPS archive | encrypted archives of all stores | `<country>` | `<no>` | `<n/a or safeguard>` | `<no>` | **[NEEDS-SIGNOFF]** |
 | 3 | Externalised observability (optional) | `<to be completed>` | logs, metrics, traces | identifiers and codes only — content never | `<country>` | `<no>` | `<n/a or safeguard>` | `<no>` | not activated by default |
 | 4 | Externalised vector store (optional, P2) | `<to be completed>` | chunk vectors | **vectors are personal data** | `<country>` | `<no>` | `<n/a or safeguard>` | `<no>` | not activated by default |
-| 5 | LLM / embedding provider, mode C | `<to be completed>` | inference on submitted content | document excerpts, prompts | `<country>` | `<no>` | `<n/a or safeguard>` | `<no>` | **[NEEDS-SIGNOFF]** per tenant |
+| 5 | LLM / embedding provider, mode C | `<to be completed>` | inference on submitted content; assistant chat replies (ADR 0023) | document excerpts, prompts; **users' free-text assistant messages and up to 10 previous turns of the same conversation**, the user's role names and the document id | `<country>` | `<no>` | `<n/a or safeguard>` | `<no>` | **[NEEDS-SIGNOFF]** per tenant |
 | 6 | LLM provider, mode B | `<tenant's own provider>` | inference | document excerpts, prompts | `<country>` | tenant's contract | tenant's analysis | provider's own policy | the **tenant's** processor |
 | 7 | Identity component | `<to be completed>` | authentication | account identifiers, sessions | on the VPS | `<n/a if self-hosted>` | n/a | `<no>` | **[NEEDS-SIGNOFF]** |
 

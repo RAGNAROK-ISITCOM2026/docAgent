@@ -661,19 +661,35 @@ class AgentRunWorker:
 
     # ------------------------------------------------------------------ the loop
 
-    def run(self, consumer: ConsumerPort, *, max_messages: int | None = None) -> int:
-        """Serial consume loop. Returns the number of deliveries handled."""
+    def run(
+        self,
+        consumer: ConsumerPort,
+        *,
+        max_messages: int | None = None,
+        side: Callable[[float], bool] | None = None,
+    ) -> int:
+        """Serial consume loop. Returns the number of `agent.run` deliveries handled.
+
+        `side` is one poll of a second queue in this same process (`assistant.reply`, ADR 0023):
+        it runs after every poll of this one, so the two strictly alternate and neither starves
+        the other. Each poll then waits half the timeout, keeping a SIGTERM's latency unchanged.
+        A side poll that raises is logged and the loop continues: a chat fault never stops runs.
+        """
         handled = 0
+        timeout = self.config.poll_timeout_seconds
+        if side is not None:
+            timeout = max(0.5, timeout / 2)
         self.heartbeat.touch("idle", runs_done=self.runs_done, runs_failed=self.runs_failed)
         while not self._stop.is_set():
             if max_messages is not None and handled >= max_messages:
                 break
-            message = consumer.next_message(timeout_seconds=self.config.poll_timeout_seconds)
+            message = consumer.next_message(timeout_seconds=timeout)
             if message is None:
                 self.heartbeat.maybe_touch(
                     "idle", runs_done=self.runs_done, runs_failed=self.runs_failed
                 )
-                if max_messages is not None:
+                side_handled = self._poll_side(side, timeout)
+                if max_messages is not None and not side_handled:
                     break
                 continue
             self.heartbeat.touch("processing", runs_done=self.runs_done)
@@ -685,6 +701,26 @@ class AgentRunWorker:
                 consumer.nack(message.delivery_tag, requeue=False)  # -> agent.runs.dlq
             else:
                 consumer.ack(message.delivery_tag)
+            self.heartbeat.touch("idle", runs_done=self.runs_done, runs_failed=self.runs_failed)
+            self._poll_side(side, timeout)
+        return handled
+
+    def _poll_side(self, side: Callable[[float], bool] | None, timeout: float) -> bool:
+        if side is None or self._stop.is_set():
+            return False
+        # Touched BEFORE the poll too: a chat reply holds this thread for up to ~90 s (two 45 s
+        # provider attempts), and the liveness check fails a heartbeat older than 120 s.
+        self.heartbeat.touch("idle", runs_done=self.runs_done, runs_failed=self.runs_failed)
+        try:
+            handled = side(timeout)
+        except Exception as exc:  # noqa: BLE001 - the side queue must never end the run loop.
+            self.logger.error(
+                "worker.side_poll_failed",
+                error_code="side_poll_failed",
+                error_class=type(exc).__name__,
+            )
+            return False
+        if handled:
             self.heartbeat.touch("idle", runs_done=self.runs_done, runs_failed=self.runs_failed)
         return handled
 

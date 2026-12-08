@@ -102,6 +102,13 @@ STORE_REGISTRY: Final[tuple[StoreIdentity, ...]] = (
         "the bytes live in the row (0022) because no object eraser exists to prove them gone",
     ),
     StoreIdentity(
+        "postgres.assistant_messages",
+        FAMILY_POSTGRES,
+        ("postgres",),
+        "assistant chat turns (0024): the user's words and a generated reply that may quote a "
+        "document; 7 days, erased by document and by subject",
+    ),
+    StoreIdentity(
         "postgres.upload_sessions",
         FAMILY_POSTGRES,
         ("postgres", "objects-quarantine"),

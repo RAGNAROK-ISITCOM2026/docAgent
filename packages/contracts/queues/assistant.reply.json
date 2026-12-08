@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docagent.local/queues/assistant.reply.json",
+  "title": "docagent.assistant reply message",
+  "description": "One assistant reply to produce. References only: the user's words, the conversation and any document text are read by worker-agent over /internal/v1/assistant/messages/{message_id}/context, never carried here.",
+  "allOf": [{ "$ref": "./_queue-envelope.json#/$defs/noContentFields" }],
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "identity":   { "$ref": "../schemas/common/identity.json" },
+    "message_id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_-]+$", "description": "The stored user message to answer." },
+    "attempt":    { "type": "integer", "minimum": 1 }
+  },
+  "required": ["identity", "message_id", "attempt"]
+}

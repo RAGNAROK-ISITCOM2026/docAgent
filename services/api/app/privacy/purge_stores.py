@@ -161,6 +161,12 @@ POSTGRES_PURGE_SPECS: Final[tuple[PostgresPurgeSpec, ...]] = (
         expired_predicate="tenant_id = $1::uuid AND (expires_at <= now() OR created_at < $2)",
     ),
     PostgresPurgeSpec(
+        policy_id="postgres.assistant_messages",
+        relation="assistant_messages",
+        # `expires_at` is the in-row 7 days (CHECK-capped); `created_at < $2` is the policy max.
+        expired_predicate="tenant_id = $1::uuid AND (expires_at <= now() OR created_at < $2)",
+    ),
+    PostgresPurgeSpec(
         policy_id="postgres.idempotency_keys",
         relation="idempotency_records",
         expired_predicate="tenant_id = $1::uuid AND (expires_at <= now() OR created_at < $2)",

@@ -470,6 +470,8 @@ services:
       # jobs/routing.py:ROUTES publishes agent runs with routing key "agent.run", and
       # scripts/broker-topology.sh binds a queue of that name; worker-agent.env.example is blank.
       AGENT_RUNS_QUEUE: agent.run
+      # The assistant (ADR 0023) runs in this same container: no new service, no new RAM row.
+      ASSISTANT_REPLY_QUEUE: assistant.reply
     tmpfs:
       - /tmp:size=32m,mode=1777,noexec,nosuid,nodev
       # Same as worker-ocr above; this unit runs as 10004.

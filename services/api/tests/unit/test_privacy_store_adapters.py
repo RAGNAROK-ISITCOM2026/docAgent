@@ -744,7 +744,8 @@ def test_no_phantom_store_is_declared_today() -> None:
     # policy unit of their own when the tables they name were created.
     # 21 since `0022_export_artifacts`: rendered exports moved into PostgreSQL, where an erasure
     # can be proven.
-    assert len(ALL_STORES) == 21
+    # 22 since `0024_assistant_messages`: assistant chat turns, erased by document and subject.
+    assert len(ALL_STORES) == 22
 
 
 def test_is_provisioned_fails_closed_on_an_unknown_store() -> None:

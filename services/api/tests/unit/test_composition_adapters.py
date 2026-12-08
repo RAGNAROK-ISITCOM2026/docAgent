@@ -27,7 +27,7 @@ from app.documents.schemas import Document, DocumentState
 from app.documents.service import DocumentRow, NewDocument
 from app.documents.versions import VersionRecord
 from app.errors import EndpointRefused, InternalError
-from app.jobs.routing import ROUTES
+from app.jobs.routing import declared_routes
 from app.llm.endpoints import validate_endpoint
 from app.policy.acl import AclRecord, ResourceState
 from app.policy.usage import UsageUnavailable
@@ -138,7 +138,8 @@ def test_amqp_publisher_declares_every_durable_route(monkeypatch: pytest.MonkeyP
     publisher = AmqpPublisher("amqp://unused", message_ttl_ms=1000, dlq_ttl_ms=9999)
     asyncio.run(publisher.ensure_topology())
 
-    routes = tuple(ROUTES.values())
+    # Every declared route: the job routes plus `assistant.reply` (ADR 0023).
+    routes = declared_routes()
     # The DLX is declared once, before any work exchange.
     assert exchanges[0] == (AmqpPublisher.DLX_EXCHANGE, topic, True)
     assert exchanges[1:] == [(route.exchange, topic, True) for route in routes]
@@ -150,6 +151,10 @@ def test_amqp_publisher_declares_every_durable_route(monkeypatch: pytest.MonkeyP
         assert arguments["x-message-ttl"] == 1000
         assert arguments["x-dead-letter-exchange"] == AmqpPublisher.DLX_EXCHANGE
         assert arguments["x-dead-letter-routing-key"] == f"{route.routing_key}.dlq"
+        # Only the chat queue refuses a publish when full (the turn then settles publish_failed);
+        # the job queues keep RabbitMQ's default overflow behaviour.
+        expected = "reject-publish" if route.routing_key == "assistant.reply" else None
+        assert arguments.get("x-overflow") == expected
 
     dlqs = {name: arguments for name, _, arguments in queues if name.endswith(".dlq")}
     assert set(dlqs) == {f"{route.routing_key}.dlq" for route in routes}
@@ -245,9 +250,9 @@ def test_a_queue_that_predates_the_dead_letter_arguments_is_adopted_not_fatal(
     asyncio.run(publisher.ensure_topology())
 
     adopted = {name for name, passive, _ in declared if passive}
-    assert adopted == {route.routing_key for route in ROUTES.values()}
+    assert adopted == {route.routing_key for route in declared_routes()}
     # Every adopted queue is still bound to its work exchange, so publishes keep landing.
-    for route in ROUTES.values():
+    for route in declared_routes():
         assert (route.routing_key, route.routing_key) in bound
     # No DLQ was invented for a queue that cannot dead-letter: that would be a lie on the broker.
     assert not [name for name, _, _ in declared if name.endswith(".dlq")]

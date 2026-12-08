@@ -37,7 +37,7 @@ refusal and the refusal still fires for the rest.
 | `run_access_provider` | **real** — `runs -> jobs -> documents` x `document_acl` |
 | `corpus_document_types` | **real** — `corpus_document_types`, every query tenant-bound |
 | `model_registry` | provisional — catalogue is a file |
-| `provider_repository`, `artifact_store` | **real** under `sql_repositories` — `provider_activations` (0020), `export_artifacts` (0022) |
+| `provider_repository`, `artifact_store`, `assistant_repository` | **real** under `sql_repositories` — `provider_activations` (0020), `export_artifacts` (0022), `assistant_messages` (0024) |
 
 **`settings.sql_repositories` is what selects the SQL repositories, and the default is `False`.**
 The domain and transport suites run without a server, so a default that reached for a database
@@ -136,7 +136,7 @@ from .documents.versions import HASH_PREFIX as _HASH_PREFIX
 from .documents.versions import VersionRecord
 from .errors import Conflict, InternalError, NotFound, ValidationFailed
 from .jobs.idempotency import IdempotencyRecord
-from .jobs.routing import ROUTES, JobKind, JobState
+from .jobs.routing import ASSISTANT_ROUTE, JobKind, JobState, declared_routes
 from .jobs.schemas import Analysis, Finding, Job, Report, ReportVersion, Run, RunState
 from .jobs.service import JobRecord
 from .llm.modes import Activation
@@ -465,7 +465,7 @@ class AmqpPublisher:
             self.DLX_EXCHANGE, aio_pika.ExchangeType.TOPIC, durable=True
         )
         try:
-            for route in ROUTES.values():
+            for route in declared_routes():
                 dead_letter_key = f"{route.routing_key}{self._suffix}"
                 try:
                     exchange = await channel.declare_exchange(
@@ -474,12 +474,7 @@ class AmqpPublisher:
                     queue = await channel.declare_queue(
                         route.routing_key,
                         durable=True,
-                        arguments={
-                            "x-max-length": self._max_queue_length,
-                            "x-message-ttl": self._message_ttl_ms,
-                            "x-dead-letter-exchange": self.DLX_EXCHANGE,
-                            "x-dead-letter-routing-key": dead_letter_key,
-                        },
+                        arguments=self._work_queue_arguments(route, dead_letter_key),
                     )
                     await queue.bind(exchange, routing_key=route.routing_key)
                     # The DLQ is bounded by time, not by count: 7 days is long enough for an
@@ -502,6 +497,19 @@ class AmqpPublisher:
                     )
         finally:
             await channel.close()
+
+    def _work_queue_arguments(self, route: Any, dead_letter_key: str) -> dict[str, Any]:
+        arguments: dict[str, Any] = {
+            "x-max-length": self._max_queue_length,
+            "x-message-ttl": self._message_ttl_ms,
+            "x-dead-letter-exchange": self.DLX_EXCHANGE,
+            "x-dead-letter-routing-key": dead_letter_key,
+        }
+        if route.routing_key == ASSISTANT_ROUTE.routing_key:
+            # A full chat queue refuses the publish (confirmed nack) instead of silently dropping
+            # the oldest message: the turn then settles `publish_failed` and the user is told.
+            arguments["x-overflow"] = "reject-publish"
+        return arguments
 
     async def _adopt_existing_queue(self, channel: Any, route: Any) -> None:
         """Keep a queue whose arguments predate the dead-letter path, and say so.
@@ -4122,6 +4130,12 @@ async def wire(app: Any, settings: Settings) -> None:
         "queue_depth_probe",
         AmqpQueueDepth(settings.rabbitmq_url.resolve(), settings.broker_backpressure_queue),
     )
+    # The assistant meters its OWN queue (ADR 0023): `queue_depth_probe` reads the OCR queue,
+    # which says nothing about whether chat replies are keeping up.
+    assistant_depth = wiring.register(
+        "assistant_queue_depth_probe",
+        AmqpQueueDepth(settings.rabbitmq_url.resolve(), ASSISTANT_ROUTE.routing_key),
+    )
     fanout = wiring.register("fanout", RedisFanout(settings.redis_url.resolve()))
     # The read side of the same transport. Started by the lifespan, not here: `wire()` is also
     # called by suites that never run one, and a background task created on a loop that ends is a
@@ -4320,6 +4334,15 @@ async def wire(app: Any, settings: Settings) -> None:
         PostgresExportStore(pool) if sql else InMemoryExportStore(),
         provisional=not sql,
     )
+    # REAL as of `0024_assistant_messages`: chat turns (ADR 0023). The in-memory store is the
+    # stand-in for the suites that run without a server, and is provisional like the others.
+    from .assistant.repository import InMemoryAssistantMessages, PostgresAssistantMessages
+
+    wiring.register(
+        "assistant_repository",
+        PostgresAssistantMessages(pool) if sql else InMemoryAssistantMessages(),
+        provisional=not sql,
+    )
     # REAL as of 0020: an activation survives a restart. The in-memory one lost every activation.
     wiring.register(
         "provider_repository",
@@ -4403,7 +4426,7 @@ async def wire(app: Any, settings: Settings) -> None:
         await depth()
 
     app.state.readiness_probes = {"database": database_probe, "broker": broker_probe}
-    app.state.closeables = [publisher, depth, fanout, realtime_subscriber, usage]
+    app.state.closeables = [publisher, depth, assistant_depth, fanout, realtime_subscriber, usage]
     if vector_points is not None:
         app.state.closeables.append(vector_points)
     _log.info(

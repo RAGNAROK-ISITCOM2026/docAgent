@@ -135,6 +135,14 @@ fails the export naming `classique` (the report alone, with citations) as the al
 and Personal documents may be exported whole, by a requester who may read them now, for an approved
 run. Proved by `services/api/tests/transport/test_export_source.py::test_a_sensitive_document_is_never_shipped_whole`.
 
+**Conversational assistant (ADR 0023) — enforced and tested.** A chat about a document is
+resolved at that document's sensitivity by the same provider gate (`jobs/run_command.py:
+resolve_llm_target`), so a Sensitive document reaches an external provider only with both
+authorisations. A chat with no document carries only the user's own words and is resolved at
+`confidential` (Personal): a judgement recorded in ADR 0023, not a classification — nothing inspects
+what a user types. A frozen (art. 18) or no-longer-readable document is refused before any call
+(`document_not_readable`). Proved by `services/api/tests/transport/test_assistant.py`.
+
 ## 7. The tenant_admin decision record
 
 When a tenant authorises Sensitive content to leave the VPS, the record must contain: the date and

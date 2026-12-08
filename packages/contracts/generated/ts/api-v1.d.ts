@@ -438,6 +438,103 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/assistant/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a message to the AI assistant
+         * @description Queues one assistant reply (`assistant.reply`): the API stores the message, RabbitMQ
+         *     carries only its reference, worker-agent calls the activated provider. The reply is
+         *     conversational, labelled AI and not reviewed; formal reports still require human review.
+         *     With `document_id`, the document is read under the caller's ACL, and only then. An
+         *     `action` in the reply is a proposal the user must confirm; it grants nothing.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    /** @description A retried write must not create a second job, export or request. */
+                    "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["AssistantMessageRequest"];
+                };
+            };
+            responses: {
+                /** @description Queued */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AssistantMessage"];
+                    };
+                };
+                403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+                429: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/assistant/messages/{message_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                message_id: components["schemas"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A message and, once answered, its reply
+         * @description Only the user who sent the message can read it, in the tenant it was sent in.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    message_id: components["schemas"]["ResourceId"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The message */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AssistantMessage"];
+                    };
+                };
+                404: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/jobs/{job_id}": {
         parameters: {
             query?: never;
@@ -1951,6 +2048,50 @@ export interface components {
             include_citations: boolean;
             locale?: string;
             theme?: components["schemas"]["ExportTheme"];
+        };
+        AssistantMessageRequest: {
+            /** @description The user's own words. Personal data: never logged. */
+            message: string;
+            conversation_id?: components["schemas"]["ResourceId"];
+            document_id?: components["schemas"]["ResourceId"];
+            /** @enum {string} */
+            locale?: "fr" | "ar" | "en";
+        };
+        /** @enum {string} */
+        AssistantMessageState: "queued" | "running" | "answered" | "failed" | "unavailable";
+        AssistantMessage: {
+            message_id: components["schemas"]["ResourceId"];
+            conversation_id: components["schemas"]["ResourceId"];
+            state: components["schemas"]["AssistantMessageState"];
+            /** Format: date-time */
+            created_at: string;
+            reply?: components["schemas"]["AssistantReply"] | null;
+            /** @description Why there is no reply, e.g. provider_not_activated. A code, never prose. */
+            error_code?: string | null;
+        };
+        AssistantReply: {
+            /** @description Generated prose. Rendered as text, never as markup. */
+            text: string;
+            citations: components["schemas"]["provenance"][];
+            action?: components["schemas"]["AssistantAction"] | null;
+            model_id: components["schemas"]["ResourceId"];
+            /**
+             * @description Chat replies are never human-reviewed; the UI says so.
+             * @constant
+             */
+            reviewed: false;
+        };
+        /** @description A proposal shown as a button. Executing it is the user's click, through the user's own rights. */
+        AssistantAction: {
+            /** @enum {string} */
+            kind: "start_analysis" | "open_review" | "export" | "navigate";
+            document_id?: components["schemas"]["ResourceId"];
+            run_id?: components["schemas"]["ResourceId"];
+            /** @enum {string} */
+            format?: "pdf" | "docx" | "json" | "csv";
+            theme?: components["schemas"]["ExportTheme"];
+            /** @enum {string} */
+            target?: "workspace" | "review" | "privacy" | "admin" | "editor";
         };
         /**
          * @description PDF look. `original` keeps the uploaded PDF's own pages, with a note on each cited page naming its cited blocks, and the report appended. Ignored by docx, json and csv.

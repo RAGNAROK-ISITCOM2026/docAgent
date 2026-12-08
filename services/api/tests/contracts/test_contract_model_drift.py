@@ -120,6 +120,13 @@ API_ONLY: dict[str, str] = {
     "FinishAnswer": "/internal/v1 surface (internal_exports.py); not published by design",
     "RunLedgerFinish": "/internal/v1 surface; not published in api-v1.yaml by design",
     "RunProgress": "/internal/v1 surface; not published in api-v1.yaml by design",
+    "AssistantContext": "/internal/v1 surface (assistant/internal.py); not published by design",
+    "AssistantAnswerIn": "/internal/v1 surface (assistant/internal.py); not published by design",
+    "AssistantRefusalIn": "/internal/v1 surface (assistant/internal.py); not published by design",
+    "ContextTurn": "/internal/v1 surface (assistant/internal.py); not published by design",
+    "ContextBlock": "/internal/v1 surface (assistant/internal.py); not published by design",
+    "ReplyStored": "/internal/v1 surface (assistant/internal.py); not published by design",
+    "_Spend": "shared base for the internal reply bodies' usage counts; not a schema",
     # The findings envelope and the report patch surface were declared in api-v1.yaml 1.4.0
     # (review note docs/contracts/review-notes/0004-report-editor-and-findings.md) and are now
     # compared like every other model.

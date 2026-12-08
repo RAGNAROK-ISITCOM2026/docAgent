@@ -173,6 +173,14 @@ ALLOWED_FIELDS: Final[frozenset[str]] = frozenset(
         "structure_id",
         "template_id",
         "unsupported_count",
+        # --- assistant (orchestrator/assistant.py): ids, counts and codes, never a message.
+        "action_dropped",
+        "action_kept",
+        "citations_dropped",
+        "message_id",
+        "replies_done",
+        "replies_failed",
+        "state",
     }
 )
 

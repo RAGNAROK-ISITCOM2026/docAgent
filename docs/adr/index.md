@@ -36,6 +36,7 @@ measurement, contract or control that would settle it. "Not decided yet" is a re
 | [0012](0012-deterministic-decision-maker.md) | Deterministic Decision Maker, LLM planning call optional | accepted | 2026-12-03 | 06, 08 | — |
 | [0013](0013-mandatory-human-review.md) | Human review mandatory whenever a result can affect a person | accepted | 2026-12-03 | 06, 08A-H | — |
 | [0022](0022-weasyprint-for-designed-pdf-exports.md) | WeasyPrint renders designed PDF exports (classique, moderne, rapport); pypdf builds the `original` theme | accepted | 2026-12-08 | 06, 07, 11, 12 | — |
+| [0023](0023-conversational-assistant.md) | A conversational assistant answers through the worker, unreviewed, and only proposes actions | accepted | 2026-12-08 | 04, 06, 07, 08, 09, 11 | — |
 
 ## P2 — RAG
 
@@ -83,6 +84,7 @@ section as something not yet verifiable.
 | [0002](0002-versitygw-over-minio-aistor.md) | The object volume is a single point of failure until a restore has actually been performed and dated |
 | [0020](0020-ocria-nano-1-artefact-provenance.md) | The model is licensed for Research Purposes only; serving real tenants needs a commercial licence or a replacement engine |
 | [0022](0022-weasyprint-for-designed-pdf-exports.md) | `worker-export` memory (320m) and render time are workstation figures, not VPS measurements; the image build with the new font and Pango packages has not been run; the `original` theme notes cited pages rather than highlighting cited blocks |
+| [0023](0023-conversational-assistant.md) | No real Anthropic call has been made through this path; chat/run interleaving latency and memory are unmeasured; a document-less chat is resolved at `confidential` by judgement, with no content classifier; no tenant-level daily LLM budget is enforced on chat |
 
 ## Contradictions in the source, recorded not resolved
 

@@ -83,6 +83,9 @@ _ACCESS: Final[tuple[tuple[str, StoreAction], ...]] = (
     # in: copies already rendered. The subject is owed the list and the content.
     ("objects.exports", _NA),
     ("postgres.export_artifacts", _NA),
+    # in: the subject's own questions to the assistant and the replies, which may quote a
+    # document about them. Held 7 days, but while held they are owed like any other copy.
+    ("postgres.assistant_messages", _NA),
     # in: vectors are personal data. The subject is owed their existence and scope even where a
     # raw embedding is not a meaningful thing to hand over.
     ("qdrant.chunks", _NA),
@@ -139,6 +142,9 @@ _PORTABILITY: Final[tuple[tuple[str, StoreAction], ...]] = (
     #      fully covered by art. 15 access, which is the right that reaches an inference.
     # out: objects.exports, postgres.export_artifacts - a rendered export is DocAgent's derived
     #      output, not provided data.
+    # out: postgres.assistant_messages - a 7-day chat convenience; the user's words in it are
+    #      provided, but portability targets data held for the service's purpose, and the
+    #      replies are generated. Fully covered by art. 15 access while held.
     # out: qdrant.chunks - embeddings are inferred by the platform, and a vector is not an
     #      interoperable format. Art. 20 excludes derived data.
     # out: redis.cache - derived copy with a one-hour TTL.
@@ -192,6 +198,9 @@ _OBJECTION: Final[tuple[tuple[str, StoreAction], ...]] = (
     ("postgres.report_versions", _DELETE),
     ("postgres.findings", _DELETE),
     ("postgres.run_analyses", _DELETE),
+    # in, delete: an assistant reply about the frozen document is output of the processing
+    # objected to, and a stored conversation keeps quoting it.
+    ("postgres.assistant_messages", _DELETE),
     # out: postgres.upload_sessions - an incomplete upload is not being processed; it either
     #      completes into postgres.documents, which is covered above, or is purged at 7 days.
     # out: postgres.idempotency_keys - a key starts no processing by itself and expires in 24 h.

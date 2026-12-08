@@ -97,6 +97,20 @@ PUBLIC_CALLS: tuple[Call, ...] = (
         {"json": {"kind": "agent", "subject": "what obligations apply?"}, "headers": IDEMPOTENT},
     ),
     Call("GET", "/api/v1/jobs/{job_id}", "/api/v1/jobs/job-missing", {}),
+    # The assistant (ADR 0023). A missing document answers 404 before anything is stored; an
+    # unknown message answers 404 exactly like another user's.
+    Call(
+        "POST",
+        "/api/v1/assistant/messages",
+        "/api/v1/assistant/messages",
+        {"json": {"message": "hello", "document_id": "doc-missing"}, "headers": IDEMPOTENT},
+    ),
+    Call(
+        "GET",
+        "/api/v1/assistant/messages/{message_id}",
+        "/api/v1/assistant/messages/am-missing",
+        {},
+    ),
     Call(
         "POST",
         "/api/v1/exports",

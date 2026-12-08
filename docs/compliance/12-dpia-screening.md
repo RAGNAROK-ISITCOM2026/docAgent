@@ -100,6 +100,20 @@ erased with the document (`packages/db/schema/erasure.md`, `export_artifacts`). 
 VPS and no sub-processor is added, but the whole file now reaches a second store and a second
 container; a screener should count it as an additional disclosure path to the requester.
 
+**New data flow to weigh (2026-12-08, ADR 0023).** The conversational assistant sends to the
+tenant's activated provider (Anthropic, platform key — the same sub-processor and region as agent
+runs): the user's message, up to 10 previous turns of the SAME conversation and the same document
+(each turn's document re-checked as readable and not frozen), up to 24 000 characters of that
+document if the user may read it at that moment, the user's role names and the document id.
+Turns are stored in `assistant_messages`: `expires_at = created_at + 7 days` is CHECK-capped and
+every read excludes expired rows, but **physical deletion depends on the retention purge job,
+which is not scheduled** (gap below), so expired rows remain on disk until it runs. Erasure by
+document and by subject is planned and proven on NOT NULL keys (`document_id`, `owner_user_id`).
+Replies are not human-reviewed and can only propose an action the user must click. Free text typed
+by users is unclassified: a screener should count chat as a channel through which special-category
+data can reach the provider. **Open item:** the legal basis and purpose for chat processing have
+not been validated; the operator and each tenant must record them before real use.
+
 **Mitigations that are specified but NOT implemented** — the residual risks a DPIA must weigh. They
 must not be presented as controls:
 

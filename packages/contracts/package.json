@@ -1,6 +1,6 @@
 {
   "name": "@docagent/contracts",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "private": true,
   "description": "DocAgent contracts: the OpenAPI document, the JSON Schemas, the queue messages, and the TypeScript types generated from them",
   "license": "UNLICENSED",

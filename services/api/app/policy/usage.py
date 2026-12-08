@@ -22,6 +22,7 @@ Three decisions worth stating, because each one could have gone the other way:
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -29,7 +30,7 @@ from docagent_shared import RequestContext
 
 from ..core.logging import StructuredLogger
 from ..errors import QuotaExceeded
-from .quotas import QuotaKind, QuotaPolicy, QuotaVerdict, check_quota
+from .quotas import PER_USER_KINDS, QuotaKind, QuotaPolicy, QuotaVerdict, check_quota
 
 _log = StructuredLogger()
 
@@ -64,7 +65,12 @@ class UsageCounterPort(Protocol):
 
 
 def usage_key(context: RequestContext, kind: QuotaKind, *, window_start: int) -> str:
-    """`quota:<kind>:<tenant>:<window-start>`. The window start makes expiry structural."""
+    """`quota:<kind>:<tenant>[:<user-hash>]:<window-start>`. The window start makes expiry
+    structural. A per-user kind adds a hash of the user id, never the id itself: in some
+    deployments it is an email, and a Redis key is not a place for one."""
+    if kind in PER_USER_KINDS:
+        user = hashlib.sha256(context.user_id.encode("utf-8")).hexdigest()[:16]
+        return f"quota:{kind.value}:{context.tenant_id}:{user}:{window_start}"
     return f"quota:{kind.value}:{context.tenant_id}:{window_start}"
 
 

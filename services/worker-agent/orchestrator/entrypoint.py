@@ -57,18 +57,21 @@ from .adapters import (
     InternalRunProgress,
     missing_runtime_clients,
 )
+from .adapters.anthropic_assistant import AnthropicAssistant
 from .adapters.anthropic_extractor import AnthropicExtractor
+from .adapters.assistant_api import InternalAssistantApi
 from .adapters.availability import require_client
 from .adapters.clock import SystemClock
 from .adapters.embedder import build_e5_embedders
 from .adapters.lexical_retriever import DocumentBlockLexicalRetriever
 from .adapters.llm_keys import ENV_PLATFORM_KEY_REF, platform_key_enabled, resolve_key
 from .adapters.run_vector_store import RunDocumentVectorStore
+from .assistant import DEFAULT_ASSISTANT_QUEUE, AssistantModelPort, AssistantWorker
 from .consumer import AgentRunWorker, ConsumerConfig, describe_startup
 from .decision import assert_plan_grants_nothing
 from .errors import LlmProviderRefused, WorkerConfigError
 from .logs import StderrJsonLogger
-from .ports import RunInput
+from .ports import LlmTarget, RunInput
 from .runtime import DEFAULT_MIN_SCORE, RuntimeDependencies, ports_factory
 
 if TYPE_CHECKING:
@@ -96,6 +99,9 @@ DEFAULT_LEXICAL_MIN_SCORE = 0.15
 # Optional vector backend (P2, extras `qdrant` and `embeddings`). Unset means BM25 only, and then
 # neither the qdrant client nor fastembed is ever imported.
 ENV_QDRANT_URL = "QDRANT_URL"
+# The assistant's queue, consumed in this same process (ADR 0023). Must equal the API's
+# `ASSISTANT_ROUTE.routing_key`; overridable only so a test broker can use another name.
+ENV_ASSISTANT_QUEUE = "ASSISTANT_REPLY_QUEUE"
 
 REQUIRED_ENV: tuple[str, ...] = (
     ENV_BROKER_URL,
@@ -196,6 +202,23 @@ def extractor_factory(
             # run fails with a code an operator can act on rather than silently dropping the LLM.
             raise LlmProviderRefused("provider_key_unavailable", reason="platform_key_disabled")
         return AnthropicExtractor(
+            target, api_key=resolve_key(target.key_ref_name, env), logger=logger
+        )
+
+    return build
+
+
+def assistant_model_factory(
+    env: Mapping[str, str], logger: StderrJsonLogger, *, enabled: bool
+) -> Callable[[LlmTarget], AssistantModelPort]:
+    """One Claude client per reply, bound to the target the API resolved for that message."""
+
+    def build(target: LlmTarget) -> AssistantModelPort:
+        if not enabled:
+            # The API resolved a target this worker is not configured to honour: refused, so the
+            # turn is stored `unavailable` with a code instead of silently getting no reply.
+            raise LlmProviderRefused("provider_key_unavailable", reason="platform_key_disabled")
+        return AnthropicAssistant(
             target, api_key=resolve_key(target.key_ref_name, env), logger=logger
         )
 
@@ -368,14 +391,34 @@ def consume(
             outputs=InternalRunOutputs(api),
             progress=InternalRunProgress(api),
         )
+        # The assistant shares this process, this API client and this loop (ADR 0023): a second
+        # prefetch-1 consumer on `assistant.reply`, polled alternately with `agent.run`.
+        assistant_broker = AmqpConsumer(
+            AmqpSettings(
+                url=env[ENV_BROKER_URL],
+                queue=(env.get(ENV_ASSISTANT_QUEUE) or DEFAULT_ASSISTANT_QUEUE).strip(),
+                prefetch=1,
+            ),
+            logger=logger,
+        )
+        assistant = AssistantWorker(
+            api=InternalAssistantApi(api),
+            models=assistant_model_factory(env, logger, enabled=settings.llm_enabled),
+            logger=logger,
+        )
         _install_signal_handlers(worker, logger, startup)
-        with broker:
+        with broker, assistant_broker:
             logger.info("worker.started", **startup)
-            worker.run(broker)
+            worker.run(
+                broker,
+                side=lambda timeout: assistant.poll_once(assistant_broker, timeout_seconds=timeout),
+            )
             logger.info(
                 "worker.stopped",
                 runs_done=worker.runs_done,
                 runs_failed=worker.runs_failed,
+                replies_done=assistant.replies_done,
+                replies_failed=assistant.replies_failed,
                 **startup,
             )
     finally:

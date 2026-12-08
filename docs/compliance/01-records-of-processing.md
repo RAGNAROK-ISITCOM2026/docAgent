@@ -58,12 +58,13 @@ not a default.
 | Processor | `<operator legal entity, address, registration number>` |
 | Processor contact for data protection | `<published contact>`, see [`13-dpo-and-eu-representative.md`](13-dpo-and-eu-representative.md) |
 | Controllers served | each tenant, enumerated in the tenant register; an art. 28 contract is required per tenant before any real document, see [`03-art28-agreement-checklist.md`](03-art28-agreement-checklist.md) |
-| Categories of processing on behalf of the controller | storage; antivirus scanning; OCR; Document IR extraction; agent analysis; retrieval and RAG where the tenant enabled it; export generation; human review workflow; retention and erasure execution |
+| Categories of processing on behalf of the controller | storage; antivirus scanning; OCR; Document IR extraction; agent analysis; retrieval and RAG where the tenant enabled it; export generation; human review workflow; conversational assistant replies (ADR 0023: unreviewed, sent to the activated provider, proposals only); retention and erasure execution |
 | Categories of data subjects | persons named inside tenant documents; the tenant's own users |
-| Categories of personal data | document content of unknown composition, therefore to be assumed capable of containing special categories unless the tenant states otherwise; filenames; extracted entities; vectors derived from document content; account identifiers |
+| Categories of personal data | document content of unknown composition, therefore to be assumed capable of containing special categories unless the tenant states otherwise; filenames; extracted entities; vectors derived from document content; account identifiers; users' free-text assistant messages and generated replies (unclassified free text, 7 days) |
 | Recipients | the activated LLM or embedding provider, per tenant and per mode, see [`07-subprocessors.md`](07-subprocessors.md); the hosting provider; the backup destination; any externalised observability or vector store |
 | Third-country transfers | `<none by default — one row per activated external provider, with country and safeguard>` |
-| Retention | per [`09-retention.md`](09-retention.md); the tenant sets the document duration and it may not be unlimited |
+| Retention | per [`09-retention.md`](09-retention.md); the tenant sets the document duration and it may not be unlimited; assistant conversations 7 days (row 18) |
+| Assistant chat: legal basis and purpose | **open item — not validated.** The operator and each tenant must record the basis and purpose for assistant processing before real use; `contract` is only a proposal in the engineering register |
 | Security measures | `<reference only measures actually verified, with date and verifier; see ../architecture/README.md>` |
 | Sub-processors | per [`07-subprocessors.md`](07-subprocessors.md), with tenant notice before any change |
 

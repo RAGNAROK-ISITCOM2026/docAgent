@@ -25,6 +25,8 @@ ROUTES=(
   "docagent.agent.v1|agent.run|agent"
   "docagent.agent.v1|export.render|export"
   "docagent.privacy.erasure.v1|privacy.erase|privacy"
+  # jobs/routing.py:ASSISTANT_ROUTE - chat replies, consumed inside worker-agent (ADR 0023).
+  "docagent.agent.v1|assistant.reply|assistant"
 )
 
 usage() {

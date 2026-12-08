@@ -40,6 +40,9 @@ orchestrator/
   runs.py                  # RunIdentity, RunBudgets, AgentRunJob.from_bytes
   ports.py                 # QueueMessage, ConsumerPort, RunInputPort, RunLedgerPort, RunCallback
   consumer.py              # ConsumerConfig, Heartbeat, RunOutcome, AgentRunWorker
+                           #   run(side=...) alternates agent.run with assistant.reply
+  assistant.py             # the assistant.reply consumer (ADR 0023): AssistantReplyJob,
+                           #   AssistantWorker, the action allowlist and citation filter
   runtime.py               # RuntimeDependencies, build_ports  <- the caller of default_ports
   logs.py                  # the field allowlist and StderrJsonLogger
   entrypoint.py            # console script `docagent-worker-agent`
@@ -47,13 +50,27 @@ orchestrator/
     availability.py        #   AdapterUnavailable, missing_runtime_clients
     amqp.py                #   AmqpConsumer: ConsumerPort over AMQP
     internal_api.py        #   InternalRunInput / InternalRunLedger / InternalRunCallback
+    assistant_api.py       #   InternalAssistantApi: /internal/v1/assistant context + reply
+    anthropic_assistant.py #   AnthropicAssistant: strict-JSON chat reply, priced and bounded
     embedder.py            #   E5Embedder: local multilingual-e5-small (extra `embeddings`)
     run_vector_store.py    #   RunDocumentVectorStore: index the run's document, search only it
   tests/                   # 390 tests
     conftest.py            #   a fake for every port, including the five agent ports
     test_decision.py 18    test_graph.py 29     test_state.py 12      test_runs.py 65
     test_consumer.py 93    test_ports.py 20     test_workflows.py 62  test_wiring.py 91
+    test_assistant.py 33   -- the assistant consumer, its Claude adapter and API adapter
 ```
+
+### The assistant (2026-12-08, ADR 0023)
+
+`assistant.reply` is consumed by THIS process, not a new container: `entrypoint.consume` opens a
+second prefetch-1 `AmqpConsumer` and passes `AgentRunWorker.run(side=...)` one poll of it, so the
+two queues strictly alternate. Per message: read the context over `/internal/v1` (the user's
+words, last 10 turns, the blocks the user may read now, the API-resolved LLM target), one Claude
+call for STRICT JSON `{text, citations, action}`, keep only served-block citations and allowlisted
+actions, store the reply or a `failed`/`unavailable` code. A transient failure is retried once
+(bounded by `redelivered`); nothing loops. Replies are not reviewed; reports still are.
+`ASSISTANT_REPLY_QUEUE` overrides the queue name (default `assistant.reply`).
 
 ### What changed on 2026-12-03, and why it mattered
 

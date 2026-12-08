@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from datetime import date
 from enum import Enum, StrEnum
+from typing import Literal
 
 from pydantic import (
     AwareDatetime,
@@ -683,6 +684,47 @@ class Format(StrEnum):
     csv = "csv"
 
 
+class Locale(StrEnum):
+    fr = "fr"
+    ar = "ar"
+    en = "en"
+
+
+class AssistantMessageRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    message: constr(min_length=1, max_length=2000) = Field(
+        ..., description="The user's own words. Personal data: never logged."
+    )
+    conversation_id: ResourceId | None = None
+    document_id: ResourceId | None = None
+    locale: Locale | None = None
+
+
+class AssistantMessageState(StrEnum):
+    queued = "queued"
+    running = "running"
+    answered = "answered"
+    failed = "failed"
+    unavailable = "unavailable"
+
+
+class Kind2(StrEnum):
+    start_analysis = "start_analysis"
+    open_review = "open_review"
+    export = "export"
+    navigate = "navigate"
+
+
+class Target(StrEnum):
+    workspace = "workspace"
+    review = "review"
+    privacy = "privacy"
+    admin = "admin"
+    editor = "editor"
+
+
 class ExportTheme(StrEnum):
     classique = "classique"
     moderne = "moderne"
@@ -690,7 +732,7 @@ class ExportTheme(StrEnum):
     original = "original"
 
 
-class Kind2(StrEnum):
+class Kind3(StrEnum):
     access = "access"
     rectification = "rectification"
     erasure = "erasure"
@@ -709,7 +751,7 @@ class RightsRequest(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    kind: Kind2
+    kind: Kind3
     scope: Scope
     document_id: constr(max_length=64) | None = None
     subject_ref: constr(max_length=64) | None = Field(
@@ -1002,5 +1044,47 @@ class ExportRequest(BaseModel):
     theme: ExportTheme | None = "classique"
 
 
+class AssistantAction(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    kind: Kind2
+    document_id: ResourceId | None = None
+    run_id: ResourceId | None = None
+    format: Format | None = None
+    theme: ExportTheme | None = "classique"
+    target: Target | None = None
+
+
 class AguiEvent(RootModel[ServerEvent]):
     root: ServerEvent
+
+
+class AssistantReply(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    text: constr(max_length=8000) = Field(
+        ..., description="Generated prose. Rendered as text, never as markup."
+    )
+    citations: list[Provenance] = Field(..., max_length=20)
+    action: AssistantAction | None = None
+    model_id: ResourceId
+    reviewed: Literal[False] = Field(
+        ..., description="Chat replies are never human-reviewed; the UI says so."
+    )
+
+
+class AssistantMessage(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    message_id: ResourceId
+    conversation_id: ResourceId
+    state: AssistantMessageState
+    created_at: AwareDatetime
+    reply: AssistantReply | None = None
+    error_code: constr(max_length=64) | None = Field(
+        None,
+        description="Why there is no reply, e.g. provider_not_activated. A code, never prose.",
+    )

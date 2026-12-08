@@ -12,6 +12,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Request
 
 from . import API_PREFIX
+from .assistant.router import router as assistant_router
 from .core.deps import ContextDep, get_adapter, get_run_repository
 from .documents.corpora import router as corpora_router
 from .documents.router import router as documents_router
@@ -138,5 +139,6 @@ router.include_router(corpora_router)
 router.include_router(realtime_router)
 router.include_router(privacy_router)
 router.include_router(admin_router)
+router.include_router(assistant_router)
 
 __all__ = ["router"]

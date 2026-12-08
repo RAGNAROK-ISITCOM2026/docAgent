@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: DocAgent API
-  version: 1.6.0
+  version: 1.7.0
   description: |
     The only DocAgent HTTP surface. Served behind `edge-auth`; this service is never
     reachable from the internet directly.
@@ -27,6 +27,7 @@ tags:
   - name: exports
   - name: privacy
   - name: admin
+  - name: assistant
 
 paths:
   /healthz:
@@ -191,6 +192,36 @@ paths:
           schema: { $ref: "#/components/schemas/ResourceId" }
       responses:
         "200": { description: A page of jobs, content: { application/json: { schema: { $ref: "#/components/schemas/JobPage" } } } }
+
+  /assistant/messages:
+    post:
+      tags: [assistant]
+      summary: Send a message to the AI assistant
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      description: |
+        Queues one assistant reply (`assistant.reply`): the API stores the message, RabbitMQ
+        carries only its reference, worker-agent calls the activated provider. The reply is
+        conversational, labelled AI and not reviewed; formal reports still require human review.
+        With `document_id`, the document is read under the caller's ACL, and only then. An
+        `action` in the reply is a proposal the user must confirm; it grants nothing.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/AssistantMessageRequest" } } }
+      responses:
+        "202": { description: Queued, content: { application/json: { schema: { $ref: "#/components/schemas/AssistantMessage" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
+  /assistant/messages/{message_id}:
+    parameters: [ { name: message_id, in: path, required: true, schema: { $ref: "#/components/schemas/ResourceId" } } ]
+    get:
+      tags: [assistant]
+      summary: A message and, once answered, its reply
+      description: Only the user who sent the message can read it, in the tenant it was sent in.
+      responses:
+        "200": { description: The message, content: { application/json: { schema: { $ref: "#/components/schemas/AssistantMessage" } } } }
+        "404": { $ref: "#/components/responses/Error" }
 
   /jobs/{job_id}:
     parameters: [ { name: job_id, in: path, required: true, schema: { $ref: "#/components/schemas/ResourceId" } } ]
@@ -1061,6 +1092,54 @@ components:
         include_citations: { type: boolean, default: true }
         locale: { type: string, pattern: "^[a-z]{2}(-[A-Z]{2})?$" }
         theme: { $ref: "#/components/schemas/ExportTheme" }
+
+    AssistantMessageRequest:
+      type: object
+      additionalProperties: false
+      required: [message]
+      properties:
+        message: { type: string, minLength: 1, maxLength: 2000, description: "The user's own words. Personal data: never logged." }
+        conversation_id: { $ref: "#/components/schemas/ResourceId" }
+        document_id: { $ref: "#/components/schemas/ResourceId" }
+        locale: { type: string, enum: [fr, ar, en] }
+
+    AssistantMessageState: { type: string, enum: [queued, running, answered, failed, unavailable] }
+
+    AssistantMessage:
+      type: object
+      additionalProperties: false
+      required: [message_id, conversation_id, state, created_at]
+      properties:
+        message_id: { $ref: "#/components/schemas/ResourceId" }
+        conversation_id: { $ref: "#/components/schemas/ResourceId" }
+        state: { $ref: "#/components/schemas/AssistantMessageState" }
+        created_at: { type: string, format: date-time }
+        reply: { oneOf: [ { $ref: "#/components/schemas/AssistantReply" }, { type: "null" } ] }
+        error_code: { type: [string, "null"], maxLength: 64, description: "Why there is no reply, e.g. provider_not_activated. A code, never prose." }
+
+    AssistantReply:
+      type: object
+      additionalProperties: false
+      required: [text, citations, model_id, reviewed]
+      properties:
+        text: { type: string, maxLength: 8000, description: "Generated prose. Rendered as text, never as markup." }
+        citations: { type: array, maxItems: 20, items: { $ref: "#/components/schemas/Provenance" } }
+        action: { oneOf: [ { $ref: "#/components/schemas/AssistantAction" }, { type: "null" } ] }
+        model_id: { $ref: "#/components/schemas/ResourceId" }
+        reviewed: { const: false, description: "Chat replies are never human-reviewed; the UI says so." }
+
+    AssistantAction:
+      type: object
+      additionalProperties: false
+      required: [kind]
+      description: A proposal shown as a button. Executing it is the user's click, through the user's own rights.
+      properties:
+        kind: { type: string, enum: [start_analysis, open_review, export, navigate] }
+        document_id: { $ref: "#/components/schemas/ResourceId" }
+        run_id: { $ref: "#/components/schemas/ResourceId" }
+        format: { type: string, enum: [pdf, docx, json, csv] }
+        theme: { $ref: "#/components/schemas/ExportTheme" }
+        target: { type: string, enum: [workspace, review, privacy, admin, editor] }
 
     ExportTheme:
       type: string

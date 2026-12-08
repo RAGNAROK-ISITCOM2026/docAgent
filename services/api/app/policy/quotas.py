@@ -19,6 +19,14 @@ class QuotaKind(StrEnum):
     EXPORTS_PER_DAY = "exports_per_day"
     LLM_TOKENS_PER_DAY = "llm_tokens_per_day"
     LLM_COST_MICROS_PER_DAY = "llm_cost_micros_per_day"
+    # Chat turns (ADR 0023). Its own counter, so chatting can never spend the run allowance.
+    ASSISTANT_MESSAGES_PER_HOUR = "assistant_messages_per_hour"
+    # The same allowance per USER, so one user cannot spend the tenant's chat allowance alone.
+    ASSISTANT_MESSAGES_PER_USER_HOUR = "assistant_messages_per_user_hour"
+
+
+# Kinds counted per user rather than per tenant (`usage.usage_key` hashes the user into the key).
+PER_USER_KINDS: frozenset[QuotaKind] = frozenset({QuotaKind.ASSISTANT_MESSAGES_PER_USER_HOUR})
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,8 +53,14 @@ DEFAULT_POLICY = QuotaPolicy(
         QuotaKind.EXPORTS_PER_DAY: 100,
         QuotaKind.LLM_TOKENS_PER_DAY: 500_000,
         QuotaKind.LLM_COST_MICROS_PER_DAY: 5_000_000,
+        QuotaKind.ASSISTANT_MESSAGES_PER_HOUR: 300,
+        QuotaKind.ASSISTANT_MESSAGES_PER_USER_HOUR: 60,
     },
-    windows={QuotaKind.JOBS_PER_HOUR: 3_600},
+    windows={
+        QuotaKind.JOBS_PER_HOUR: 3_600,
+        QuotaKind.ASSISTANT_MESSAGES_PER_HOUR: 3_600,
+        QuotaKind.ASSISTANT_MESSAGES_PER_USER_HOUR: 3_600,
+    },
     max_file_bytes=25 * 1024 * 1024,
     max_pages=300,
     max_run_duration_seconds=900,

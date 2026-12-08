@@ -441,6 +441,46 @@ _EXPORT_ARTIFACTS = PostgresErasureSpec(
 )
 
 
+# A chat turn names the document it was about (`document_id`) and its asker (`owner_user_id`, the
+# `users.user_id` resolved at insert), so both scopes are planned. A reply carries the same two
+# columns as the turn it answers, so it is reached directly, and the `reply_to` cascade covers it
+# again if only the user turn matched.
+_ASSISTANT_MESSAGES = PostgresErasureSpec(
+    policy_id="postgres.assistant_messages",
+    relation="assistant_messages",
+    plans={
+        RightsScope.DOCUMENT: ErasurePlan(
+            statements=(
+                """
+                DELETE FROM assistant_messages
+                 WHERE tenant_id = $1::uuid AND document_id = $2
+                """,
+            ),
+            verifications=(
+                """
+                SELECT count(*) FROM assistant_messages
+                 WHERE tenant_id = $1::uuid AND document_id = $2
+                """,
+            ),
+        ),
+        RightsScope.SUBJECT: ErasurePlan(
+            statements=(
+                """
+                DELETE FROM assistant_messages
+                 WHERE tenant_id = $1::uuid AND owner_user_id = $2::uuid
+                """,
+            ),
+            verifications=(
+                """
+                SELECT count(*) FROM assistant_messages
+                 WHERE tenant_id = $1::uuid AND owner_user_id = $2::uuid
+                """,
+            ),
+        ),
+    },
+)
+
+
 _AGUI_JOURNAL = PostgresErasureSpec(
     policy_id="postgres.agui_event_journal",
     relation="agui_event_journal",
@@ -559,6 +599,7 @@ POSTGRES_SPECS: Final[tuple[PostgresErasureSpec, ...]] = (
     _FINDINGS,
     _RUN_ANALYSES,
     _EXPORT_ARTIFACTS,
+    _ASSISTANT_MESSAGES,
     _UPLOAD_SESSIONS,
     _RUN_EVENTS,
     _AGUI_JOURNAL,
