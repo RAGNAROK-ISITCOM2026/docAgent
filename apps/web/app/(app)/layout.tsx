@@ -3,6 +3,7 @@ import Link from "next/link";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { AppNav } from "@/components/AppNav";
+import { AgentDot } from "@/components/assistant/AgentDot";
 import { BrandMark } from "@/components/BrandMark";
 import { LocaleSwitch } from "@/components/LocaleSwitch";
 import { ThemeSwitch } from "@/components/ThemeSwitch";
@@ -118,6 +119,18 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           {children}
         </main>
       </div>
+
+      {/* The floating assistant, on every authenticated page. It receives affordance flags
+          only — the same courtesy as the hidden Admin link — and acts through the BFF, where
+          the API re-decides every request with this user's own permissions. */}
+      <AgentDot
+        locale={locale}
+        can={{
+          run: viewer?.can.run === true,
+          export: viewer?.can.export === true,
+          admin: viewer?.can.admin === true,
+        }}
+      />
     </div>
   );
 }

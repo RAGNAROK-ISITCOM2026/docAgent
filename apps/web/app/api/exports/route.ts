@@ -3,6 +3,7 @@ import { badRequest, isId, respond, withSession } from "@/lib/bff/route";
 import {
   EXPORT_FORMAT_VALUES,
   EXPORT_LOCALE_PATTERN,
+  EXPORT_THEME_VALUES,
   isOneOf,
   type ExportRequest,
   type Job,
@@ -38,11 +39,21 @@ export const POST = withSession(async (session, request) => {
   if (input["include_citations"] === false) return badRequest(session.correlationId);
   const locale = input["locale"];
 
+  // `theme` is the PDF look. A value outside the contract enum is refused rather than dropped:
+  // silently rendering `classique` would hand the reader a file other than the one they chose.
+  // For any other format it is not forwarded at all — the worker ignores it there, and keeping
+  // it off the wire keeps the idempotency hash of a docx export independent of a stale picker.
+  const theme = input["theme"];
+  if (theme !== undefined && !isOneOf(EXPORT_THEME_VALUES, theme)) {
+    return badRequest(session.correlationId);
+  }
+
   const payload = {
     run_id: runId,
     format,
     include_citations: true,
     ...(typeof locale === "string" && EXPORT_LOCALE_PATTERN.test(locale) ? { locale } : {}),
+    ...(format === "pdf" && theme !== undefined ? { theme } : {}),
   } as ExportRequest;
 
   return respond(

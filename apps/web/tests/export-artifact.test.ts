@@ -234,11 +234,10 @@ describe("requesting an export", () => {
 });
 
 describe("the export form's rules", () => {
-  test("PDF is offered but disabled in Arabic, and Word is the default there", () => {
+  test("PDF is offered in Arabic too, and is the default everywhere (ADR 0022)", () => {
     const arabic = exportFormatsFor("ar");
-    expect(arabic.find((entry) => entry.value === "pdf")?.disabled).toBe(true);
-    expect(arabic.filter((entry) => entry.disabled)).toHaveLength(1);
-    expect(defaultExportFormat("ar")).toBe("docx");
+    expect(arabic.some((entry) => entry.disabled)).toBe(false);
+    expect(defaultExportFormat("ar")).toBe("pdf");
     expect(exportFormatsFor("fr").some((entry) => entry.disabled)).toBe(false);
     expect(defaultExportFormat("fr")).toBe("pdf");
   });

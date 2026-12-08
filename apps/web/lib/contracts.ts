@@ -63,6 +63,7 @@ export type FindingPage = Schemas["FindingPage"];
 export type FindingCounts = Schemas["FindingCounts"];
 
 export type ExportRequest = Schemas["ExportRequest"];
+export type ExportTheme = Schemas["ExportTheme"];
 // Hyphenated because the generator names it after the schema file, not after the title.
 export type ExportManifest = Schemas["export-manifest"];
 
@@ -173,6 +174,11 @@ export const BLOCK_DECISION_VALUES = ["pending", "accepted", "rejected"] as cons
 export const REPORT_VERSION_ORIGIN_VALUES = ["generated", "patched", "restored"] as const;
 
 export const EXPORT_FORMAT_VALUES = ["pdf", "docx", "json", "csv"] as const;
+
+/** `ExportRequest.theme`: the PDF look. The worker ignores it for docx, json and csv. */
+export const EXPORT_THEME_VALUES = ["classique", "moderne", "rapport", "original"] as const;
+/** The contract's `default`, so a request that names no theme renders the same either way. */
+export const DEFAULT_EXPORT_THEME: ExportTheme = "classique";
 
 export const RIGHTS_KIND_VALUES = [
   "access",

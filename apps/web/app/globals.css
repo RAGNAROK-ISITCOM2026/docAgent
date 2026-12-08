@@ -4943,3 +4943,627 @@ legend {
     overflow: visible;
   }
 }
+
+/* --- floating assistant (components/assistant) ---------------------------- */
+
+/* The agent dot. Logical insets only, so the button sits at the end corner in every
+   direction: bottom-right in French and English, bottom-left in Arabic, with no rtl rule. */
+.agent-dot {
+  position: fixed;
+  inset-block-end: var(--dga-space-6);
+  inset-inline-end: var(--dga-space-6);
+  z-index: var(--dga-layer-overlay);
+  display: flex;
+  flex-direction: column;
+  align-items: end;
+  gap: var(--dga-space-3);
+  pointer-events: none;
+}
+
+.agent-dot > * {
+  pointer-events: auto;
+}
+
+/* Solid ink, like every primary control; the accent pip is the "agent" in the dot and the
+   only blue on it, because blue marks the active item. */
+.agent-dot__button {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  inline-size: 3.5rem;
+  block-size: 3.5rem;
+  border: 0;
+  border-radius: var(--dga-radius-pill);
+  background: var(--dga-color-primary);
+  color: var(--dga-color-on-primary);
+  box-shadow: var(--dga-elevation-3);
+  cursor: pointer;
+  transition:
+    transform var(--dga-duration-base) var(--dga-easing-out),
+    box-shadow var(--dga-duration-base) var(--dga-easing-out);
+}
+
+.agent-dot__button:hover {
+  transform: translateY(-2px);
+}
+
+.agent-dot__button::after {
+  content: "";
+  position: absolute;
+  inset-block-start: 0.4rem;
+  inset-inline-end: 0.4rem;
+  inline-size: 0.7rem;
+  block-size: 0.7rem;
+  border: 2px solid var(--dga-color-primary);
+  border-radius: var(--dga-radius-pill);
+  background: var(--dga-color-accent);
+}
+
+.agent-dot[data-open="true"] .agent-dot__button::after {
+  display: none;
+}
+
+.agent-dot__glyph {
+  inline-size: 1.5rem;
+  block-size: 1.5rem;
+}
+
+.agent-dot__panel {
+  display: flex;
+  flex-direction: column;
+  inline-size: min(25rem, calc(100vw - 2 * var(--dga-space-4)));
+  block-size: min(40rem, calc(100vh - 7rem));
+  overflow: hidden;
+  border: var(--dga-border-width-thin) solid var(--dga-color-border);
+  border-radius: var(--dga-radius-xl);
+  background: var(--dga-color-surface);
+  color: var(--dga-color-ink);
+  box-shadow: var(--dga-elevation-3);
+  transform-origin: 100% 100%;
+}
+
+[dir="rtl"] .agent-dot__panel {
+  transform-origin: 0 100%;
+}
+
+.agent-dot__head {
+  display: flex;
+  align-items: center;
+  gap: var(--dga-space-3);
+  padding-block: var(--dga-space-3);
+  padding-inline: var(--dga-space-4);
+  border-block-end: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+}
+
+.agent-dot__avatar {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  inline-size: 2.25rem;
+  block-size: 2.25rem;
+  border-radius: var(--dga-radius-pill);
+  background: var(--dga-color-primary);
+  color: var(--dga-color-on-primary);
+}
+
+.agent-dot__avatar .agent-dot__glyph {
+  inline-size: 1.1rem;
+  block-size: 1.1rem;
+}
+
+.agent-dot__heading {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+
+.agent-dot__title {
+  margin: 0;
+  font-family: var(--dga-font-sans);
+  font-size: var(--dga-font-size-md);
+  font-weight: var(--dga-font-weight-semibold);
+  line-height: var(--dga-line-height-tight);
+}
+
+.agent-dot__subtitle {
+  color: var(--dga-color-ink-muted);
+  font-size: var(--dga-font-size-xs);
+}
+
+.agent-dot__close {
+  flex: none;
+  padding-inline: var(--dga-space-2);
+  color: var(--dga-color-ink-muted);
+}
+
+.agent-dot__body {
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--dga-space-4);
+  background: var(--dga-color-bg);
+}
+
+.agent-dot__log {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dga-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agent-msg {
+  align-self: start;
+  max-inline-size: 92%;
+  padding-block: var(--dga-space-3);
+  padding-inline: var(--dga-space-4);
+  border: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+  border-radius: var(--dga-radius-lg);
+  border-end-start-radius: var(--dga-radius-sm);
+  background: var(--dga-color-surface);
+  font-size: var(--dga-font-size-sm);
+  line-height: var(--dga-line-height-normal);
+  overflow-wrap: anywhere;
+}
+
+.agent-msg p {
+  margin: 0 0 var(--dga-space-2);
+}
+
+.agent-msg > :last-child,
+.agent-msg p:last-child {
+  margin-block-end: 0;
+}
+
+.agent-msg .dga-button {
+  margin-block-start: var(--dga-space-1);
+  white-space: normal;
+  text-align: start;
+}
+
+/* The user's words: the end side, the system's sunken tone, never a link colour. */
+.agent-msg--user {
+  align-self: end;
+  border-color: transparent;
+  border-radius: var(--dga-radius-lg);
+  border-end-end-radius: var(--dga-radius-sm);
+  background: var(--dga-color-surface-sunken);
+}
+
+.agent-msg__typed {
+  white-space: pre-wrap;
+}
+
+/* AI output carries the review hue on its edge and in its label: shape and words, not only
+   colour, say that it waits for a human. */
+.agent-msg--ai {
+  border-inline-start: var(--dga-border-width-thick) solid var(--dga-color-status-awaiting-review);
+}
+
+.agent-msg--action {
+  inline-size: 92%;
+  border-style: dashed;
+  border-color: var(--dga-color-border-strong);
+}
+
+.agent-msg--error {
+  border-color: color-mix(in srgb, var(--dga-color-severity-high) 40%, transparent);
+}
+
+.agent-msg__label {
+  display: flex;
+  align-items: center;
+  gap: var(--dga-space-1);
+  margin-block-end: var(--dga-space-1);
+  color: var(--dga-color-ink-muted);
+  font-size: var(--dga-font-size-2xs);
+  font-weight: var(--dga-font-weight-semibold);
+  letter-spacing: var(--dga-letter-spacing-wide);
+  text-transform: uppercase;
+}
+
+.agent-msg__label::before {
+  content: "";
+  flex: none;
+  inline-size: 0.4rem;
+  block-size: 0.4rem;
+  border-radius: var(--dga-radius-pill);
+  background: var(--dga-color-border-strong);
+}
+
+.agent-msg__label--ai::before {
+  border-radius: 1px;
+  background: var(--dga-color-status-awaiting-review);
+}
+
+.agent-msg__title {
+  font-weight: var(--dga-font-weight-semibold);
+}
+
+.agent-proposal__choices {
+  display: grid;
+  gap: var(--dga-space-2);
+  margin-block: var(--dga-space-2);
+}
+
+.agent-proposal__run {
+  color: var(--dga-color-ink-muted);
+  font-size: var(--dga-font-size-xs);
+}
+
+.agent-proposal__run code {
+  font-family: var(--dga-font-mono);
+  color: var(--dga-color-ink);
+}
+
+.agent-proposal__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dga-space-2);
+}
+
+.agent-proposal__state,
+.agent-run__line {
+  display: flex;
+  align-items: center;
+  gap: var(--dga-space-2);
+}
+
+.agent-dot__pulse {
+  flex: none;
+  inline-size: 0.5rem;
+  block-size: 0.5rem;
+  border-radius: var(--dga-radius-pill);
+  background: var(--dga-color-status-running);
+}
+
+.agent-run__track {
+  display: block;
+  block-size: 4px;
+  margin-block: var(--dga-space-2);
+  overflow: hidden;
+  border-radius: var(--dga-radius-pill);
+  background: var(--dga-color-surface-sunken);
+}
+
+.agent-run__fill {
+  display: block;
+  block-size: 100%;
+  border-radius: inherit;
+  background: var(--dga-color-status-running);
+  transition: inline-size var(--dga-duration-slow) var(--dga-easing-out);
+}
+
+.agent-dot__chips {
+  display: grid;
+  gap: var(--dga-space-1);
+  max-block-size: 9.5rem;
+  overflow-y: auto;
+  padding-block: var(--dga-space-2);
+  padding-inline: var(--dga-space-4);
+  border-block-start: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+}
+
+.agent-dot__chips-label {
+  margin: 0;
+  color: var(--dga-color-ink-muted);
+  font-size: var(--dga-font-size-2xs);
+  font-weight: var(--dga-font-weight-semibold);
+  letter-spacing: var(--dga-letter-spacing-wide);
+  text-transform: uppercase;
+}
+
+.agent-dot__chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dga-space-1);
+  margin: 0 0 var(--dga-space-1);
+  padding: 0;
+  list-style: none;
+}
+
+.agent-chip {
+  padding-block: var(--dga-space-1);
+  padding-inline: var(--dga-space-3);
+  border: var(--dga-border-width-thin) solid var(--dga-color-border);
+  border-radius: var(--dga-radius-pill);
+  background: var(--dga-color-surface);
+  color: var(--dga-color-ink);
+  font: inherit;
+  font-size: var(--dga-font-size-xs);
+  line-height: var(--dga-line-height-tight);
+  cursor: pointer;
+  transition:
+    background-color var(--dga-duration-fast) var(--dga-easing-standard),
+    border-color var(--dga-duration-fast) var(--dga-easing-standard);
+}
+
+.agent-chip:hover {
+  border-color: var(--dga-color-border-strong);
+  background: var(--dga-color-surface-sunken);
+}
+
+/* An action is a proposal until confirmed; the dashed edge says "not done yet". */
+.agent-chip--action {
+  border-style: dashed;
+  border-color: var(--dga-color-border-strong);
+}
+
+.agent-dot__form {
+  display: grid;
+  gap: var(--dga-space-2);
+  padding-block: var(--dga-space-3);
+  padding-inline: var(--dga-space-4);
+  border-block-start: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+}
+
+.agent-dot__modes {
+  display: inline-flex;
+  justify-self: start;
+  gap: 2px;
+  padding: 2px;
+  border: var(--dga-border-width-thin) solid var(--dga-color-border);
+  border-radius: var(--dga-radius-pill);
+  background: var(--dga-color-surface-sunken);
+}
+
+.agent-dot__mode {
+  padding-block: var(--dga-space-1);
+  padding-inline: var(--dga-space-3);
+  border: 0;
+  border-radius: var(--dga-radius-pill);
+  background: transparent;
+  color: var(--dga-color-ink-muted);
+  font: inherit;
+  font-size: var(--dga-font-size-xs);
+  font-weight: var(--dga-font-weight-semibold);
+  cursor: pointer;
+}
+
+.agent-dot__mode[aria-pressed="true"] {
+  background: var(--dga-color-primary);
+  color: var(--dga-color-on-primary);
+}
+
+.agent-dot__compose {
+  display: flex;
+  align-items: end;
+  gap: var(--dga-space-2);
+}
+
+.agent-dot__input {
+  flex: 1;
+  min-block-size: 2.75rem;
+  max-block-size: 8rem;
+  resize: none;
+}
+
+.agent-dot__send {
+  flex: none;
+  inline-size: 2.75rem;
+  min-block-size: 2.75rem;
+  padding: 0;
+  border-radius: var(--dga-radius-pill);
+}
+
+/* An arrow points the way the line is read. */
+[dir="rtl"] .agent-dot__send-icon {
+  transform: scaleX(-1);
+}
+
+.agent-dot__note {
+  margin: 0;
+  color: var(--dga-color-ink-muted);
+  font-size: var(--dga-font-size-2xs);
+  line-height: var(--dga-line-height-normal);
+}
+
+@media (max-width: 40rem) {
+  .agent-dot {
+    inset-block-end: var(--dga-space-4);
+    inset-inline-end: var(--dga-space-4);
+  }
+
+  .agent-dot__panel {
+    inline-size: calc(100vw - 2 * var(--dga-space-4));
+    block-size: calc(100vh - 6.5rem);
+  }
+}
+
+/* --- export themes (components/review/ExportThemePicker) ------------------ */
+
+.theme-picker {
+  min-inline-size: 0;
+  margin: 0 0 var(--dga-space-3);
+  padding: 0;
+  border: 0;
+}
+
+.theme-picker__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr));
+  gap: var(--dga-space-2);
+}
+
+.theme-picker--compact .theme-picker__grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.theme-card {
+  position: relative;
+  display: grid;
+  align-content: start;
+  gap: var(--dga-space-1);
+  padding: var(--dga-space-2);
+  border: var(--dga-border-width-thin) solid var(--dga-color-border);
+  border-radius: var(--dga-radius-lg);
+  background: var(--dga-color-surface);
+  cursor: pointer;
+  transition:
+    border-color var(--dga-duration-fast) var(--dga-easing-standard),
+    box-shadow var(--dga-duration-fast) var(--dga-easing-standard);
+}
+
+.theme-card:hover {
+  border-color: var(--dga-color-border-strong);
+}
+
+/* The chosen card: the active-item blue, plus a check mark so the choice is not colour alone. */
+.theme-card[data-checked="true"] {
+  border-color: var(--dga-color-accent);
+  box-shadow: 0 0 0 1px var(--dga-color-accent);
+}
+
+.theme-card[data-checked="true"]::after {
+  content: "\2713";
+  position: absolute;
+  inset-block-start: var(--dga-space-1);
+  inset-inline-end: var(--dga-space-1);
+  display: inline-grid;
+  place-items: center;
+  inline-size: 1.1rem;
+  block-size: 1.1rem;
+  border-radius: var(--dga-radius-pill);
+  background: var(--dga-color-accent);
+  color: var(--dga-color-ink-on-accent);
+  font-size: var(--dga-font-size-2xs);
+  font-weight: var(--dga-font-weight-bold);
+}
+
+/* The radio stays in the accessibility tree and takes focus; the card shows that focus. */
+.theme-card__input {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.theme-card:has(.theme-card__input:focus-visible) {
+  outline: var(--dga-focus-ring-width) solid var(--dga-color-focus);
+  outline-offset: var(--dga-focus-ring-offset);
+}
+
+.theme-card__name {
+  font-size: var(--dga-font-size-sm);
+  font-weight: var(--dga-font-weight-semibold);
+}
+
+.theme-card__description {
+  color: var(--dga-color-ink-muted);
+  font-size: var(--dga-font-size-xs);
+  line-height: var(--dga-line-height-normal);
+}
+
+/* A drawing of the page, not a rendering of the document: paper, a title bar, three lines. */
+.theme-swatch {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  block-size: 4.25rem;
+  padding: 7px 9px;
+  overflow: hidden;
+  border: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+  border-radius: var(--dga-radius-sm);
+  background: var(--dga-color-paper);
+}
+
+.theme-swatch__band {
+  display: none;
+}
+
+.theme-swatch__title {
+  display: block;
+  inline-size: 62%;
+  block-size: 6px;
+  margin-block-end: 2px;
+  border-radius: 1px;
+  background: var(--dga-color-paper-ink);
+}
+
+.theme-swatch__line {
+  display: block;
+  inline-size: 100%;
+  block-size: 3px;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--dga-color-paper-muted) 45%, var(--dga-color-paper));
+}
+
+.theme-swatch__line--short {
+  inline-size: 58%;
+}
+
+/* Classique: centred title over a hairline rule. */
+.theme-swatch--classique .theme-swatch__title {
+  align-self: center;
+  inline-size: 54%;
+  box-shadow: 0 4px 0 -3px var(--dga-color-paper-ink);
+  margin-block-end: 5px;
+}
+
+/* Moderne: a coloured header band and sections ruled at their start edge. */
+.theme-swatch--moderne .theme-swatch__band {
+  display: block;
+  block-size: 14px;
+  margin: -2px -3px 1px;
+  border-radius: 3px;
+  background: var(--dga-color-status-completed);
+}
+
+.theme-swatch--moderne .theme-swatch__title {
+  display: none;
+}
+
+.theme-swatch--moderne .theme-swatch__line {
+  border-inline-start: 2px solid var(--dga-color-status-completed);
+}
+
+/* Rapport: a full-bleed cover block with the title set in it. */
+.theme-swatch--rapport .theme-swatch__band {
+  display: block;
+  position: absolute;
+  inset: 0 0 45% 0;
+  background: var(--dga-color-paper-ink);
+}
+
+.theme-swatch--rapport .theme-swatch__title {
+  position: relative;
+  margin-block-start: 10px;
+  margin-block-end: 18px;
+  inline-size: 50%;
+  background: var(--dga-color-paper);
+}
+
+/* Original: the document's own page, a cited line under the highlighter, and the report
+   appended as a second sheet behind the corner. */
+.theme-swatch--original .theme-swatch__line:nth-of-type(4) {
+  block-size: 5px;
+  background: var(--dga-color-mark);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dga-color-mark-ink) 25%, transparent);
+}
+
+.theme-swatch--original::after {
+  content: "";
+  position: absolute;
+  inset-block-end: -6px;
+  inset-inline-end: -6px;
+  inline-size: 38%;
+  block-size: 46%;
+  border: var(--dga-border-width-thin) solid var(--dga-color-border);
+  border-radius: 2px;
+  background:
+    linear-gradient(var(--dga-color-paper-muted), var(--dga-color-paper-muted)) 5px 6px / 55% 2px no-repeat,
+    linear-gradient(var(--dga-color-paper-muted), var(--dga-color-paper-muted)) 5px 11px / 40% 2px no-repeat,
+    var(--dga-color-paper);
+}
+
+@media print {
+  .agent-dot {
+    display: none !important;
+  }
+}

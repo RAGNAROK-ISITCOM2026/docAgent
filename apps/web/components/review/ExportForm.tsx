@@ -2,28 +2,60 @@
 
 import { useState } from "react";
 import { ExportArtifact } from "@/components/review/ExportArtifact";
+import { ExportThemePicker } from "@/components/review/ExportThemePicker";
 import { useWriteKey } from "@/hooks/use-write-key";
 import { translator } from "@/lib/i18n/client";
-import { directionOf, type Locale } from "@/lib/i18n/config";
-import { EXPORT_FORMAT_VALUES } from "@/lib/contracts";
+import type { Locale } from "@/lib/i18n/config";
+import {
+  DEFAULT_EXPORT_THEME,
+  EXPORT_FORMAT_VALUES,
+  type ExportRequest,
+  type ExportTheme,
+} from "@/lib/contracts";
 
-type ExportFormat = (typeof EXPORT_FORMAT_VALUES)[number];
+export type ExportFormat = (typeof EXPORT_FORMAT_VALUES)[number];
 
 /**
- * The formats this reader can actually get. PDF is offered but disabled for a right-to-left
- * locale: the worker's PDF engine refuses RTL text on purpose (`renderer_for` in
- * `services/worker-agent/export/jobs.py`) rather than emit reversed, unshaped Arabic, so a PDF
- * request in Arabic could only ever fail. DOCX carries Arabic properly and is the default there.
+ * The formats this reader can get. Every format is offered in every locale: since ADR 0022 the
+ * worker renders PDF with WeasyPrint and embedded fonts, so Arabic PDF is shaped and RTL instead
+ * of refused. `disabled` stays in the shape so a future refusal has a place to land.
  */
 export function exportFormatsFor(
-  locale: Locale,
+  _locale: Locale,
 ): readonly { value: ExportFormat; disabled: boolean }[] {
-  const rtl = directionOf(locale) === "rtl";
-  return EXPORT_FORMAT_VALUES.map((value) => ({ value, disabled: rtl && value === "pdf" }));
+  return EXPORT_FORMAT_VALUES.map((value) => ({ value, disabled: false }));
 }
 
-export function defaultExportFormat(locale: Locale): ExportFormat {
-  return directionOf(locale) === "rtl" ? "docx" : "pdf";
+export function defaultExportFormat(_locale: Locale): ExportFormat {
+  return "pdf";
+}
+
+/**
+ * The body `POST /api/exports` receives — the one place it is built, so the review form and the
+ * floating assistant cannot drift apart.
+ *
+ * `theme` travels only with `pdf`. The contract says the worker ignores it elsewhere; leaving it
+ * off keeps a Word export's request identical whatever the (hidden) picker last held, which is
+ * what makes a retry of that export the same write. `include_citations` is always `true`: an
+ * export without provenance is not a DocAgent export, and the BFF refuses `false`.
+ */
+export function exportRequestBody(input: {
+  runId: string;
+  format: ExportFormat;
+  theme: ExportTheme;
+  locale: Locale;
+  idempotencyKey: string;
+}): ExportRequest & { readonly idempotency_key: string } {
+  return {
+    run_id: input.runId,
+    format: input.format,
+    include_citations: true,
+    // The locale the reader is actually reading in; there is no separate control for it.
+    locale: input.locale,
+    ...(input.format === "pdf" ? { theme: input.theme } : {}),
+    // Stable across every attempt at this one export, so a double submit renders once.
+    idempotency_key: input.idempotencyKey,
+  };
 }
 
 /**
@@ -78,6 +110,7 @@ export function ExportForm({
   const t = translator(locale);
   const formats = exportFormatsFor(locale);
   const [format, setFormat] = useState<ExportFormat>(defaultExportFormat(locale));
+  const [theme, setTheme] = useState<ExportTheme>(DEFAULT_EXPORT_THEME);
   const [phase, setPhase] = useState<Phase>(
     initialExportId ? { kind: "queued", exportId: initialExportId } : { kind: "idle" },
   );
@@ -105,15 +138,9 @@ export function ExportForm({
     const response = await fetch("/api/exports", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        run_id: runId,
-        format,
-        include_citations: true,
-        // The locale the reader is actually reading in; there is no separate control for it.
-        locale,
-        // Stable across every attempt at this one export, so a double submit renders once.
-        idempotency_key: writeKey(),
-      }),
+      body: JSON.stringify(
+        exportRequestBody({ runId, format, theme, locale, idempotencyKey: writeKey() }),
+      ),
     });
 
     if (!response.ok) {
@@ -170,9 +197,12 @@ export function ExportForm({
         <p id="export-format-help" className="dga-help">
           {/* Citations are always included; the PDF note only where PDF is unavailable. */}
           {t("review.export.citationsHelp")}
-          {formats.some((entry) => entry.disabled) ? ` ${t("review.export.pdfRtl")}` : null}
         </p>
       </div>
+
+      {/* A look only PDF has. Hidden, not disabled, for the other formats: a disabled picker
+          beside a Word export would read as a setting that silently does nothing. */}
+      {format === "pdf" ? <ExportThemePicker value={theme} onChange={setTheme} t={t} /> : null}
 
       <button className="dga-button" type="submit" disabled={phase.kind === "sending"}>
         {phase.kind === "sending" ? t("review.export.sending") : t("review.export.submit")}

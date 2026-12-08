@@ -121,10 +121,11 @@ app/loading.tsx                             # designed, announced, layout-stable
 components/  ui.ts (barrel over ds/) · UiI18n · DocumentText · LocaleSwitch
              AppNav (aria-current) · BrandMark (inline logomark) · Panels (EmptyPanel,
              ErrorPanel) · workspace/ runs/ review/ admin/ privacy/ reader/ landing/
+             assistant/ (floating agent dot) · review/ExportThemePicker
 lib/  bff/{client,server,route,headers,errors} · session · env · net/cidr
       agui · sanitize · format · i18n/{config,client,index} · contracts · server-only
 hooks/  use-run-stream · use-citation-target · use-reduced-motion · use-write-key
-messages/en.json  fr.json  ar.json           # 538 keys, identical key sets
+messages/en.json  fr.json  ar.json           # 961 keys, identical key sets
 middleware.ts  next.config.ts  tests/
 types/  css.d.ts · bun-test.d.ts             # ambient declarations only, no runtime value
 ```
@@ -204,6 +205,66 @@ When a document is opened with `?run=`, the reader listens for that run's termin
 refreshes its server-rendered report so completed findings appear without a manual reload. If a
 job submission cannot reach the BFF, the action shows the translated error and unlocks for retry;
 the same idempotency key is retained so retrying cannot enqueue duplicate work.
+
+### The floating assistant (agent dot)
+
+`components/assistant/AgentDot.tsx` is mounted once by `app/(app)/layout.tsx`, so every
+authenticated page carries a round button at the end corner (`inset-inline-end`: bottom-right in
+French and English, bottom-left in Arabic, with no direction-specific rule). It opens a non-modal
+dialog: focus moves to the input on open, Escape closes it from anywhere inside, closing returns
+focus to the button, and every control is a native button, select or radio. The panel is hidden in
+print and its motion collapses under `prefers-reduced-motion` like every other entrance.
+
+It does three things and calls no model and no new endpoint:
+
+1. **Platform help, answered on the client.** `helpTopics.ts` holds seven topic ids (upload and
+   quarantine, asking a question, why answers wait for review, the editor, export and PDF themes,
+   the Privacy Center, what Admin configures). Each is `agentDot.topic.<id>.{title,answer,keywords}`
+   in all three catalogues. Typed text is normalised (case, accents, harakat, alef variants) and
+   scored against the interface locale's keywords, then the other locales'; Latin keywords match a
+   word start, Arabic keywords match inside a word because the article and conjunctions attach to
+   it. No match offers the topic chips and, on a document page, "ask the agents about this document".
+   The unanswered entry records the document page it was typed on, and the button exists only
+   while that same document is open (`canAskFromEntry`); the request uses the entry's document,
+   never the current page's, so text typed on document A cannot be sent as a question about B.
+   These replies are labelled **Guide**.
+2. **Document questions.** On `/workspace/{documentId}` (and only if `can.run`), the user can
+   switch to "This document" or use the fallback button. The question is sent to `POST /api/jobs`
+   exactly as the Composer sends it: `questionJobBody` uses the Composer's `composeSubject` and
+   `MAX_SUBJECT`, takes the typed text, the document id and the key and nothing else, and no scope
+   marker is added. The run is then followed with `useRunStream`; `awaiting_review` links to
+   `/review/{run_id}`, `completed` links to the document with `?run=`. Run messages are labelled
+   **AI analysis — requires human review**.
+3. **Guided actions, behind a confirm click.** Start an analysis of the open document, open the
+   review of its newest run, export a run (format plus PDF theme), or navigate to Workspace,
+   Review, Privacy and (for `can.admin`) Admin. A chip only *proposes*; `confirmProposal` in
+   `guidedActions.ts` is the only function that hands an action out to run, once, for a pending
+   (or failed, on an explicit retry click) proposal. An export's run is resolved *before* its
+   card is shown — the run page's own run; on a document page, the document's job list (its
+   `?run=` only if that list confirms it is an agent run of this document, otherwise the newest);
+   else the run last started in the chat — the card shows the short run id, and the confirm
+   exports exactly that run. The only routes it calls are `POST /api/jobs`,
+   `GET /api/jobs?document_id=` (a read: when an export card is prepared, and after the confirm of
+   "open the review") and `POST /api/exports` — the action vocabulary cannot express approving or rejecting a review, an
+   admin write, or a provider change. A refusal (a 403 included) shows the BFF's `message_key`
+   translated; upstream text never reaches the screen.
+
+Chat history is React state only: nothing is stored, logged or sent, except the text of a document
+question the user explicitly asked to send, as `JobRequest.subject`. Each conversation entry is one
+logical write for `useWriteKey`: a retry of the same entry keeps its idempotency key, a new entry
+rotates it.
+
+### PDF themes in the export form
+
+`ExportRequest.theme` (api-v1.yaml `ExportTheme`: `classique`, `moderne`, `rapport`, `original`,
+default `classique`) is picked in `components/review/ExportThemePicker.tsx`: four radio cards in a
+fieldset, each with a drawn page preview (tokens only, never document content), a name and one
+line. It is shown only while the format is PDF — the review rail's `ExportForm` and the
+assistant's export proposal both use it. `exportRequestBody` in `ExportForm.tsx` is the one place
+the body is built, and it adds `theme` only for `pdf`. The BFF route forwards `theme` only with
+`pdf`, and refuses a value outside the enum with 400 before any upstream call, rather than
+silently rendering a look the reader did not choose. PDF is offered in every locale, Arabic
+included: the worker renders RTL PDF with embedded fonts since ADR 0022.
 
 ### Signed in or not
 
@@ -338,7 +399,7 @@ of it. A uuid-shaped check used to sit in eleven places and refused every id the
 | `GET /api/runs/{id}/events?last_sequence=N` | `GET /runs/{run_id}/events?last_sequence=N` (SSE pass-through) |
 | `POST /api/runs/{id}/review` | `POST /runs/{run_id}/review` |
 | `GET /api/reports/{id}` | `GET /reports/{run_id}` |
-| `POST /api/exports` | `POST /exports` — called from `components/review/ExportForm`; refuses `include_citations: false` (400) before any upstream call. The form writes the job id into `?export=` and `ExportArtifact` polls the manifest with back-off while it answers a retryable 409 |
+| `POST /api/exports` | `POST /exports` — called from `components/review/ExportForm` and the floating assistant; refuses `include_citations: false` (400) before any upstream call; forwards `theme` only with `format: pdf` and refuses a theme outside `ExportTheme` (400). The form writes the job id into `?export=` and `ExportArtifact` polls the manifest with back-off while it answers a retryable 409 |
 | `GET`/`POST` `/api/privacy/rights-requests` | `GET`/`POST` `/privacy/rights-requests` |
 | `GET /api/privacy/rights-requests/{id}` | `GET /privacy/rights-requests/{request_id}` |
 | `GET /api/admin/models` | `GET /admin/models` |
@@ -729,6 +790,20 @@ are blocked on a contract, not on effort.
 
 Toolchain: `node` v26.13, `bun` 1.4.2, `tsc` 7.0.2 at `node_modules/.bin/tsc`, workspace
 dependencies installed. Nothing was installed for this app's work.
+
+**Executed** (2026-12-08, floating assistant and PDF theme picker)
+
+- `bun run test` from the repo root — exit 0; `@docagent/web` **485 pass, 0 fail**, 25 files
+  (449 before this change; the 36 new tests are `tests/agent-dot.test.ts`,
+  `tests/export-theme.test.ts` and one drift case for `EXPORT_THEME_VALUES`).
+- `bash scripts/lint.sh --js-only` — exit 0, no ESLint warnings or errors.
+- `bash scripts/typecheck.sh --ts-only` — exit 0, no type error for `apps/web/tsconfig.json`.
+- `bun x next build` in `apps/web` — exit 0.
+- `scripts/lint.sh --package apps/web` and `scripts/typecheck.sh --package apps/web` exit 2 with
+  "no services/apps/web/pyproject.toml": `--package` names a Python package under `services/`, so
+  it cannot select this app. That was already the case before this change.
+- Not verified: the assistant and the theme cards have not been looked at in a browser against a
+  live API.
 
 **Executed** (2026-12-03 implementation pass; every line below was run and its result read)
 
