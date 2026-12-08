@@ -514,7 +514,12 @@ jobs:
             # A failing scan fails the build: an unscanned image is not shippable.
             # --ignorefile: each entry is a dated exception (infra/docker/scan/exceptions/); the
             # YAML form is not auto-loaded, and an expired entry stops suppressing.
+            # --db-repository: the same official database, GitHub's copy first. On 2026-12-08
+            # mirror.gcr.io answered this VPS with 403, and trivy falls back to the next
+            # repository only on 429/5xx, so the default order failed the build outright.
             trivy image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed \
+              --db-repository ghcr.io/aquasecurity/trivy-db:2 \
+              --db-repository mirror.gcr.io/aquasec/trivy-db:2 \
               --ignorefile .trivyignore.yaml "$candidate"
 
             # Promotion. :${SHA} is the ONLY tag produced: it is what compose resolves and it is
