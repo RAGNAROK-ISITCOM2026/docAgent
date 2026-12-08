@@ -2102,7 +2102,7 @@ _DELETE_REQUESTED_EXPORT: Final = """
 _EXPORT_COLUMNS: Final = """
            tenant_id::text AS tenant_id, export_id, run_id, format, locale, correlation_id,
            requested_by, requested_roles, acl_version, corpus_id, state, failure_code, attempt,
-           lease_expires_at, media_type, byte_size, content_hash, expires_at
+           lease_holder, lease_expires_at, media_type, byte_size, content_hash, expires_at
 """
 
 _GET_EXPORT_ROW: Final = f"""

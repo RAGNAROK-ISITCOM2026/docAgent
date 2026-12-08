@@ -6,6 +6,7 @@
 | `GET   /internal/v1/exports/{export_id}/result`   | `ExportResultPort.fetch` + `ExportAclPort.permissions` |
 | `PUT   /internal/v1/exports/{export_id}/artifact` | `ArtifactSinkPort.put` |
 | `PATCH /internal/v1/exports/{export_id}`          | `ExportLedgerPort.finish` |
+| `GET   /internal/v1/exports/{export_id}/source`   | `ExportSourcePort.fetch` — in `internal_export_source.py` |
 
 Same trust checks as the rest of the internal surface (`internal_v1._principal`, `_tenant_of`,
 `_scoped`), against a separate allowlist (`API_INTERNAL_EXPORT_SERVICE_IDS`): the export worker

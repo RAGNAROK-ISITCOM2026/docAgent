@@ -6,6 +6,7 @@
 | `ExportResultPort.fetch` + `ExportAclPort.permissions` | `GET /exports/{export_id}/result` |
 | `ArtifactSinkPort.put`    | `PUT   /exports/{export_id}/artifact` |
 | `ExportLedgerPort.finish` | `PATCH /exports/{export_id}` |
+| `ExportSourcePort.fetch`  | `GET   /exports/{export_id}/source` (theme `original` only) |
 
 The worker holds no database grant and no object-store credential: the API owns
 `export_artifacts` and is the only writer. The result and the per-document permissions arrive in
@@ -16,12 +17,19 @@ report from the one rendered.
 `ExportResultUnavailable` / `ExportSinkUnavailable`, which the worker requeues. A 409 on the
 result means the run's approval is gone: a verdict, refused as `ExportForbiddenError` (never
 retried). A 409 on the artefact means different bytes are already stored: refused rather than
-overwritten. Nothing from a response body reaches a log or an exception message.
+overwritten. On the source, a 404 means the requester may no longer read the document (a verdict,
+`ExportForbiddenError`). A 409 is decided by its `reason_code`: a `source_*` reason (not a PDF,
+Sensitive, not readable, too large, ambiguous) is `RendererUnavailableError` naming `classique`;
+`review_required` is `ExportForbiddenError`; `export_not_leased` means this worker's lease is gone,
+which is transient (requeue; the next claim answers "leased" or "settled"); any other 409 is
+refused as a contract breach rather than guessed at.
+Nothing from a response body reaches a log or an exception message.
 """
 
 from __future__ import annotations
 
 import base64
+import hashlib
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -42,13 +50,17 @@ from docagent_shared.subject import SubjectDomain, SubjectIntent
 from orchestrator.adapters.internal_api import InternalApiClient
 from orchestrator.errors import RunContractError, RunInputUnavailable
 
-from .errors import ExportForbiddenError
+from .errors import ExportForbiddenError, RendererUnavailableError
 from .jobs import ExportJobError, ExportResult, ExportResultUnavailable, ExportSinkUnavailable
 from .manifest import ExportManifest, ReviewRecord, ValidationRecord
-from .model import ExportPermission
-from .renderers import RenderedArtifact
+from .model import DEFAULT_THEME, ExportPermission, ExportTheme
+from .renderers import RenderedArtifact, SourceDocument
 
 _CONFLICT = 409
+_NOT_FOUND = 404
+# Mirrors `api/app/internal_export_source.py:MAX_SOURCE_OCTETS`. Checked again here on the bytes
+# that arrived: the API's cap is the API's claim, and this container has a 320m limit.
+MAX_SOURCE_OCTETS = 6 * 1024 * 1024
 
 
 def _status_of(error: DocAgentError) -> int | None:
@@ -225,6 +237,77 @@ class InternalArtifactSink:
             raise ExportJobError("internal api rejected the artefact", **exc.details) from None
 
 
+class InternalExportSourceDocument:
+    """`ExportSourcePort`: the run's original PDF, read by the API as the requester.
+
+    Integrity is re-checked here: the API names the sha256 of the bytes it read (the version's
+    stored content hash), and bytes that do not match it are refused rather than rendered.
+    """
+
+    def __init__(self, client: InternalApiClient) -> None:
+        self._client = client
+
+    def fetch(self, *, export_id: str, run_id: RunId, tenant_id: TenantId) -> SourceDocument:
+        try:
+            response = self._client.request(
+                "GET", f"/exports/{export_id}/source", run_id=run_id, tenant_id=tenant_id
+            )
+        except RunInputUnavailable as exc:
+            raise _source_refusal(exc, run_id=run_id) from None
+        except RunContractError as exc:
+            raise ExportJobError(
+                "internal api rejected the source request", **exc.details
+            ) from None
+        return _source_from(response)
+
+
+def _source_refusal(exc: RunInputUnavailable, *, run_id: RunId) -> DocAgentError:
+    """Classify a refused source read. Only codes cross: never a body, never a filename."""
+    status = _status_of(exc)
+    if status == _NOT_FOUND:
+        return ExportForbiddenError(
+            "the source document is not readable for the requester", stage="source", run_id=run_id
+        )
+    if status != _CONFLICT:
+        return ExportResultUnavailable("export source unavailable", **exc.details)
+    reason = str(exc.details.get("reason_code") or "")
+    if reason.startswith("source_"):
+        return RendererUnavailableError(
+            "the source document cannot carry the original theme",
+            theme=ExportTheme.ORIGINAL.value,
+            reason=reason,
+            available_alternative=DEFAULT_THEME.value,
+        )
+    if reason == "review_required":
+        return ExportForbiddenError(
+            "the run's approval no longer stands", stage="source", run_id=run_id
+        )
+    if reason == "export_not_leased":
+        return ExportResultUnavailable("export lease not held for the source read", status=status)
+    return ExportJobError("export source refused without a known reason", location="source")
+
+
+def _source_from(response: Any) -> SourceDocument:
+    content = bytes(response.content)
+    if len(content) > MAX_SOURCE_OCTETS:
+        raise RendererUnavailableError(
+            "the source document exceeds the export cap",
+            theme=ExportTheme.ORIGINAL.value,
+            reason="source_too_large",
+            available_alternative=DEFAULT_THEME.value,
+        )
+    headers = response.headers
+    document_id = str(headers.get("x-document-id") or "")
+    version_id = str(headers.get("x-version-id") or "")
+    declared = str(headers.get("x-content-sha256") or "")
+    if not document_id or not version_id or not declared:
+        raise ExportJobError("export source answered without its identifiers", location="headers")
+    if declared != "sha256:" + hashlib.sha256(content).hexdigest():
+        # Transient by classification: a truncated transfer looks exactly like this.
+        raise ExportResultUnavailable("export source failed its integrity check")
+    return SourceDocument(document_id=document_id, version_id=version_id, content=content)
+
+
 class InternalExportLedger:
     """`ExportLedgerPort`: claim and settle on the API's `export_artifacts` row."""
 
@@ -270,8 +353,10 @@ class InternalExportLedger:
 
 
 __all__ = [
+    "MAX_SOURCE_OCTETS",
     "InternalArtifactSink",
     "InternalExportLedger",
     "InternalExportSource",
+    "InternalExportSourceDocument",
     "report_from_api",
 ]

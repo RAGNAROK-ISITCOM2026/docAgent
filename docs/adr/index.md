@@ -35,6 +35,7 @@ measurement, contract or control that would settle it. "Not decided yet" is a re
 | [0011](0011-litellm-deferred.md) | LiteLLM deferred; the internal LLM Adapter stays | **proposed — deferred** | 2026-12-03 | 02A, 04 | — |
 | [0012](0012-deterministic-decision-maker.md) | Deterministic Decision Maker, LLM planning call optional | accepted | 2026-12-03 | 06, 08 | — |
 | [0013](0013-mandatory-human-review.md) | Human review mandatory whenever a result can affect a person | accepted | 2026-12-03 | 06, 08A-H | — |
+| [0022](0022-weasyprint-for-designed-pdf-exports.md) | WeasyPrint renders designed PDF exports (classique, moderne, rapport); pypdf builds the `original` theme | accepted | 2026-12-08 | 06, 07, 11, 12 | — |
 
 ## P2 — RAG
 
@@ -81,6 +82,7 @@ section as something not yet verifiable.
 | [0021](0021-tesseract-supersedes-ocria-nano-1.md) | Supersedes 0003. The licence obligation is **discharged** — Tesseract is Apache-2.0 and poppler-utils GPL-2.0-or-later, both driven as separate CLI processes. The measurement obligation is **inherited and enlarged**: character error, word error, page confidence and needs-review rate are all still `non mesurée`, and Tesseract's Arabic accuracy on scanned diacritic-bearing documents is weaker than its Latin-script accuracy and unmeasured here |
 | [0002](0002-versitygw-over-minio-aistor.md) | The object volume is a single point of failure until a restore has actually been performed and dated |
 | [0020](0020-ocria-nano-1-artefact-provenance.md) | The model is licensed for Research Purposes only; serving real tenants needs a commercial licence or a replacement engine |
+| [0022](0022-weasyprint-for-designed-pdf-exports.md) | `worker-export` memory (320m) and render time are workstation figures, not VPS measurements; the image build with the new font and Pango packages has not been run; the `original` theme notes cited pages rather than highlighting cited blocks |
 
 ## Contradictions in the source, recorded not resolved
 

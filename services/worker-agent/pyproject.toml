@@ -30,6 +30,12 @@ qdrant = ["qdrant-client>=1.11"]
 # Local CPU embeddings (ONNX) for the Qdrant indexer and the query path. Pinned exactly: the
 # model's vectors must stay comparable across rebuilds, and one dimension per collection.
 embeddings = ["fastembed==0.9.1"]
+# Designed PDF exports (ADR 0022): WeasyPrint lays out HTML+CSS with Pango/HarfBuzz, which is what
+# Arabic needs (shaping, bidi, embedded fonts); pypdf stamps citation notes on the source pages
+# for the `original` theme. Pinned exactly; both were at least two weeks old when chosen. The
+# export worker's image installs this extra. Without it a PDF export refuses with
+# `export_renderer_unavailable`; it never falls back to another look.
+pdf = ["weasyprint==70.0", "pypdf==7.1.1"]
 dev = ["pytest>=8.0"]
 
 [project.scripts]
@@ -41,6 +47,12 @@ docagent-export-worker = "export.entrypoint:main"
 # uv strips this group with `uv sync --no-dev`, which is what the runtime image does.
 [dependency-groups]
 dev = ["pytest>=8.0"]
+
+[tool.uv]
+# Transitive releases of the `pdf` extra held back to versions at least two weeks old when the
+# extra was added (2026-12-08): fonttools 4.69.1 and pyphen 0.19.0 were 13 and 8 days old.
+# A constraint, not a dependency: it adds nothing to any install, it only bounds the resolver.
+constraint-dependencies = ["fonttools==4.68.0", "pyphen==0.18.1"]
 
 [tool.uv.sources]
 docagent-shared = { path = "../shared" }

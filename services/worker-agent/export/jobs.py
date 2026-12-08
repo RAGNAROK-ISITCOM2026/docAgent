@@ -49,14 +49,25 @@ from .errors import (
 )
 from .manifest import ExportManifest, ReviewRecord, ValidationRecord, build_manifest
 from .model import (
+    DEFAULT_THEME,
     ExportAclPort,
     ExportDocument,
     ExportFormat,
     ExportLimits,
+    ExportTheme,
     assert_export_allowed,
     build_export_document,
 )
-from .renderers import RenderedArtifact, render_csv, render_docx, render_json, render_pdf
+from .renderers import (
+    ExportProof,
+    RenderedArtifact,
+    SourceDocument,
+    render_csv,
+    render_docx,
+    render_json,
+    render_original_pdf,
+    render_pdf,
+)
 
 CONTRACT_VERSION: Final = "1.0.0"
 # The queue the API's publisher declares and binds: exchange `docagent.agent.v1`, routing key
@@ -215,6 +226,9 @@ class ExportSettings(BaseModel):
     include_citations: bool = True
     locale: str = "en"
     redact_sensitive: bool = False
+    # `queues/export.jobs.json#settings.theme`; absent means classique. A look only: an unknown
+    # value is a contract breach (dead-lettered), never a silent default.
+    theme: ExportTheme = DEFAULT_THEME
 
     @field_validator("locale")
     @classmethod
@@ -234,7 +248,7 @@ class ExportSettings(BaseModel):
         return value
 
     def log_fields(self) -> dict[str, object]:
-        return {"locale": self.locale}
+        return {"locale": self.locale, "theme": self.theme.value}
 
 
 class ExportJob(BaseModel):
@@ -327,7 +341,20 @@ class ExportJob(BaseModel):
             "attempt": self.attempt,
             "review_record_id": self.review_record_id,
             "locale": self.settings.locale,
+            "theme": self.settings.theme.value,
         }
+
+
+def _proof_of(result: ExportResult) -> ExportProof:
+    """The proof the PDF prints: identifiers, the decision and its time, the validation verdict."""
+    return ExportProof(
+        review_record_id=result.review.review_record_id,
+        decision=result.review.decision,
+        decided_at=result.review.decided_at,
+        validation_schema_id=result.validation.schema_id,
+        validation_valid=result.validation.valid,
+        validated_at=result.validation.validated_at,
+    )
 
 
 def _error_locations(exc: Exception) -> list[str]:
@@ -453,31 +480,51 @@ class ExportLedgerPort(Protocol):
     ) -> None: ...
 
 
+@runtime_checkable
+class ExportSourcePort(Protocol):
+    """Reads the run's original upload for the `original` theme, through the API.
+
+    The worker holds no object-store credential, so the API resolves export -> run -> document,
+    checks the requester's ACL before and after the read, and serves only a readable PDF.
+    Raises `ExportResultUnavailable` when transient, `ExportForbiddenError` when the source is not
+    readable for the requester, and `RendererUnavailableError` when it cannot carry the theme.
+    """
+
+    def fetch(self, *, export_id: str, run_id: RunId, tenant_id: TenantId) -> SourceDocument: ...
+
+
 # --------------------------------------------------------------------------- rendering
 
 
-def renderer_for(document: ExportDocument, fmt: ExportFormat) -> RenderedArtifact:
-    """Dispatch to the one renderer for this format. Refuses loudly; never substitutes.
+def renderer_for(
+    document: ExportDocument,
+    fmt: ExportFormat,
+    *,
+    theme: ExportTheme = DEFAULT_THEME,
+    proof: ExportProof | None = None,
+    source: SourceDocument | None = None,
+) -> RenderedArtifact:
+    """Dispatch to the one renderer for this format and theme. Refuses loudly; never substitutes.
 
-    The RTL PDF refusal is checked here as well as inside `render_pdf`, so the consumer names the
-    alternative in its own error instead of surfacing an engine fault.
-    `EmbeddedFontPdfEngine.supports(rtl=True)` is False and its `write()` raises **on purpose**:
-    Arabic needs font embedding, the bidi algorithm and a shaper, none of which the standard
-    library provides. Falling back to the Latin engine would emit a PDF with the Arabic text
-    reversed and unshaped — wrong output that looks like a successful export. DOCX carries the
-    text verbatim and marks the paragraph RTL, so DOCX is the Arabic path today.
+    Arabic and every non-cp1252 script now render: the PDF engine is WeasyPrint (ADR 0022), which
+    shapes, applies bidi and embeds its fonts. What is still refused, each with
+    `RendererUnavailableError` and a stable `reason`: an engine that is not installed, and the
+    `original` theme without a PDF source. Neither falls back to another look, because a document
+    that looks different from the one asked for is a wrong export that reads as a success.
+    `theme` is a PDF concern; DOCX, JSON and CSV ignore it.
     """
-    if fmt is ExportFormat.PDF and document.rtl:
-        raise RendererUnavailableError(
-            "no PDF engine in this deployment supports right-to-left text",
-            locale=document.locale,
-            rtl=True,
-            required_capability="font_embedding_bidi_shaping",
-            available_alternative=ExportFormat.DOCX.value,
-        )
     match fmt:
+        case ExportFormat.PDF if theme is ExportTheme.ORIGINAL:
+            if source is None:
+                raise RendererUnavailableError(
+                    "the original theme needs the source document",
+                    theme=theme.value,
+                    required_capability="source_document",
+                    available_alternative=DEFAULT_THEME.value,
+                )
+            return render_original_pdf(document, source, proof=proof)
         case ExportFormat.PDF:
-            return render_pdf(document)
+            return render_pdf(document, theme=theme, proof=proof)
         case ExportFormat.DOCX:
             return render_docx(document)
         case ExportFormat.JSON:
@@ -529,8 +576,11 @@ class ExportJobWorker:
         limits: ExportLimits | None = None,
         max_attempts: int = 3,
         poll_timeout_seconds: float = DEFAULT_POLL_TIMEOUT_SECONDS,
+        sources: ExportSourcePort | None = None,
     ) -> None:
         self._results = results
+        # Optional: without it the `original` theme refuses, every other export is unaffected.
+        self._sources = sources
         self._acl = acl
         self._sink = sink
         self._ledger = ledger
@@ -590,7 +640,13 @@ class ExportJobWorker:
             include_citations=job.settings.include_citations,
         )
 
-        artifact = renderer_for(document, job.format)
+        artifact = renderer_for(
+            document,
+            job.format,
+            theme=job.settings.theme,
+            proof=_proof_of(result),
+            source=self._source_for(job),
+        )
 
         # Gate 3. No passing validation and no approving review => no manifest => no export.
         manifest = build_manifest(
@@ -628,6 +684,20 @@ class ExportJobWorker:
             **(job.log_fields() | artifact.log_fields() | manifest.log_fields()),
         )
         return manifest
+
+    def _source_for(self, job: ExportJob) -> SourceDocument | None:
+        """The original upload, read only when the `original` PDF theme needs it.
+
+        Called after both ACL gates, so a refused export never causes a source read. The API
+        re-checks the requester's ACL on its side as well; this worker never decides it.
+        """
+        if job.format is not ExportFormat.PDF or job.settings.theme is not ExportTheme.ORIGINAL:
+            return None
+        if self._sources is None:
+            return None  # renderer_for refuses with the alternative named
+        return self._sources.fetch(
+            export_id=job.export_id, run_id=job.run_id, tenant_id=job.tenant_id
+        )
 
     # ------------------------------------------------------------- one delivery
 
@@ -786,6 +856,7 @@ __all__ = [
     "ExportResultUnavailable",
     "ExportSettings",
     "ExportSinkUnavailable",
+    "ExportSourcePort",
     "QueueMessage",
     "renderer_for",
 ]

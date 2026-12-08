@@ -1,4 +1,4 @@
-"""The `export.jobs` consumer: every gate, the Arabic PDF refusal, idempotency, no content logged."""
+"""The `export.jobs` consumer: every gate, PDF themes and Arabic, idempotency, no content logged."""
 
 from __future__ import annotations
 
@@ -26,8 +26,8 @@ from export.jobs import (
     renderer_for,
 )
 from export.manifest import ExportManifest
-from export.model import ExportFormat, build_export_document
-from export.renderers import RenderedArtifact
+from export.model import ExportFormat, ExportTheme, build_export_document
+from export.renderers import RenderedArtifact, SourceDocument
 
 from .factories import (
     TENANT_A,
@@ -147,6 +147,7 @@ def _worker(
     ledger: FakeLedger | None = None,
     logger: FakeLogger | None = None,
     max_attempts: int = 3,
+    sources: Any = None,
 ) -> tuple[ExportJobWorker, FakeSink, FakeLedger, FakeLogger]:
     the_sink = sink or FakeSink()
     the_ledger = ledger or FakeLedger()
@@ -159,8 +160,35 @@ def _worker(
         logger=the_logger,
         clock=FixedClock(),
         max_attempts=max_attempts,
+        sources=sources,
     )
     return worker, the_sink, the_ledger, the_logger
+
+
+class FakeSources:
+    """ExportSourcePort double: a three-page PDF for doc-1 @ ver-1, or the error a test asks for."""
+
+    def __init__(self, content: bytes | None = None, error: Exception | None = None) -> None:
+        self._content = content
+        self._error = error
+        self.calls: list[str] = []
+
+    def fetch(self, *, export_id: str, run_id: RunId, tenant_id: TenantId) -> SourceDocument:
+        self.calls.append(export_id)
+        if self._error is not None:
+            raise self._error
+        if self._content is None:
+            import io
+
+            import pypdf
+
+            writer = pypdf.PdfWriter()
+            for _ in range(3):
+                writer.add_blank_page(width=595, height=842)
+            buffer = io.BytesIO()
+            writer.write(buffer)
+            self._content = buffer.getvalue()
+        return SourceDocument(document_id="doc-1", version_id="ver-1", content=self._content)
 
 
 # ====================================================== 1. the queue contract
@@ -246,6 +274,7 @@ def test_job_log_fields_carry_identifiers_and_codes_only() -> None:
         "attempt",
         "review_record_id",
         "locale",
+        "theme",  # an enum code (classique|moderne|rapport|original), never content
     }
 
 
@@ -385,27 +414,112 @@ def test_every_latin_format_renders(fmt: str) -> None:
     assert outcome.manifest.format is ExportFormat(fmt)
 
 
-def test_arabic_pdf_refuses_explicitly_and_names_docx_as_the_alternative() -> None:
-    """Deliberate: an RTL PDF would be reversed and unshaped. Wrong output is worse than none."""
-    document = build_export_document(
+def _engine_problem() -> str | None:
+    try:
+        import weasyprint  # type: ignore[import-untyped]  # noqa: F401
+    except (ImportError, OSError) as exc:
+        return f"WeasyPrint or its native libraries are unavailable here ({type(exc).__name__})"
+    return None
+
+
+_SKIP_REASON = _engine_problem()
+needs_engine = pytest.mark.skipif(_SKIP_REASON is not None, reason=_SKIP_REASON or "")
+
+
+def _arabic_document() -> Any:
+    return build_export_document(
         _stored_result().report,
         ctx=ctx(roles=frozenset({Role.EDITOR})),
         acl=AllowAllAcl(),
         logger=FakeLogger(),
         locale="ar",
     )
-    with pytest.raises(RendererUnavailableError) as caught:
-        renderer_for(document, ExportFormat.PDF)
-    assert caught.value.details["available_alternative"] == "docx"
-    assert caught.value.details["required_capability"] == "font_embedding_bidi_shaping"
 
 
-def test_an_arabic_pdf_job_dead_letters_rather_than_producing_wrong_bytes() -> None:
+@needs_engine
+def test_arabic_pdf_now_renders_instead_of_refusing() -> None:
+    """It used to refuse ("no PDF engine supports right-to-left text"); WeasyPrint shapes it."""
+    artifact = renderer_for(_arabic_document(), ExportFormat.PDF)
+    assert artifact.content.startswith(b"%PDF-") and artifact.page_count >= 1
+
+
+@needs_engine
+@pytest.mark.parametrize("theme", ["classique", "moderne", "rapport"])
+def test_an_arabic_pdf_job_succeeds_in_every_designed_theme(theme: str) -> None:
     worker, sink, _, _ = _worker()
-    outcome = worker.handle_job(_job(format="pdf", settings={"locale": "ar"}))
+    outcome = worker.handle_job(_job(format="pdf", settings={"locale": "ar", "theme": theme}))
+    assert not outcome.failed, outcome.error_code
+    assert len(sink.writes) == 1
+
+
+def test_an_unknown_theme_is_a_contract_breach_not_a_silent_default() -> None:
+    with pytest.raises(ExportJobError) as caught:
+        _job(format="pdf", settings={"theme": "fancy"})
+    assert any(
+        field.startswith("settings.theme") for field in caught.value.details["invalid_fields"]
+    )
+
+
+def test_an_absent_theme_is_classique_and_is_logged() -> None:
+    job = _job(format="pdf")
+    assert job.settings.theme is ExportTheme.CLASSIQUE
+    assert job.log_fields()["theme"] == "classique"
+
+
+def test_the_original_theme_without_a_source_port_refuses_naming_classique() -> None:
+    worker, sink, _, _ = _worker()
+    outcome = worker.handle_job(_job(format="pdf", settings={"theme": "original"}))
     assert outcome.failed and outcome.error_code == RendererUnavailableError.code
-    assert outcome.requeue is False  # the capability will not appear on a retry
+    assert outcome.requeue is False
     assert sink.writes == []
+
+
+def test_renderer_for_refuses_the_original_theme_without_its_source() -> None:
+    with pytest.raises(RendererUnavailableError) as caught:
+        renderer_for(_arabic_document(), ExportFormat.PDF, theme=ExportTheme.ORIGINAL)
+    assert caught.value.details["available_alternative"] == "classique"
+
+
+@needs_engine
+def test_the_original_theme_reads_the_source_once_and_stores_one_artifact() -> None:
+    sources = FakeSources()
+    worker, sink, _, _ = _worker(sources=sources)
+    outcome = worker.handle_job(_job(format="pdf", settings={"theme": "original"}))
+    assert not outcome.failed, outcome.error_code
+    assert sources.calls == ["job-0001"]
+    assert len(sink.writes) == 1
+    assert outcome.manifest is not None and outcome.manifest.artifacts[0].page_count > 3
+
+
+def test_a_refused_export_never_reads_the_source() -> None:
+    sources = FakeSources()
+    worker, _, _, _ = _worker(sources=sources, acl=SilentAcl())
+    outcome = worker.handle_job(_job(format="pdf", settings={"theme": "original"}))
+    assert outcome.failed
+    assert sources.calls == []
+
+
+def test_a_non_pdf_format_ignores_the_theme_and_reads_no_source() -> None:
+    sources = FakeSources()
+    worker, _, _, _ = _worker(sources=sources)
+    outcome = worker.handle_job(_job(format="docx", settings={"theme": "original"}))
+    assert not outcome.failed, outcome.error_code
+    assert sources.calls == []
+
+
+def test_a_source_that_is_not_a_pdf_dead_letters_naming_classique() -> None:
+    sources = FakeSources(content=b"\x89PNG\r\n\x1a\n")
+    worker, sink, _, _ = _worker(sources=sources)
+    outcome = worker.handle_job(_job(format="pdf", settings={"theme": "original"}))
+    assert outcome.failed and outcome.error_code == RendererUnavailableError.code
+    assert outcome.requeue is False and sink.writes == []
+
+
+def test_a_transient_source_outage_is_requeued() -> None:
+    sources = FakeSources(error=ExportResultUnavailable("export source unavailable"))
+    worker, sink, _, _ = _worker(sources=sources)
+    outcome = worker.handle_job(_job(format="pdf", settings={"theme": "original"}))
+    assert outcome.failed and outcome.requeue is True and sink.writes == []
 
 
 def test_arabic_docx_is_the_supported_path_and_succeeds() -> None:

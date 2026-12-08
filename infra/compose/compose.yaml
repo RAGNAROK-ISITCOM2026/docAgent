@@ -474,8 +474,8 @@ services:
       - /tmp:size=32m,mode=1777,noexec,nosuid,nodev
       # Same as worker-ocr above; this unit runs as 10004.
       - /scratch:size=32m,mode=0770,uid=10004,gid=10004,noexec,nosuid,nodev
-    # 1728m / 0.75 / 256 is the worker-agent UNIT's row in infra/capacity/budget.md; worker-export
-    # below takes 192m / 0.25 / 64 of it, so the two never sum past the row.
+    # 1856m / 0.75 / 256 is the worker-agent UNIT's row in infra/capacity/budget.md; worker-export
+    # below takes 320m / 0.25 / 64 of it, so the two never sum past the row.
     # 576m -> 1536m on 2026-12-08 ("2026-12-08 demo re-budget" in budget.md): the process now loads
     # multilingual-e5-small (470 MB fp32) in onnxruntime. ceil(~1135 MiB x 1.3) from a WORKSTATION
     # measurement (embedder ~1025 MiB peak + ~110 MiB of worker clients); the run-time working set
@@ -533,10 +533,13 @@ services:
     tmpfs:
       - /tmp:size=16m,mode=1777,noexec,nosuid,nodev
       - /scratch:size=16m,mode=0770,uid=10004,gid=10004,noexec,nosuid,nodev
-    # Its share of the worker-agent unit's row (infra/capacity/budget.md), not an addition to it.
-    mem_limit: 192m
-    mem_reservation: 96m
-    memswap_limit: 192m
+    # Its share of the worker-agent unit's row (infra/capacity/budget.md). 192m -> 320m on
+    # 2026-12-08 for the WeasyPrint renderer (ADR 0022): a render at the export body bound peaked
+    # at 189 MiB RSS on a workstation (budget.md section 6); 320m is that x1.3, rounded up to 64m,
+    # plus room for the `original` theme's source PDF (<= 6 MiB). Not yet measured on the VPS.
+    mem_limit: 320m
+    mem_reservation: 128m
+    memswap_limit: 320m
     cpus: 0.25
     cpu_shares: 128 # a batch render never competes with the request path
     pids_limit: 64

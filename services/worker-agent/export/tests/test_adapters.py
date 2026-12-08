@@ -10,6 +10,7 @@ the entrypoint refuses to start, exit 78, on a missing setting or an out-of-budg
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 from collections.abc import Callable
@@ -21,8 +22,14 @@ import pytest
 from docagent_shared.ids import RunId
 
 from export import entrypoint
-from export.adapters import InternalArtifactSink, InternalExportLedger, InternalExportSource
-from export.errors import ExportForbiddenError
+from export.adapters import (
+    MAX_SOURCE_OCTETS,
+    InternalArtifactSink,
+    InternalExportLedger,
+    InternalExportSource,
+    InternalExportSourceDocument,
+)
+from export.errors import ExportForbiddenError, RendererUnavailableError
 from export.jobs import ExportJobError, ExportResultUnavailable, ExportSinkUnavailable
 from export.model import ExportFormat
 from export.renderers import RenderedArtifact
@@ -246,6 +253,106 @@ def test_finish_settles_with_the_failure_code() -> None:
         "failed": True,
         "failure_code": "renderer_unavailable",
     }
+
+
+# --------------------------------------------------------------------------- the source
+
+
+SOURCE_PDF = b"%PDF-1.7\n% stand-in original\n%%EOF\n"
+
+
+def _source_answer(
+    content: bytes = SOURCE_PDF, *, sha: str | None = None, drop: str | None = None
+) -> Handler:
+    headers = {
+        "content-type": "application/pdf",
+        "x-document-id": "doc-1",
+        "x-version-id": "ver-1",
+        "x-content-sha256": sha or "sha256:" + hashlib.sha256(content).hexdigest(),
+    }
+    if drop:
+        headers.pop(drop)
+    seen: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, content=content, headers=headers)
+
+    handle.seen = seen  # type: ignore[attr-defined]
+    return handle
+
+
+def _fetch_source(handler: Handler) -> Any:
+    return InternalExportSourceDocument(_client(handler)).fetch(
+        export_id=EXPORT, run_id=RUN, tenant_id=TENANT_A
+    )
+
+
+def test_the_source_is_read_from_its_route_with_the_tenant_and_verified() -> None:
+    handler = _source_answer()
+
+    source = _fetch_source(handler)
+
+    request = handler.seen[0]  # type: ignore[attr-defined]
+    assert (request.method, request.url.path) == ("GET", f"/internal/v1/exports/{EXPORT}/source")
+    assert request.headers["x-tenant-id"] == str(TENANT_A)
+    assert (source.document_id, source.version_id, source.content) == ("doc-1", "ver-1", SOURCE_PDF)
+
+
+def test_bytes_that_do_not_match_their_digest_are_not_rendered() -> None:
+    with pytest.raises(ExportResultUnavailable):
+        _fetch_source(_source_answer(sha="sha256:" + "0" * 64))
+
+
+def test_a_source_without_its_identifiers_breaks_the_contract() -> None:
+    with pytest.raises(ExportJobError):
+        _fetch_source(_source_answer(drop="x-version-id"))
+
+
+def test_an_oversized_source_is_refused_naming_classique() -> None:
+    with pytest.raises(RendererUnavailableError) as caught:
+        _fetch_source(_source_answer(b"%PDF-" + b"0" * MAX_SOURCE_OCTETS))
+    assert caught.value.details["available_alternative"] == "classique"
+
+
+def _envelope(code: str, reason: str | None = None) -> dict[str, Any]:
+    details: dict[str, Any] = {} if reason is None else {"reason_code": reason}
+    return {"code": code, "message": "refused", "retryable": False, "details": details}
+
+
+@pytest.mark.parametrize(
+    ("status", "payload", "error"),
+    [
+        (404, _envelope("not_found"), ExportForbiddenError),
+        (409, _envelope("conflict", "source_not_pdf"), RendererUnavailableError),
+        (409, _envelope("conflict", "source_sensitive"), RendererUnavailableError),
+        (409, _envelope("review_required"), ExportForbiddenError),
+        (409, _envelope("conflict", "export_not_leased"), ExportResultUnavailable),
+        (409, _envelope("conflict", "Free Text <b>"), ExportJobError),
+        (409, {"not": "an envelope"}, ExportJobError),
+        (503, _envelope("storage_unavailable"), ExportResultUnavailable),
+        (422, _envelope("validation_failed"), ExportJobError),
+    ],
+    ids=[
+        "acl-denied",
+        "not-a-pdf",
+        "sensitive",
+        "review-withdrawn",
+        "lease-lost",
+        "reason-not-a-code",
+        "no-envelope",
+        "outage",
+        "contract",
+    ],
+)
+def test_the_source_status_maps_to_a_verdict_or_a_retry(
+    status: int, payload: dict[str, Any], error: type[Exception]
+) -> None:
+    with pytest.raises(error) as caught:
+        _fetch_source(_answer(status, payload))
+    if error is RendererUnavailableError:
+        assert caught.value.details["available_alternative"] == "classique"  # type: ignore[attr-defined]
+        assert caught.value.details["reason"] == payload["details"]["reason_code"]  # type: ignore[attr-defined]
 
 
 # --------------------------------------------------------------------------- the entrypoint

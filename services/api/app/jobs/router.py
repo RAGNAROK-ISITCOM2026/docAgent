@@ -450,6 +450,7 @@ async def _queue_export(
             "format": body.format.value,
             "locale": locale,
             "include_citations": True,
+            "theme": body.theme.value,
         },
         policy=policy,  # type: ignore[arg-type]
         used=used,

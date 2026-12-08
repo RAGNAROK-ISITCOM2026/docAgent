@@ -121,6 +121,8 @@ def _export(
         settings["locale"] = references["locale"]
     if "include_citations" in references:
         settings["include_citations"] = bool(references["include_citations"])
+    if references.get("theme"):
+        settings["theme"] = str(references["theme"])
     message: dict[str, Any] = {
         "identity": identity,
         # A reference to the validated, reviewed result. An unreviewed result is not exportable,

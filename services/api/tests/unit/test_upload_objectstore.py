@@ -255,3 +255,51 @@ def test_a_missing_bucket_is_created_once() -> None:
     writer, client = _writer([404, 200])
     assert asyncio.run(writer.ensure_bucket("q-bucket")) is True
     assert [call["method"] for call in client.calls] == ["HEAD", "PUT"]
+
+
+# --------------------------------------------------------------- reading an original back
+
+
+class _BodyClient(_FakeClient):
+    """Answers a GET with a fixed body, so the read side's checks run on real bytes."""
+
+    def __init__(self, body: bytes) -> None:
+        super().__init__([200])
+        self._body = body
+
+    async def request(
+        self, method: str, url: str, *, headers: dict[str, str], content: bytes | None
+    ) -> _Response:
+        response = await super().request(method, url, headers=headers, content=content)
+        response.content = self._body
+        return response
+
+
+def _read_original(body: bytes, *, expected: str, max_bytes: int = 1024) -> tuple[bytes, Any]:
+    client = _BodyClient(body)
+    writer = S3QuarantineWriter(_CONFIG, client=client)
+    got = asyncio.run(
+        writer.read_original(
+            "doc-1/v-1", tenant_id=TENANT_A, expected_sha256=expected, max_bytes=max_bytes
+        )
+    )
+    return got, client
+
+
+def test_an_original_is_read_from_the_quarantine_bucket_under_the_tenant_prefix() -> None:
+    body, client = _read_original(PDF, expected="sha256:" + hashlib.sha256(PDF).hexdigest())
+    assert body == PDF
+    assert client.calls[0]["method"] == "GET"
+    assert client.calls[0]["url"].endswith(f"/q-bucket/{TENANT_A}/doc-1/v-1")
+
+
+def test_an_original_that_fails_its_digest_is_refused_not_served() -> None:
+    with pytest.raises(StorageUnavailable):
+        _read_original(PDF, expected="sha256:" + "0" * 64)
+
+
+def test_an_oversized_original_is_a_verdict_not_a_storage_fault() -> None:
+    from app.errors import PayloadTooLarge
+
+    with pytest.raises(PayloadTooLarge):
+        _read_original(PDF, expected="sha256:" + hashlib.sha256(PDF).hexdigest(), max_bytes=4)

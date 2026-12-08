@@ -15,7 +15,8 @@
       "properties": {
         "include_citations": { "type": "boolean", "description": "Default true; an export without provenance is not a DocAgent export." },
         "locale":            { "type": "string", "pattern": "^[a-z]{2}(-[A-Z]{2})?$" },
-        "redact_sensitive":  { "type": "boolean" }
+        "redact_sensitive":  { "type": "boolean" },
+        "theme":             { "type": "string", "enum": ["classique", "moderne", "rapport", "original"], "description": "PDF look; see ExportTheme in openapi/api-v1.yaml. Absent means classique." }
       }
     },
     "review_record_id": { "type": "string", "minLength": 1, "maxLength": 64, "description": "Proof a human approved this result; required when policy imposes review." },

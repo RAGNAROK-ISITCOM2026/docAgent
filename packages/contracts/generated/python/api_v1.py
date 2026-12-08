@@ -683,14 +683,11 @@ class Format(StrEnum):
     csv = "csv"
 
 
-class ExportRequest(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    run_id: ResourceId
-    format: Format
-    include_citations: bool | None = True
-    locale: constr(pattern=r"^[a-z]{2}(-[A-Z]{2})?$") | None = None
+class ExportTheme(StrEnum):
+    classique = "classique"
+    moderne = "moderne"
+    rapport = "rapport"
+    original = "original"
 
 
 class Kind2(StrEnum):
@@ -992,6 +989,17 @@ class ReportVersion(BaseModel):
     reason_key: CatalogueKey | None = None
     note: ReviewerNote | None = None
     patch_id: constr(max_length=64) | None = None
+
+
+class ExportRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    run_id: ResourceId
+    format: Format
+    include_citations: bool | None = True
+    locale: constr(pattern=r"^[a-z]{2}(-[A-Z]{2})?$") | None = None
+    theme: ExportTheme | None = "classique"
 
 
 class AguiEvent(RootModel[ServerEvent]):

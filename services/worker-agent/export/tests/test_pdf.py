@@ -1,24 +1,28 @@
-"""PDF renderer: real deterministic PDF bytes for Latin script, honest refusal for Arabic."""
+"""Designed PDF themes (ADR 0022): real PDFs, Arabic rendered, document text inert, fail closed.
+
+The engine is WeasyPrint, which needs Pango/HarfBuzz/fontconfig from the host. The rendering tests
+skip — with the reason stated — only when those native libraries are absent; every test of a
+refusal path runs regardless, because a refusal must not depend on the engine being installed.
+"""
 
 from __future__ import annotations
+
+import builtins
+import io
+from datetime import UTC, datetime
+from typing import Any
 
 import pytest
 
 from export.errors import ExportBudgetError, RendererUnavailableError
-from export.model import ExportFormat, ExportLimits
-from export.renderers.pdf import (
-    LINES_PER_PAGE,
-    EmbeddedFontPdfEngine,
-    LatinPdfEngine,
-    PdfEnginePort,
-    layout_lines,
-    paginate,
-    render_pdf,
-)
+from export.model import ExportFormat, ExportLimits, ExportTheme
+from export.renderers import pdf as pdf_module
+from export.renderers.pdf import ExportProof, refusing_url_fetcher, render_pdf
+from export.renderers.pdf_html import build_html, text
+from export.renderers.pdf_labels import body_note, humanise, label, section_title
 from export.tests.factories import (
     ARABIC_TEXT,
     FRENCH_TEXT,
-    INJECTION_TEXT,
     cited_section,
     document,
     prov,
@@ -26,134 +30,249 @@ from export.tests.factories import (
 )
 
 
-class CapturingEngine:
-    """Pure-Python PdfEnginePort fake: records the laid-out pages instead of writing a file."""
-
-    name = "capturing"
-
-    def __init__(self, *, rtl_ok: bool = True) -> None:
-        self.rtl_ok = rtl_ok
-        self.pages: list[list[str]] = []
-
-    def supports(self, *, rtl: bool) -> bool:
-        return self.rtl_ok or not rtl
-
-    def write(self, pages: object) -> bytes:
-        self.pages = [list(page) for page in pages]  # type: ignore[attr-defined]
-        return b"%PDF-fake\n"
+def _engine_problem() -> str | None:
+    try:
+        import weasyprint  # type: ignore[import-untyped]  # noqa: F401
+    except (ImportError, OSError) as exc:
+        return f"WeasyPrint or its native libraries are unavailable here ({type(exc).__name__})"
+    return None
 
 
-def test_both_shipped_engines_satisfy_the_port() -> None:
-    assert isinstance(LatinPdfEngine(), PdfEnginePort)
-    assert isinstance(EmbeddedFontPdfEngine(), PdfEnginePort)
-    assert isinstance(CapturingEngine(), PdfEnginePort)
+_SKIP_REASON = _engine_problem()
+needs_engine = pytest.mark.skipif(_SKIP_REASON is not None, reason=_SKIP_REASON or "")
+
+DESIGNED = ("classique", "moderne", "rapport")
+PROOF = ExportProof(
+    review_record_id="review-run-0001",
+    decision="approve",
+    decided_at=datetime(2026, 3, 1, 12, 0, tzinfo=UTC),
+    validation_schema_id="api-v1#Report",
+    validation_valid=True,
+    validated_at=datetime(2026, 3, 1, 12, 0, tzinfo=UTC),
+)
 
 
-def test_default_engine_writes_a_real_pdf_header_and_trailer() -> None:
-    artifact = render_pdf(document(cited_section("s1", text=FRENCH_TEXT), locale="fr"))
+def _pages_text(payload: bytes) -> tuple[int, str]:
+    import pypdf
+
+    reader = pypdf.PdfReader(io.BytesIO(payload))
+    return len(reader.pages), "\n".join(page.extract_text() for page in reader.pages)
+
+
+def _embedded_font_count(payload: bytes) -> int:
+    """Fonts whose descriptor carries the font program itself (FontFile, FontFile2, FontFile3)."""
+    import pypdf
+
+    count = 0
+    for page in pypdf.PdfReader(io.BytesIO(payload)).pages:
+        resources: Any = page["/Resources"]
+        for reference in resources["/Font"].values():
+            font = reference.get_object()
+            descendants = font.get("/DescendantFonts") or [font]
+            for item in descendants:
+                descriptor = item.get_object().get("/FontDescriptor")
+                if descriptor is not None and any(
+                    key in descriptor.get_object()
+                    for key in ("/FontFile", "/FontFile2", "/FontFile3")
+                ):
+                    count += 1
+    return count
+
+
+def _french_document() -> Any:
+    return document(
+        cited_section("findings", text=FRENCH_TEXT),
+        unsupported_section("open_questions"),
+        locale="fr",
+    )
+
+
+# ------------------------------------------------------------------ every theme renders
+
+
+@needs_engine
+@pytest.mark.parametrize("theme", DESIGNED)
+def test_each_theme_renders_a_readable_pdf_with_titles_citations_and_proof(theme: str) -> None:
+    artifact = render_pdf(_french_document(), theme=theme, proof=PROOF)
+
     assert artifact.format is ExportFormat.PDF
     assert artifact.media_type == "application/pdf"
-    assert artifact.content.startswith(b"%PDF-1.4")
-    assert artifact.content.rstrip().endswith(b"%%EOF")
-    assert b"/Type /Catalog" in artifact.content
-    assert b"startxref" in artifact.content
-    assert artifact.page_count >= 1
+    assert artifact.content.startswith(b"%PDF-")
+    page_count, extracted = _pages_text(artifact.content)
+    assert page_count == artifact.page_count > 0
+    assert "Constats" in extracted  # report.section.findings, translated
+    assert "Questions ouvertes" in extracted
+    assert "Non étayée" in extracted or "NON ÉTAYÉE" in extracted  # unsupported is marked
+    assert "créances" in extracted  # non-ASCII French survives
+    assert "doc-1" in extracted and "ver-1" in extracted and "b-1" in extracted  # the citation
+    assert "review-run-0001" in extracted  # the review proof
+    assert "report.section." not in extracted  # never a raw key
 
 
-def test_xref_offsets_point_at_their_objects() -> None:
-    payload = render_pdf(document(cited_section("s1"))).content
-    start = int(payload.split(b"startxref")[1].split(b"%%EOF")[0].strip())
-    table = payload[start:].split(b"\n")
-    # First entry is the free head; the next one must be object 1.
-    first_offset = int(table[3].split()[0])
-    assert payload[first_offset:].startswith(b"1 0 obj")
+@needs_engine
+def test_the_rapport_theme_has_a_cover_a_contents_page_and_running_page_numbers() -> None:
+    artifact = render_pdf(_french_document(), theme=ExportTheme.RAPPORT, proof=PROOF)
+    page_count, extracted = _pages_text(artifact.content)
+    assert page_count >= 3  # cover, contents, body
+    assert "Sommaire" in extracted
+    assert "run-0001" in extracted and "2026-03-01" in extracted  # run id and review date
+    assert f"/ {page_count}" in extracted  # running footer "n / N"
 
 
-def test_rendering_is_byte_identical_across_runs() -> None:
-    doc = document(cited_section("s1", text=FRENCH_TEXT), unsupported_section("s2"), locale="fr")
-    assert render_pdf(doc).content == render_pdf(doc).content
+@needs_engine
+def test_arabic_renders_right_to_left_with_its_glyphs_embedded() -> None:
+    """The refusal this replaces ("no PDF engine supports right-to-left") is gone on purpose."""
+    doc = document(cited_section("findings", text=ARABIC_TEXT), locale="ar")
+    artifact = render_pdf(doc, theme=ExportTheme.CLASSIQUE, proof=PROOF)
+    _, extracted = _pages_text(artifact.content)
+    assert ARABIC_TEXT in extracted
+    assert "النتائج" in extracted  # the translated section title
+    assert _embedded_font_count(artifact.content) > 0  # not a reader-dependent base-14 font
 
 
-def test_no_creation_date_or_file_id_is_embedded() -> None:
-    payload = render_pdf(document(cited_section("s1"))).content
-    assert b"/CreationDate" not in payload
-    assert b"/ID" not in payload
+@needs_engine
+def test_arabic_inside_a_latin_locale_renders_instead_of_refusing() -> None:
+    """The cp1252 "not representable" refusal is gone too: any script the fonts cover renders."""
+    doc = document(cited_section("findings", text=ARABIC_TEXT), locale="fr")
+    _, extracted = _pages_text(render_pdf(doc).content)
+    assert ARABIC_TEXT in extracted
 
 
-def test_french_accents_survive_the_winansi_encoding() -> None:
-    payload = render_pdf(document(cited_section("s1", text=FRENCH_TEXT), locale="fr")).content
-    assert "créances".encode("cp1252") in payload
+@needs_engine
+def test_rendering_is_byte_identical_and_carries_no_clock() -> None:
+    doc = _french_document()
+    first = render_pdf(doc, theme="moderne", proof=PROOF).content
+    assert first == render_pdf(doc, theme="moderne", proof=PROOF).content
+    assert b"/CreationDate" not in first and b"/ModDate" not in first
 
 
-def test_parentheses_and_backslashes_in_a_passage_are_escaped() -> None:
-    payload = render_pdf(document(cited_section("s1", text=r"a) Tj (b \c"))).content
-    assert rb"a\) Tj \(b \\c" in payload
+# ------------------------------------------------------------------ document text is data
 
 
-def test_an_injection_payload_stays_inside_one_pdf_string() -> None:
-    payload = render_pdf(document(cited_section("s1", text=INJECTION_TEXT))).content
-    assert b"alert(1)" not in payload  # the parentheses are escaped, so the literal differs
-    assert rb"alert\(1\)" in payload
+@needs_engine
+def test_html_in_a_section_body_is_printed_as_text_and_fetches_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fetchers: list[Any] = []
+
+    def recording(weasyprint: Any) -> Any:
+        fetcher = refusing_url_fetcher(weasyprint)
+        fetchers.append(fetcher)
+        return fetcher
+
+    monkeypatch.setattr(pdf_module, "refusing_url_fetcher", recording)
+    payload = "see <img src=http://x/pixel.png> and <link rel=stylesheet href=http://x/a.css>"
+    artifact = render_pdf(document(cited_section("findings", text=payload)))
+
+    assert fetchers and type(fetchers[0]).refused_count == 0
+    _, extracted = _pages_text(artifact.content)
+    assert "<img src=http://x/pixel.png>" in extracted
 
 
-def test_arabic_refuses_explicitly_and_names_the_missing_capability() -> None:
-    doc = document(cited_section("s1", text=ARABIC_TEXT), locale="ar")
-    with pytest.raises(RendererUnavailableError) as excinfo:
-        render_pdf(doc)
-    assert excinfo.value.code == "export_renderer_unavailable"
-    assert excinfo.value.details["required_capability"] == "font_embedding_bidi_shaping"
-    assert excinfo.value.details["available_alternative"] == "docx"
+def test_the_url_fetcher_refuses_every_url() -> None:
+    weasyprint = pytest.importorskip("weasyprint", reason="WeasyPrint is not installed here")
+    fetcher = refusing_url_fetcher(weasyprint)
+    for url in ("http://x/a.png", "https://x/a.css", "file:///etc/passwd", "data:,x"):
+        with pytest.raises(PermissionError):
+            fetcher.fetch(url)
+    assert type(fetcher).refused_count == 4
 
 
-def test_arabic_in_a_latin_locale_still_refuses_rather_than_mangling_the_text() -> None:
-    doc = document(cited_section("s1", text=ARABIC_TEXT), locale="fr")
-    with pytest.raises(RendererUnavailableError) as excinfo:
-        render_pdf(doc)
-    assert excinfo.value.details["encoding"] == "cp1252"
+@needs_engine
+def test_a_template_that_asks_for_a_resource_fails_the_render() -> None:
+    """Fatal, not a skipped image: a render that wanted a URL is not one this worker designed."""
+    import weasyprint
+
+    html = '<html><body><img src="http://x/a.png"></body></html>'
+    with pytest.raises(weasyprint.urls.FatalURLFetchingError):
+        weasyprint.HTML(string=html, url_fetcher=refusing_url_fetcher(weasyprint)).write_pdf()
 
 
-def test_the_unimplemented_engine_says_so_instead_of_producing_a_file() -> None:
-    with pytest.raises(RendererUnavailableError) as excinfo:
-        EmbeddedFontPdfEngine().write([["a line"]])
-    assert excinfo.value.details["engine"] == "embedded_font"
+def test_the_html_escapes_markup_and_drops_control_characters() -> None:
+    assert text('<b x="1">&\x07') == "&lt;b x=&quot;1&quot;&gt;&amp;"
+    html = build_html(
+        document(cited_section("findings", text="<script>alert(1)</script>")),
+        theme=ExportTheme.MODERNE,
+    )
+    assert "<script>" not in html and "&lt;script&gt;" in html
+    assert "url(" not in html and "@import" not in html and "src=" not in html
 
 
-def test_an_injected_engine_receives_laid_out_lines_and_nothing_else() -> None:
-    engine = CapturingEngine()
-    doc = document(cited_section("s1", text=ARABIC_TEXT), locale="ar")
-    artifact = render_pdf(doc, engine=engine)
-    assert artifact.content == b"%PDF-fake\n"
-    flat = " ".join(line for page in engine.pages for line in page)
-    assert ARABIC_TEXT in flat
-    assert "[1]" in flat
+def test_the_html_carries_direction_and_language() -> None:
+    html = build_html(document(cited_section("findings"), locale="ar"), theme=ExportTheme.RAPPORT)
+    assert '<html lang="ar" dir="rtl">' in html
 
 
-def test_an_engine_that_refuses_the_direction_fails_before_layout() -> None:
-    engine = CapturingEngine(rtl_ok=False)
-    with pytest.raises(RendererUnavailableError):
-        render_pdf(document(cited_section("s1"), locale="ar"), engine=engine)
-    assert engine.pages == []
+# ------------------------------------------------------------------ wording
 
 
-def test_every_citation_reaches_the_layout_as_a_resolvable_reference() -> None:
-    doc = document(cited_section("s1", provenances=(prov(page=7, block="b-7"),)))
-    flat = " ".join(layout_lines(doc, limits=ExportLimits()))
-    assert "p.7" in flat and "#b-7" in flat and "doc-1" in flat
+def test_known_title_keys_are_translated_and_unknown_ones_humanised() -> None:
+    assert section_title("report.section.executive_summary", "x", "fr") == "Synthèse"
+    assert section_title("report.section.executive_summary", "x", "ar") == "الملخص التنفيذي"
+    assert section_title("report.section.risks.title", "x", "en-GB") == "Risks"
+    assert section_title("report.section.custom_block", "custom_block", "fr") == "Custom block"
+    assert section_title("report.section.", "", "en") == ""
+    assert humanise("") == ""
+    assert label("report", "de") == "Report"  # no wording for German: English, not a key
 
 
-def test_page_bound_fails_the_export_rather_than_cutting_pages() -> None:
-    with pytest.raises(ExportBudgetError) as excinfo:
-        paginate(["line"] * (LINES_PER_PAGE * 3), limits=ExportLimits(max_pages=2))
-    assert excinfo.value.details["max_pages"] == 2
+def test_marker_lines_become_notes_and_never_print_the_key() -> None:
+    assert body_note("report.section.evidence_truncated", "fr") is not None
+    assert body_note("an ordinary line", "fr") is None
+    doc = document(cited_section("findings"), unsupported_section("open_questions"), locale="en")
+    html = build_html(doc, theme=ExportTheme.CLASSIQUE)
+    assert "report.section." not in html.split("</style>", 1)[1]
+    assert "No evidence was found for this section." in html
 
 
-def test_long_lines_are_wrapped_within_the_declared_width() -> None:
-    doc = document(cited_section("s1", text="word " * 200))
-    lines = layout_lines(doc, limits=ExportLimits(max_line_chars=40))
-    assert lines and max(len(line) for line in lines) <= 40
+# ------------------------------------------------------------------ fail closed
 
 
-def test_byte_bound_fails_the_export() -> None:
-    with pytest.raises(ExportBudgetError) as excinfo:
+def test_an_unknown_theme_is_refused_with_the_default_named() -> None:
+    with pytest.raises(RendererUnavailableError) as caught:
+        render_pdf(document(cited_section("findings")), theme="fancy")
+    assert caught.value.details["available_alternative"] == "classique"
+
+
+def test_the_original_theme_is_not_a_designed_theme() -> None:
+    with pytest.raises(RendererUnavailableError) as caught:
+        render_pdf(document(cited_section("findings")), theme=ExportTheme.ORIGINAL)
+    assert caught.value.details["required_capability"] == "source_document"
+
+
+def test_a_missing_engine_refuses_with_a_stable_reason(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_import = builtins.__import__
+
+    def no_weasyprint(name: str, *args: Any, **kwargs: Any) -> Any:
+        if name == "weasyprint" or name.startswith("weasyprint."):
+            raise OSError("cannot load library 'pango-1.0-0'")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", no_weasyprint)
+    with pytest.raises(RendererUnavailableError) as caught:
+        render_pdf(document(cited_section("findings")))
+    assert caught.value.code == "export_renderer_unavailable"
+    assert caught.value.details["reason"] == "engine_unavailable"
+    assert caught.value.details["error_class"] == "OSError"
+
+
+@needs_engine
+def test_the_page_bound_fails_the_export_rather_than_cutting_pages() -> None:
+    doc = document(*(cited_section(f"s{i}", text="word " * 400) for i in range(6)))
+    with pytest.raises(ExportBudgetError) as caught:
+        render_pdf(doc, limits=ExportLimits(max_pages=1))
+    assert caught.value.details["max_pages"] == 1
+
+
+@needs_engine
+def test_the_byte_bound_fails_the_export() -> None:
+    with pytest.raises(ExportBudgetError) as caught:
         render_pdf(document(cited_section("s1")), limits=ExportLimits(max_bytes=64))
-    assert excinfo.value.details["format"] == "pdf"
+    assert caught.value.details["format"] == "pdf"
+
+
+@needs_engine
+def test_every_citation_reaches_the_pdf_as_a_resolvable_reference() -> None:
+    doc = document(cited_section("s1", provenances=(prov(page=7, block="b-7"),)))
+    _, extracted = _pages_text(render_pdf(doc).content)
+    assert "p.7" in extracted and "#b-7" in extracted and "doc-1" in extracted

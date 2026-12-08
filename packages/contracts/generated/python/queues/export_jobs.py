@@ -19,6 +19,13 @@ class Format(StrEnum):
     csv = "csv"
 
 
+class Theme(StrEnum):
+    classique = "classique"
+    moderne = "moderne"
+    rapport = "rapport"
+    original = "original"
+
+
 class Settings(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -29,6 +36,10 @@ class Settings(BaseModel):
     )
     locale: constr(pattern=r"^[a-z]{2}(-[A-Z]{2})?$") | None = None
     redact_sensitive: bool | None = None
+    theme: Theme | None = Field(
+        None,
+        description="PDF look; see ExportTheme in openapi/api-v1.yaml. Absent means classique.",
+    )
 
 
 class DocagentExportJobMessage(BaseModel):

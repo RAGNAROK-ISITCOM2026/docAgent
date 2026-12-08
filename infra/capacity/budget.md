@@ -26,18 +26,19 @@ cache and the operator's SSH session — not "allocated but unused inside a cont
 | `web` | 768m | 64m | 0.75 | 1024 | 256 | 0 |
 | `api` | 1280m | 128m | 1.5 | **2048** | 512 | 0 |
 | `worker-ocr` | 1536m | 512m | 1.0 | 256 | 256 | 600 |
-| `worker-agent` unit | **1728m** | 96m | **0.75** | — | **256** | — |
+| `worker-agent` unit | **1856m** | 96m | **0.75** | — | **256** | — |
 | ├ `worker-agent` | 1536m | 64m | 0.5 | 512 | 192 | 300 |
-| └ `worker-export` | 192m | 32m | 0.25 | 128 | 64 | 500 |
+| └ `worker-export` | 320m | 32m | 0.25 | 128 | 64 | 500 |
 | `postgres` | 1024m | 80m | 0.75 | 1024 | 256 | 0 |
 | `redis` | 192m | 16m | 0.25 | 512 | 128 | 0 |
 | `rabbitmq` | 384m | 40m | 0.5 | 512 | 256 | 0 |
 | `versitygw` | 256m | 32m | 0.5 | 512 | 128 | 0 |
 | `alloy` | 192m | 80m | 0.25 | 128 | 128 | 800 |
-| **Total** | **7552m** | 1104m | **6.5** | — | — | — |
+| **Total** | **7680m** | 1104m | **6.5** | — | — | — |
 
 ```
-8192m host − 7552m committed = 640m free    →  floor of 1024m VIOLATED by 384m (since 2026-12-08)
+8192m host − 7680m committed = 512m free    →  floor of 1024m VIOLATED by 512m (since 2026-12-08)
+before the worker-export raise (same day): 7552m committed, 640m free, VIOLATED by 384m
 before 2026-12-08: 6592m committed, 1600m free, 576m of headroom over the floor
 ```
 
@@ -59,6 +60,16 @@ build ran. Both halves are allocations, not measurements: benchmark `worker-agen
 full LLM run and `worker-export`'s on the largest allowed report before trusting 576m and 192m.
 The two `mem_limit` values sum to 1728 MiB by arithmetic since 2026-12-08 (768 MiB before);
 re-verify against the merged compose output on the next render.
+
+**`worker-export` 192m -> 320m, 2026-12-08 (ADR 0022).** The PDF renderer is now WeasyPrint
+(Pango/HarfBuzz, embedded fonts) instead of a hand-written PDF writer. A render at the export body
+bound (`ExportLimits.max_body_chars` = 200 000, 58 sections, 406 citations, mixed Latin/Arabic)
+peaked at 189 MiB RSS in the `rapport` theme on a **workstation** (section 6); `ceil(189 x 1.3)` is
+246, rounded up to 64m is 256m, and 320m leaves room for the `original` theme's source PDF, which
+the API caps at 6 MiB. The unit row grows to 1856m and the total to 7680m: this **widens** the floor
+violation above by 128m. Accepted for the hackathon demo VPS on the same measured ~4 GB of real use
+as section 3a; on a production host it needs one of the section 3a levers first. Not measured on
+the VPS.
 
 Transient, not in the total: `migrations` (one-shot, borrows the `api` row: 1280m / 1.0 — it
 completes before `api` starts, so it never coexists with it) and `obs-external-preflight`
@@ -143,6 +154,7 @@ Committed limits (ceilings, not reservations):
 | base + `alloy`, `worker-agent` 1536m | 7552m | 640m | **VIOLATED** by 384m |
 | base + `alloy` + `qdrant`, `worker-agent` 1536m (deployed) | 8320m | −128m | **over-committed** |
 | the same + CI runner (`MemoryMax=512M`) | 8832m | −640m | **over-committed** |
+| deployed set + `worker-export` 192m -> 320m (ADR 0022) | 8448m | −256m | **over-committed** |
 
 Observed: about **4 GB used and 4 GB free** on the VPS with the stack running (maintainer,
 2026-12-08). That figure predates this change: `worker-agent` was crash-looping at the time and
@@ -230,6 +242,7 @@ off-VPS from day one. Every one of those moves is gated on the same privacy chec
 | 2026-12-08 | not recorded | host memory with the stack running, before Qdrant and the embedder | none (idle) | about 4 GB used / 4 GB free | maintainer's report; no raw probe output kept |
 | 2026-12-08 | working tree | e5-small via fastembed 0.9.1, 1 ONNX thread: load + embed 64 chunks of ~256 tokens (batch 16). **Workstation, not the VPS** | synthetic text | ~1.05 GB peak RSS (`/usr/bin/time -v`); ~6 chunks/s uncapped (the VPS caps the unit at 0.5 CPU: expect less, unmeasured); model ~465 MB on disk | team lead's report; no raw output kept |
 | 2026-12-08 | working tree | worker-agent import footprint, `/usr/bin/time -v python -c "import …"`, Python 3.14 venv (image: 3.12). **Workstation** | none | bare 13 MiB; aio-pika+httpx+anthropic 98; qdrant-client 143; fastembed+onnxruntime 95; all together 205 MiB | command output in the session; not kept |
+| 2026-12-08 | working tree | `worker-export` WeasyPrint render at the body bound, `/usr/bin/time -v`, Python 3.12 venv, weasyprint 70.0. **Workstation** | synthetic: 58 sections, 196 040 body chars, 406 citations, fr + ar | peak RSS classique 154 MiB, moderne 157, rapport 185 (189 by `time`), original (20-page source) 169; 77-107 pages, 5-6 s each uncapped | command output in the session; not kept |
 
 No probe or benchmark output has been recorded yet; the row above is a spot reading, not a
 `scripts/vps-capacity-probe` run.

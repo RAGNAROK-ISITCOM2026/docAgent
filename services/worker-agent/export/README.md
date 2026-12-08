@@ -32,7 +32,7 @@ exists.
 Shipped today: the cited in-memory report, the four renderers, the manifest, the `export.jobs`
 consumer that joins them **and its runtime**: `entrypoint.py` (`docagent-export-worker`, the
 `worker-export` compose service) wires the consumer to RabbitMQ (queue `export.render`) and
-`adapters.py` implements its three ports over the API's `/internal/v1/exports` routes. The worker
+`adapters.py` implements its ports over the API's `/internal/v1/exports` routes. The worker
 holds no database grant, no object-store credential and no egress: the API stores the bytes and
 the manifest in `export_artifacts` (migration 0022) and serves the download, re-checking the ACL
 per request. There is no signed link: a download is the BFF calling `GET /api/v1/exports/{id}`.
@@ -60,35 +60,82 @@ export/
     json_export.py         # canonical JSON: sorted keys, no timestamp, byte-identical
     csv_export.py          # RFC 4180, QUOTE_ALL, formula-injection guard
     docx.py                # OOXML written with zipfile + stdlib; fixed ZIP timestamps
-    pdf.py                 # PdfEnginePort + LatinPdfEngine (real PDF 1.4, base-14 Helvetica)
-                           # + EmbeddedFontPdfEngine (unimplemented, raises)
+    pdf.py                 # render_pdf: WeasyPrint, refusing URL fetcher, page/byte bounds,
+                           # engine_unavailable refusal (ADR 0022)
+    pdf_html.py            # ExportDocument -> escaped HTML; ExportProof (review/validation)
+    pdf_css.py             # the classique / moderne / rapport stylesheets, local only
+    pdf_labels.py          # fr/ar/en section titles, status and proof labels, marker notes
+    pdf_original.py        # theme `original`: source pages + per-page notes + classique appendix
   jobs.py                  # the export.jobs consumer: ExportJob, ExportJobWorker, renderer_for,
-                           # ExportResultPort / ArtifactSinkPort / ExportLedgerPort
-  adapters.py              # the three ports over /internal/v1/exports (claim, result, artifact,
-                           # settle); report_from_api rebuilds the shared Report
+                           # ExportResultPort / ArtifactSinkPort / ExportLedgerPort /
+                           # ExportSourcePort
+  adapters.py              # the ports over /internal/v1/exports (claim, result, artifact,
+                           # settle, source); report_from_api rebuilds the shared Report
   entrypoint.py            # docagent-export-worker: startup refusals (exit 78), heartbeat, consume
   tests/
     factories.py           # shared builders and the ACL / clock / logger doubles
     test_report.py         # 30 tests   test_citations.py   # 27 tests
     test_model.py          # 18 tests   test_json_export.py # 12 tests
     test_csv_export.py     # 16 tests   test_docx.py        # 15 tests
-    test_pdf.py            # 17 tests   test_manifest.py    # 21 tests
-    test_jobs.py           # 65 tests -- the consumer: the gates, the consume loop, Arabic
-                           #              PDF, idempotency, the artifact key version, logs,
-                           #              the queue name the API publishes to
-    test_adapters.py       # 17 tests -- the ports over httpx.MockTransport, entrypoint refusals
+    test_pdf.py            # 20 tests   test_manifest.py    # 21 tests
+    test_pdf_original.py   # 15 tests -- the original theme: notes, refusals, hostile uploads
+    test_jobs.py           # 76 tests -- the consumer: the gates, the consume loop, themes and
+                           #              Arabic PDF, idempotency, the artifact key version,
+                           #              logs, the queue name the API publishes to
+    test_adapters.py       # 30 tests -- the ports over httpx.MockTransport, entrypoint refusals
 ```
 
-238 tests, all passing (`.venv/bin/python -m pytest services/worker-agent/export`).
+280 tests, all passing (`.venv/bin/python -m pytest services/worker-agent/export`, with the
+`pdf` extra installed).
 
-**PDF is deliberately split.** This unit declares `pydantic` and `docagent-shared` only — there
-is no reportlab, fpdf or weasyprint available, and installing one is a VPS capacity decision, not
-a renderer's. `LatinPdfEngine` is therefore written by hand and is complete for Latin script
-(French accents included) via the base-14 Helvetica font with WinAnsiEncoding, so nothing is
-embedded and the bytes are deterministic. Arabic needs font embedding, the bidi algorithm and an
-Arabic shaper, none of which the standard library provides: `EmbeddedFontPdfEngine` is the named
-adapter for that and **raises `export_renderer_unavailable`**. DOCX is the shipped Arabic path —
-it is XML, so the text is carried verbatim and `<w:bidi/>`/`<w:rtl/>` let Word lay it out.
+**PDF is WeasyPrint, in four themes** ([ADR 0022](../../../docs/adr/0022-weasyprint-for-designed-pdf-exports.md)).
+The job's `settings.theme` (`queues/export.jobs.json`, absent = `classique`) picks the look:
+
+| theme | look |
+| --- | --- |
+| `classique` | serif, black and grey, generous margins, numbered sections, page `n / N` |
+| `moderne` | sans-serif, one teal accent, section cards, citation chips |
+| `rapport` | cover page (title, run id, review date, locale, review proof), contents with page numbers, cited-source boxes, running header and footer |
+| `original` | the uploaded PDF's own pages, one visible note on each cited page naming its blocks, then the report in `classique` |
+
+Every designed theme prints translated section titles (fr / ar / en; an unknown key falls back to
+the humanised section id, never the raw key), the body, every citation (document, version, page,
+block), unsupported sections marked as such, the marker lines (`report.section.no_evidence`,
+`…partial_evidence`, `…evidence_truncated`) as short notes, the review/validation proof
+(`ExportProof`: review record id, decision, decision time, validation schema and verdict — never
+the reviewer id) and a cited-sources table. Arabic renders right to left with embedded fonts; the
+old "no PDF engine supports right-to-left" and cp1252 "not representable" refusals are gone.
+
+Rules the PDF path keeps:
+
+- **Document text is data.** Every value is HTML-escaped (`pdf_html.text`), the template names no
+  URL, and the WeasyPrint URL fetcher refuses every URL, fatally. WeasyPrint/fontTools log records
+  are discarded so a warning cannot quote a URL into stderr.
+- **Fail closed.** WeasyPrint or its native libraries missing → `export_renderer_unavailable`,
+  `reason=engine_unavailable`. `original` without a PDF source (image upload, encrypted,
+  unreadable, over 6 MiB) → `export_renderer_unavailable` naming `classique`; a citation whose
+  page the source does not have → `citation_unresolved`. Nothing falls back to another look.
+- **Deterministic.** No `/CreationDate`, `/ModDate` or `/ID`; the date printed is the review's.
+- **`original` notes pages, not blocks.** Citations carry no coordinates and the result route
+  does not return the IR's boxes, so a highlight rectangle would be a guess.
+- The source for `original` comes from `GET /internal/v1/exports/{id}/source`
+  (`InternalExportSourceDocument`): the API serves it only to the lease holder, as the requester,
+  ACL before and after, and **never for a Sensitive document** (`source_sensitive`); the worker
+  re-verifies the sha256 header against the bytes and keeps them in memory only. A 409 is mapped by
+  its `reason_code`: `source_*` → refused naming `classique`, `review_required` → forbidden,
+  `export_not_leased` → requeued.
+- **The upload is hostile parser input** (`pdf_original.py`, `pdf_sanitize.py`): its page count is
+  checked against `max_pages - 1` before any page is copied (`source_too_many_pages`); every pypdf
+  decompression is capped at 16 MB per stream (`source_decompression_limit`); links, widgets,
+  attachments, multimedia, page/annotation actions, the catalog's open action, forms and names tree
+  (JavaScript, embedded files) are stripped and unreferenced objects dropped; pypdf's logger and
+  `warnings` are silenced because both interpolate values parsed from the file.
+
+The extra is `pdf = ["weasyprint==70.0", "pypdf==7.1.1"]`; the image installs it plus Pango,
+HarfBuzz, fontconfig, `fonts-dejavu-core` and `fonts-noto-core`
+(`infra/docker/worker-agent.Dockerfile`). Locally: `uv pip install --python ../../.venv/bin/python`
+the locked versions (see `uv.lock`); the PDF tests skip with a stated reason only when the native
+libraries are absent. DOCX remains a second Arabic path.
 
 Still specified, not built:
 
@@ -196,7 +243,7 @@ nothing overwritten.
 
 | format | `media_type` | `page_count` |
 | --- | --- | --- |
-| pdf | `application/pdf` | real |
+| pdf | `application/pdf` | real (source pages + appendix for `original`) |
 | docx | `application/vnd.openxmlformats-officedocument.wordprocessingml.document` | 0 — not paginated |
 | json | `application/json` | 0 |
 | csv | `text/csv; charset=utf-8` | 0 |
@@ -315,7 +362,8 @@ This is the work that actually exists in this folder. It was unrecorded here unt
       `test_a_job_naming_another_review_record_is_refused`,
       `test_nothing_is_written_to_the_store_before_the_manifest_exists`.
 - [x] **The `export.jobs` consumer exists** (`jobs.py`, 682 lines, 55 tests). Contract refusal by
-      field name, the three gates in order, the Arabic-PDF refusal naming DOCX as the alternative,
+      field name, the three gates in order, the PDF theme dispatch (the Arabic-PDF refusal it
+      once pinned was removed by ADR 0022: Arabic now renders),
       `export_id` idempotency, retryable-versus-terminal classification, and a log-leak sweep over
       a successful *and* a refused export. Still injected, still socket-free: `ExportResultPort`,
       `ArtifactSinkPort` and `ExportLedgerPort` have no adapter yet, so the consumer has never read
@@ -333,23 +381,22 @@ This is the work that actually exists in this folder. It was unrecorded here unt
       `test_acl_is_checked_before_and_after_assembly`,
       `test_a_frozen_document_refuses_export_entirely`,
       `test_an_unanswered_acl_question_is_a_refusal_not_an_allowance`,
-      `test_rendering_is_byte_identical_across_runs` (×4 formats),
+      `test_rendering_is_byte_identical_across_runs` (JSON, CSV, DOCX),
       `test_zip_entries_carry_a_fixed_timestamp_so_bytes_do_not_drift`,
-      `test_no_creation_date_or_file_id_is_embedded`,
-      `test_an_injection_payload_stays_inside_one_pdf_string`,
+      `test_rendering_is_byte_identical_and_carries_no_clock` (PDF),
+      `test_html_in_a_section_body_is_printed_as_text_and_fetches_nothing`,
       `test_markup_in_a_passage_cannot_become_xml`, `test_a_formula_leader_is_neutralised`,
       `test_an_uncited_section_is_refused_before_a_byte_is_written`.
 - [~] Verify PDF and DOCX rendering for French, Modern Standard Arabic and bilingual content,
-      including right-to-left paragraphs and tables. **DOCX done, PDF partial.** DOCX carries
-      French, Arabic and bilingual content and marks RTL paragraphs — tests
+      including right-to-left paragraphs and tables. **DOCX done, PDF done (2026-12-08, ADR
+      0022).** DOCX carries French, Arabic and bilingual content and marks RTL paragraphs — tests
       `test_arabic_text_is_carried_and_the_paragraph_is_marked_rtl`,
       `test_a_latin_document_is_not_marked_rtl`, `test_bilingual_content_keeps_both_scripts`.
-      PDF is verified for French (`test_french_accents_survive_the_winansi_encoding`) and refuses
-      Arabic explicitly rather than mangling it
-      (`test_arabic_refuses_explicitly_and_names_the_missing_capability`,
-      `test_arabic_in_a_latin_locale_still_refuses_rather_than_mangling_the_text`). **Not done:**
-      an RTL-capable PDF engine (needs an embeddable font + bidi + shaping, i.e. a new
-      dependency) and tables in either format — both are still paragraph-only.
+      PDF renders French and Arabic in every theme — `test_each_theme_renders_a_readable_pdf_with_titles_citations_and_proof`,
+      `test_arabic_renders_right_to_left_with_its_glyphs_embedded`,
+      `test_arabic_inside_a_latin_locale_renders_instead_of_refusing`,
+      `test_an_arabic_pdf_job_succeeds_in_every_designed_theme`. **Not done:** tables in either
+      format (paragraph-only), and a visual check of Arabic shaping by a reader of Arabic.
 - [~] Implement immutable object keys and the no-silent-overwrite rule: a repeat export becomes a
       new export version with its own manifest. **Key shape and manifest identity done:**
       `manifest.py:artifact_key()` builds

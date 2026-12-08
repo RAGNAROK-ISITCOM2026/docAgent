@@ -190,9 +190,9 @@ asserts worker-agent is present without a profile.
 | `web` | 768m | 0.75 | 1024 | 256 | Bounded Next.js server workers |
 | `api` | 1280m | 1.5 | **2048** | 512 | **CPU priority**: twice any other unit's weight |
 | `worker-ocr` | 1536m | 1.0 | 256 | 256 | Concurrency 1; 512m of that is tmpfs |
-| `worker-agent` unit | **1728m** | **0.75** | — | **256** | the capacity-table row, subdivided below |
+| `worker-agent` unit | **1856m** | **0.75** | — | **256** | the capacity-table row, subdivided below |
 | ├ `worker-agent` | 1536m | 0.5 | 512 | 192 | Provider I/O plus the local e5-small embedder (sized from a workstation measurement, not the VPS) |
-| └ `worker-export` | 192m | 0.25 | 128 | 64 | Pure-Python renderers, one export at a time; internal network only |
+| └ `worker-export` | 320m | 0.25 | 128 | 64 | WeasyPrint PDF + stdlib DOCX/JSON/CSV renderers, one export at a time; internal network only (ADR 0022) |
 | `postgres` | 1024m | 0.75 | 1024 | 256 | Small connection pool |
 | `redis` | 192m | 0.25 | 512 | 128 | `maxmemory` + eviction; cache-only |
 | `rabbitmq` | 384m | 0.5 | 512 | 256 | High-watermark 0.6; queue limits + DLQ |
@@ -201,12 +201,14 @@ asserts worker-agent is present without a profile.
 | `qdrant` *(profile)* | 768m | 0.5 | 256 | 256 | Deployed on the demo VPS; over-commits the host on paper (budget §3a) |
 | `worker-github-docs` *(profile)* | 768m | 0.75 | 256 | 256 | Reuses `worker-agent`'s budget; no row of its own exists |
 
-Total committed: **7552m of 8192m** without `qdrant` (640m free, **below** the 1024m floor), and
-**8320m** with it as deployed since 2026-12-08 — over-committed on paper and accepted for the demo
+Total committed: **7680m of 8192m** without `qdrant` (512m free, **below** the 1024m floor), and
+**8448m** with it as deployed since 2026-12-08 — over-committed on paper and accepted for the demo
 VPS only on a measured ~4 GB of real use ([`../capacity/budget.md`](../capacity/budget.md) §3a).
 Before 2026-12-08 the total was 6592m. The two containers of the `edge-auth` unit *share* its
 192m / 0.25 / 128 row, and `worker-agent` and `worker-export` share the `worker-agent` unit's
-1728m / 0.75 / 256 row; a unit budget is subdivided, never increased.
+1856m / 0.75 / 256 row; a unit budget is subdivided, never increased. `worker-export` went from
+192m to 320m on 2026-12-08 for the WeasyPrint renderer, which grew the unit row and the total by
+128m ([`../capacity/budget.md`](../capacity/budget.md) section 2).
 Every number traces to [`../README.md`](../README.md) section 5; the arithmetic, the
 `oom_score_adj` kill order and the recompute procedure are in
 [`../capacity/budget.md`](../capacity/budget.md). `memswap_limit` equals `mem_limit` everywhere:

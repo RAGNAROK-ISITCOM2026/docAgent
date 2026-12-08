@@ -1,233 +1,154 @@
-"""PDF export behind an engine port, with a pure-Python engine and an honest unimplemented one.
+"""Designed PDF export: HTML + CSS laid out by WeasyPrint, in one of three themes (ADR 0022).
 
-`services/worker-agent/pyproject.toml` declares `pydantic` and `docagent-shared` and nothing
-else — there is no reportlab, no fpdf, no weasyprint in this unit, and installing one is a
-capacity decision for the 8 GB VPS, not a renderer's. So PDF is a port:
+The previous engine wrote PDF 1.4 by hand with base-14 Helvetica. It was deterministic and had no
+dependency, and it could not print Arabic at all, nor any character outside cp1252: both were
+explicit refusals. WeasyPrint lays text out with Pango and HarfBuzz (shaping, bidi) and embeds the
+font subsets it used, which is what Arabic needs.
 
-* `LatinPdfEngine` is real and complete for Latin-script text (French included). It writes PDF
-  1.4 by hand with the base-14 Helvetica font, which every reader has, so nothing is embedded.
-  It is deterministic: no `/CreationDate`, no `/ID`, no font subsetting.
-* `EmbeddedFontPdfEngine` is the clearly-named adapter for Modern Standard Arabic and bilingual
-  RTL output. Arabic needs an embedded font plus bidi reordering and Arabic shaping, none of
-  which the standard library can do, so it raises instead of pretending. DOCX is the shipped
-  path for Arabic today.
+Three rules hold for every render here:
 
-`LatinPdfEngine` refuses text it cannot encode rather than substituting a question mark: a
-silently mangled citation is worse than a failed export.
+* **Document text is data.** `pdf_html` escapes every value; the template references no URL; and
+  the URL fetcher handed to WeasyPrint refuses every request, so even an injection that escaped
+  the HTML layer cannot make this worker fetch anything — it has no egress either.
+* **Fail closed.** WeasyPrint missing, or its native libraries missing, is
+  `RendererUnavailableError` with a stable `engine_unavailable` reason. Nothing falls back to
+  another look or another engine: a different-looking PDF is not the PDF that was asked for.
+* **Bounded.** Pages are counted after layout and before serialisation; bytes after. A breach
+  fails the export whole, as every renderer does.
+
+Determinism: WeasyPrint writes no `/CreationDate`, no `/ModDate` and no `/ID` unless asked, and
+the template carries no clock. Two renders of the same document are byte-identical (tested).
 """
 
 from __future__ import annotations
 
-import textwrap
-from collections.abc import Sequence
-from typing import Protocol, runtime_checkable
-
-from docagent_shared.report import SectionStatus
+import logging
+from typing import Any
 
 from ..errors import ExportBudgetError, RendererUnavailableError
-from ..model import ExportDocument, ExportFormat, ExportLimits
+from ..model import DEFAULT_THEME, ExportDocument, ExportFormat, ExportLimits, ExportTheme
 from .common import RenderedArtifact, assert_document_cited, assert_within_bytes
+from .pdf_css import DESIGNED_THEMES
+from .pdf_html import ExportProof, build_html
 
 PDF_MEDIA_TYPE = "application/pdf"
+ENGINE_CAPABILITY = "weasyprint_pdf_engine"
 
-PAGE_WIDTH = 595  # A4 at 72 dpi, integers so the content stream has no float formatting
-PAGE_HEIGHT = 842
-MARGIN_X = 40
-TOP_Y = 800
-FONT_SIZE = 9
-LEADING = 14
-LINES_PER_PAGE = 52
-
-# WinAnsiEncoding is what the base-14 fonts are declared with here; it covers French accents.
-_TEXT_ENCODING = "cp1252"
+# WeasyPrint, fontTools and pypdf log through stdlib logging, and a warning there can quote a URL,
+# a CSS value or a value lifted from a hostile uploaded PDF (pypdf's "%(annotations)s"-style
+# warnings interpolate the parsed object). None of it belongs in this worker's stderr, which
+# carries identifiers only. Discarded, not filtered: there is no safe subset to keep.
+_ENGINE_LOGGERS = ("weasyprint", "fontTools", "pypdf")
 
 
-@runtime_checkable
-class PdfEnginePort(Protocol):
-    """Turn already-laid-out plain text lines into PDF bytes. No ACL, no clock, no evidence."""
-
-    name: str
-
-    def supports(self, *, rtl: bool) -> bool: ...
-
-    def write(self, pages: Sequence[Sequence[str]]) -> bytes: ...
+def quiet_engine_logs() -> None:
+    for name in _ENGINE_LOGGERS:
+        engine_logger = logging.getLogger(name)
+        engine_logger.handlers = [logging.NullHandler()]
+        engine_logger.propagate = False
+        engine_logger.setLevel(logging.CRITICAL + 1)
 
 
-def _escape_pdf_string(text: str) -> bytes:
-    """A PDF literal string ends at an unbalanced `)`; escaping is what keeps a passage inert."""
+def load_weasyprint() -> Any:
+    """Import WeasyPrint or refuse. Fails CLOSED: no engine, no PDF, never another look.
+
+    `OSError` is caught alongside `ImportError` because WeasyPrint dlopens Pango at import time:
+    a wheel installed on a host without the native libraries raises there, not on render.
+    """
     try:
-        raw = text.encode(_TEXT_ENCODING)
-    except UnicodeEncodeError as exc:
+        import weasyprint  # type: ignore[import-untyped]  # ships no stubs, no py.typed
+    except (ImportError, OSError) as exc:
         raise RendererUnavailableError(
-            "text is not representable in the engine's font encoding",
-            engine="latin",
-            encoding=_TEXT_ENCODING,
-            required_capability="embedded_font_pdf_engine",
-        ) from exc
-    out = bytearray()
-    for byte in raw:
-        if byte in (0x28, 0x29, 0x5C):  # ( ) \
-            out.append(0x5C)
-        out.append(byte)
-    return bytes(out)
+            "the PDF engine is not installed in this deployment",
+            engine="weasyprint",
+            reason="engine_unavailable",
+            error_class=type(exc).__name__,
+            required_capability=ENGINE_CAPABILITY,
+        ) from None
+    quiet_engine_logs()
+    return weasyprint
 
 
-class LatinPdfEngine:
-    """Hand-written PDF 1.4, base-14 Helvetica, deterministic bytes, Latin script only."""
+def refusing_url_fetcher(weasyprint: Any) -> Any:
+    """A WeasyPrint URL fetcher that refuses every URL and counts the attempts.
 
-    name = "latin"
+    The count is kept so tests can prove an injected `<img src=...>` produced no fetch; the URL
+    itself is not kept, because it is document text.
+    """
 
-    def supports(self, *, rtl: bool) -> bool:
-        return not rtl
+    class RefusingUrlFetcher(weasyprint.urls.URLFetcher):  # type: ignore[misc]
+        refused_count = 0
 
-    def write(self, pages: Sequence[Sequence[str]]) -> bytes:
-        if not pages:
-            raise RendererUnavailableError("a PDF needs at least one page", engine=self.name)
-        streams = [self._content_stream(lines) for lines in pages]
-        page_object_ids = [4 + index * 2 for index in range(len(pages))]
+        def fetch(self, url: str, headers: Any = None) -> Any:
+            del url, headers
+            type(self).refused_count += 1
+            raise PermissionError("remote and local resources are refused for exports")
 
-        objects: list[bytes] = []
-        kids = " ".join(f"{oid} 0 R" for oid in page_object_ids)
-        objects.append(b"<< /Type /Catalog /Pages 2 0 R >>")
-        objects.append(f"<< /Type /Pages /Kids [{kids}] /Count {len(pages)} >>".encode("ascii"))
-        objects.append(
-            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
-        )
-        for index, stream in enumerate(streams):
-            content_id = page_object_ids[index] + 1
-            objects.append(
-                (
-                    f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {PAGE_WIDTH} {PAGE_HEIGHT}] "
-                    f"/Resources << /Font << /F1 3 0 R >> >> /Contents {content_id} 0 R >>"
-                ).encode("ascii")
-            )
-            objects.append(
-                f"<< /Length {len(stream)} >>\nstream\n".encode("ascii") + stream + b"\nendstream"
-            )
-
-        out = bytearray(b"%PDF-1.4\n")
-        offsets: list[int] = []
-        for number, body in enumerate(objects, start=1):
-            offsets.append(len(out))
-            out += f"{number} 0 obj\n".encode("ascii") + body + b"\nendobj\n"
-        xref_offset = len(out)
-        out += f"xref\n0 {len(objects) + 1}\n".encode("ascii")
-        out += b"0000000000 65535 f \n"
-        for offset in offsets:
-            out += f"{offset:010d} 00000 n \n".encode("ascii")
-        # No /ID and no /CreationDate: both would make two identical exports differ.
-        out += (
-            f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\n"
-            f"startxref\n{xref_offset}\n%%EOF\n"
-        ).encode("ascii")
-        return bytes(out)
-
-    def _content_stream(self, lines: Sequence[str]) -> bytes:
-        out = bytearray(
-            f"BT\n/F1 {FONT_SIZE} Tf\n{LEADING} TL\n{MARGIN_X} {TOP_Y} Td\n".encode("ascii")
-        )
-        for line in lines:
-            out += b"(" + _escape_pdf_string(line) + b") Tj\nT*\n"
-        out += b"ET"
-        return bytes(out)
+    # A fatal error rather than a skipped image: a render that wanted a resource is a render this
+    # worker did not design, so it must not complete quietly without it.
+    return RefusingUrlFetcher(fail_on_errors=True)
 
 
-class EmbeddedFontPdfEngine:
-    """Not implemented. Arabic and bilingual RTL PDF need a font embedder, a bidi algorithm and
-    an Arabic shaper; none is available in this unit and none may be installed here."""
-
-    name = "embedded_font"
-
-    def supports(self, *, rtl: bool) -> bool:
-        return False
-
-    def write(self, pages: Sequence[Sequence[str]]) -> bytes:
+def coerce_theme(theme: ExportTheme | str) -> ExportTheme:
+    try:
+        return ExportTheme(theme)
+    except ValueError:
         raise RendererUnavailableError(
-            "embedded-font PDF engine is not implemented in this deployment",
-            engine=self.name,
-            page_count=len(pages),
-            required_capability="font_embedding_bidi_shaping",
-            available_alternative=ExportFormat.DOCX.value,
-        )
+            "unknown export theme", available_alternative=DEFAULT_THEME.value
+        ) from None
 
 
-def layout_lines(document: ExportDocument, *, limits: ExportLimits) -> list[str]:
-    """Flatten the document into wrapped plain-text lines. Markers stay attached to their text."""
-    lines: list[str] = [document.template_id, f"structure_id: {document.structure_id}", ""]
-    for section in document.sections:
-        lines.append(section.title_key)
-        lines.append(f"status: {section.status.value}")
-        for body_line in section.body_lines:
-            lines.extend(
-                textwrap.wrap(
-                    body_line,
-                    width=limits.max_line_chars,
-                    break_long_words=True,
-                    break_on_hyphens=False,
-                )
-                or [""]
-            )
-        if section.status is not SectionStatus.UNSUPPORTED:
-            for citation in section.citations:
-                lines.extend(
-                    textwrap.wrap(citation.reference(), width=limits.max_line_chars) or [""]
-                )
-        lines.append("")
-    return lines
-
-
-def paginate(lines: Sequence[str], *, limits: ExportLimits) -> list[list[str]]:
-    pages = [
-        list(lines[start : start + LINES_PER_PAGE])
-        for start in range(0, len(lines), LINES_PER_PAGE)
-    ]
-    pages = pages or [[""]]
-    if len(pages) > limits.max_pages:
+def _assert_pages(page_count: int, limits: ExportLimits) -> None:
+    if page_count > limits.max_pages:
         raise ExportBudgetError(
             "page count exceeds the export bound",
             format=ExportFormat.PDF.value,
-            page_count=len(pages),
+            page_count=page_count,
             max_pages=limits.max_pages,
         )
-    return pages
 
 
 def render_pdf(
     document: ExportDocument,
     *,
+    theme: ExportTheme | str = DEFAULT_THEME,
+    proof: ExportProof | None = None,
     limits: ExportLimits | None = None,
-    engine: PdfEnginePort | None = None,
 ) -> RenderedArtifact:
-    """Deterministic PDF bytes from the injected engine; an unsupported script fails explicitly."""
+    """One designed theme -> PDF bytes. `original` is `pdf_original.render_original_pdf`."""
     bounds = limits or ExportLimits()
     assert_document_cited(document)
-    active: PdfEnginePort = engine if engine is not None else LatinPdfEngine()
-    if not active.supports(rtl=document.rtl):
+    chosen = coerce_theme(theme)
+    if chosen not in DESIGNED_THEMES:
         raise RendererUnavailableError(
-            "no PDF engine in this deployment supports the document's script direction",
-            engine=active.name,
-            locale=document.locale,
-            rtl=document.rtl,
-            required_capability="font_embedding_bidi_shaping",
-            available_alternative=ExportFormat.DOCX.value,
+            "the original theme needs the source document",
+            theme=chosen.value,
+            required_capability="source_document",
+            available_alternative=DEFAULT_THEME.value,
         )
-    pages = paginate(layout_lines(document, limits=bounds), limits=bounds)
-    payload = assert_within_bytes(active.write(pages), limits=bounds, fmt=ExportFormat.PDF)
+    weasyprint = load_weasyprint()
+    markup = build_html(document, theme=chosen, proof=proof)
+    laid_out = weasyprint.HTML(
+        string=markup, base_url=None, url_fetcher=refusing_url_fetcher(weasyprint)
+    ).render()
+    page_count = len(laid_out.pages)
+    _assert_pages(page_count, bounds)
+    payload = assert_within_bytes(laid_out.write_pdf(), limits=bounds, fmt=ExportFormat.PDF)
     return RenderedArtifact(
         format=ExportFormat.PDF,
         media_type=PDF_MEDIA_TYPE,
         content=payload,
-        page_count=len(pages),
+        page_count=page_count,
     )
 
 
 __all__ = [
-    "LINES_PER_PAGE",
+    "ENGINE_CAPABILITY",
     "PDF_MEDIA_TYPE",
-    "EmbeddedFontPdfEngine",
-    "LatinPdfEngine",
-    "PdfEnginePort",
-    "layout_lines",
-    "paginate",
+    "ExportProof",
+    "coerce_theme",
+    "load_weasyprint",
+    "quiet_engine_logs",
+    "refusing_url_fetcher",
     "render_pdf",
 ]

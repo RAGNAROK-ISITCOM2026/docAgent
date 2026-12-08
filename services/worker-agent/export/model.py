@@ -39,6 +39,22 @@ class ExportFormat(StrEnum):
     CSV = "csv"
 
 
+class ExportTheme(StrEnum):
+    """`ExportTheme` in `openapi/api-v1.yaml` and `settings.theme` in `queues/export.jobs.json`.
+
+    A PDF look, nothing more: no theme relaxes a gate, drops a citation or hides a section.
+    Formats other than PDF ignore it. `original` keeps the uploaded PDF's own pages.
+    """
+
+    CLASSIQUE = "classique"
+    MODERNE = "moderne"
+    RAPPORT = "rapport"
+    ORIGINAL = "original"
+
+
+DEFAULT_THEME = ExportTheme.CLASSIQUE
+
+
 def is_rtl(locale: str) -> bool:
     """Direction of a BCP-47-ish locale tag; unknown tags are left to right."""
     return locale.strip().lower().split("-")[0] in RTL_LANGUAGES
@@ -380,6 +396,7 @@ def build_export_document(
 
 __all__ = [
     "DEFAULT_LOCALE",
+    "DEFAULT_THEME",
     "RTL_LANGUAGES",
     "ExportAclPort",
     "ExportCitation",
@@ -388,6 +405,7 @@ __all__ = [
     "ExportLimits",
     "ExportPermission",
     "ExportSection",
+    "ExportTheme",
     "assert_export_allowed",
     "build_export_document",
     "is_rtl",

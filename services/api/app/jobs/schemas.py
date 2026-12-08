@@ -627,11 +627,22 @@ class ExportFormat(StrEnum):
     CSV = "csv"
 
 
+class ExportTheme(StrEnum):
+    """The PDF look (`ExportTheme` in api-v1.yaml). Ignored by docx, json and csv."""
+
+    CLASSIQUE = "classique"
+    MODERNE = "moderne"
+    RAPPORT = "rapport"
+    # The uploaded PDF's own pages, a note on each cited page, the report appended.
+    ORIGINAL = "original"
+
+
 class ExportRequest(_Model):
     run_id: Identifier
     format: ExportFormat
     include_citations: bool = True
     locale: Annotated[str, StringConstraints(pattern=r"^[a-z]{2}(-[A-Z]{2})?$")] | None = None
+    theme: ExportTheme = ExportTheme.CLASSIQUE
 
 
 __all__ = [
@@ -648,6 +659,7 @@ __all__ = [
     "ErrorEnvelope",
     "ExportFormat",
     "ExportRequest",
+    "ExportTheme",
     "FieldKey",
     "Finding",
     "FindingCounts",

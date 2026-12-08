@@ -90,6 +90,15 @@ The operator's technical input. **Not** the screening conclusion.
 | Erasure cannot be reported complete without per-store proof | `services/api/app/privacy/rights.py:113`; ten tests in `test_privacy_erasure.py` |
 | Off-VPS transfer gated on DPA, region, encryption and proven-erasure attestations | `scripts/backup-run.sh:126`; `infra/compose/compose.obs-external.yaml:33` |
 | Tenant-supplied endpoints: HTTPS only, private and metadata addresses refused | `test_ssrf.py` |
+| Whole-document export (theme `original`, ADR 0022): Sensitive/unknown refused; ACL, freeze and open erasure re-checked before and after the read; active content stripped from the copy; held 7 days in `export_artifacts` | `services/api/app/internal_export_source.py`; `test_export_source.py`; `services/worker-agent/export/tests/test_pdf_original.py` |
+
+**New data flow to weigh (2026-12-08, ADR 0022).** The `original` export theme moves a full copy of
+an uploaded PDF (Standard or Personal only) from object storage, through the API, to the
+`worker-export` container (memory only), and stores the resulting artefact — which contains every
+source page — in `export_artifacts.content` for 7 days, downloadable by the requester. The copy is
+erased with the document (`packages/db/schema/erasure.md`, `export_artifacts`). Nothing leaves the
+VPS and no sub-processor is added, but the whole file now reaches a second store and a second
+container; a screener should count it as an additional disclosure path to the requester.
 
 **Mitigations that are specified but NOT implemented** — the residual risks a DPIA must weigh. They
 must not be presented as controls:

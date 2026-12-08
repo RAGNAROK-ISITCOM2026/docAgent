@@ -31,6 +31,8 @@ app/
                    #   POST /runs/{id}/claim        -> {claimed}; 423 for a live lease
                    #   PATCH /runs/{id}             -> ledger finish OR callback report
                    #   PATCH /documents/{id}/versions/{vid}/ocr -> the OCR outcome
+  internal_export_source.py # GET /internal/v1/exports/{id}/source -> the run's original PDF
+                   #   for the `original` export theme, read as the requester (ADR 0022)
   composition.py   # the composition root: constructs every adapter, flags the provisional ones
   errors.py        # error envelope and exception handlers
   core/            # settings, context, logging, telemetry, clients

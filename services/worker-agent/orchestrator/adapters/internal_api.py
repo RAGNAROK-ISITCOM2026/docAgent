@@ -252,13 +252,40 @@ class InternalApiClient:
         if status in (400, 422):
             # The request this worker built is wrong. A replay replays the bug.
             raise RunContractError("internal_api_rejected_the_request", location=path)
-        if status >= 500 or status in (404, 409, 423, 429):
+        if status == 409:
+            # A 409 names WHY in the envelope's `details.reason_code`, and some callers decide
+            # retry-versus-verdict on it (`export/adapters.py`, the source route). Only that one
+            # field is lifted, and only when it is a code shape: never free text from the body.
+            raise RunInputUnavailable(
+                "internal_api_unavailable", status=status, **_reason_code_of(response)
+            )
+        if status >= 500 or status in (404, 423, 429):
             # 404 is transient here rather than terminal: publishing the delivery and committing
             # the stored run command are not one atomic act, so a delivery can arrive first.
             raise RunInputUnavailable("internal_api_unavailable", status=status)
         if status >= 300:
             raise RunContractError("internal_api_unexpected_status", location=path)
         return response
+
+
+_REASON_CODE_RE: Final[re.Pattern[str]] = re.compile(r"^[a-z0-9_.]{1,64}$")
+
+
+def _reason_code_of(response: Any) -> dict[str, str]:
+    """`{"reason_code": ...}` from an error envelope, or `{}`. Code-shaped values only."""
+    try:
+        payload = response.json()
+    except ValueError:
+        return {}
+    if not isinstance(payload, Mapping):
+        return {}
+    details = payload.get("details")
+    reason = details.get("reason_code") if isinstance(details, Mapping) else None
+    if reason is None and payload.get("code") == "review_required":
+        reason = "review_required"
+    if isinstance(reason, str) and _REASON_CODE_RE.match(reason):
+        return {"reason_code": reason}
+    return {}
 
 
 def _json_object(response: Any) -> Mapping[str, Any]:

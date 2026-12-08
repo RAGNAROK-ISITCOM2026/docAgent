@@ -1950,7 +1950,14 @@ export interface components {
             /** @default true */
             include_citations: boolean;
             locale?: string;
+            theme?: components["schemas"]["ExportTheme"];
         };
+        /**
+         * @description PDF look. `original` keeps the uploaded PDF's own pages, with a note on each cited page naming its cited blocks, and the report appended. Ignored by docx, json and csv.
+         * @default classique
+         * @enum {string}
+         */
+        ExportTheme: "classique" | "moderne" | "rapport" | "original";
         RightsRequest: {
             /** @enum {string} */
             kind: "access" | "rectification" | "erasure" | "restriction" | "portability" | "objection";

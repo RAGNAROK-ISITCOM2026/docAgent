@@ -33,7 +33,12 @@ from orchestrator.consumer import DEFAULT_HEARTBEAT_PATH, Heartbeat
 from orchestrator.errors import WorkerConfigError
 from orchestrator.logs import StderrJsonLogger
 
-from .adapters import InternalArtifactSink, InternalExportLedger, InternalExportSource
+from .adapters import (
+    InternalArtifactSink,
+    InternalExportLedger,
+    InternalExportSource,
+    InternalExportSourceDocument,
+)
 from .jobs import DEFAULT_QUEUE, ExportJobWorker
 
 EX_CONFIG = 78
@@ -156,6 +161,7 @@ def consume(
             ledger=InternalExportLedger(api, logger=logger),
             logger=logger,
             clock=SystemClock(),
+            sources=InternalExportSourceDocument(api),
         )
         broker = AmqpConsumer(
             AmqpSettings(url=env[ENV_BROKER_URL], queue=queue, prefetch=1), logger=logger

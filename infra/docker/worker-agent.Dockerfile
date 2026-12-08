@@ -50,12 +50,15 @@ COPY services/shared/pyproject.toml /src/services/shared/
 # sync lines: the first is the layer that actually resolves third-party wheels.
 # --extra qdrant (qdrant-client) and --extra embeddings (fastembed + onnxruntime) follow the same
 # rule: on both lines, or the second sync installs what the first did not cache.
-RUN uv sync --frozen --no-dev --extra runtime --extra qdrant --extra embeddings \
+# --extra pdf (weasyprint + pypdf, ADR 0022) is the export worker's: without it every PDF export
+# refuses `export_renderer_unavailable`. Same rule, both lines.
+RUN uv sync --frozen --no-dev --extra runtime --extra qdrant --extra embeddings --extra pdf \
       --no-install-project --no-install-package docagent-shared
 
 COPY services/shared /src/services/shared
 COPY services/worker-agent /src/services/worker-agent
-RUN uv sync --frozen --no-dev --extra runtime --extra qdrant --extra embeddings --no-editable
+RUN uv sync --frozen --no-dev --extra runtime --extra qdrant --extra embeddings --extra pdf \
+      --no-editable
 
 # Embedding model, downloaded HERE because the runtime has no egress to Hugging Face and runs with
 # HF_HUB_OFFLINE=1. This grows the image by about 0.5 GB (onnx/model.onnx alone is 470 MB fp32).
@@ -106,7 +109,31 @@ RUN groupadd --system --gid 10004 worker-agent \
             --shell /usr/sbin/nologin worker-agent \
  && install -d -o 10004 -g 10004 -m 0770 /scratch
 
+# Native libraries and fonts for the designed PDF exports (ADR 0022). WeasyPrint dlopens Pango at
+# import, so without these the export worker refuses every PDF (`engine_unavailable`); it never
+# falls back. Debian bookworm package names (python-base is python:3.12.16-slim-bookworm):
+# - libpango-1.0-0, libpangoft2-1.0-0: layout; pulls libharfbuzz0b (shaping, bidi) and fontconfig
+# - libharfbuzz-subset0: font subsetting, so only the glyphs used are embedded
+# - fonts-dejavu-core: DejaVu Sans/Serif/Mono, Latin and Arabic coverage
+# - fonts-noto-core: Noto Serif/Sans and Noto Naskh/Sans Arabic, the Arabic faces the CSS names
+# fc-cache runs here, as root, so the read-only root filesystem never needs a font cache write.
+# No font is fetched at render time: the CSS names families, fontconfig resolves them locally.
+RUN apt-get update \
+ && apt-get install --yes --no-install-recommends \
+      libpango-1.0-0 \
+      libpangoft2-1.0-0 \
+      libharfbuzz-subset0 \
+      fontconfig \
+      fonts-dejavu-core \
+      fonts-noto-core \
+ && apt-get clean \
+ && find /var/lib/apt/lists -mindepth 1 -delete \
+ && fc-cache --force --system-only \
+ && fc-list :lang=ar family | grep -q .
+
 COPY --from=builder --chown=0:0 /opt/venv /opt/venv
+# Fail the build, not the first export, if the engine cannot load its native libraries here.
+RUN python -c "import weasyprint, pypdf"
 # Root-owned and world-readable (0644/0755 from the build umask): uid 10004 can load the model
 # but never rewrite it, and the read-only root filesystem enforces the same at run time.
 COPY --from=builder --chown=0:0 /opt/models/fastembed /opt/models/fastembed

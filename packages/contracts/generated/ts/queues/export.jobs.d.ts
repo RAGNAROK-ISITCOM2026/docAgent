@@ -23,6 +23,10 @@ export type DocagentExportJobMessage = {
     include_citations?: boolean;
     locale?: string;
     redact_sensitive?: boolean;
+    /**
+     * PDF look; see ExportTheme in openapi/api-v1.yaml. Absent means classique.
+     */
+    theme?: "classique" | "moderne" | "rapport" | "original";
   };
   /**
    * Proof a human approved this result; required when policy imposes review.

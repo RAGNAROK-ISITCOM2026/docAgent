@@ -42,7 +42,7 @@ from docagent_shared.objectstore import (
 )
 
 from ..core.logging import StructuredLogger
-from ..errors import StorageUnavailable
+from ..errors import PayloadTooLarge, StorageUnavailable
 
 _log = StructuredLogger()
 
@@ -77,9 +77,10 @@ class S3QuarantineWriter:
     """`QuarantineWriter` against VersityGW, path-style, signed with SigV4.
 
     Holds the API's storage identity: it WRITES the deposit into the quarantine bucket and
-    READS the Document IR back out of the documents bucket. Those are the two halves of one
-    round trip and deliberately the only two -- it never reads the original bytes back, which
-    stay the worker's and the export path's business.
+    READS the Document IR back out of the documents bucket. It reads the original bytes back in
+    exactly one place, `read_original`, for the export path's `original` theme
+    (`internal_export_source.py`): the export worker holds no storage credential by design, so the
+    API reads the upload as the requester and serves it, after its own ACL checks.
     """
 
     def __init__(self, config: S3Config, client: Any | None = None) -> None:
@@ -176,6 +177,34 @@ class S3QuarantineWriter:
         if not isinstance(parsed, dict):
             raise StorageUnavailable("stored document payload is not an object")
         return parsed
+
+    async def read_original(
+        self,
+        object_ref: str,
+        *,
+        tenant_id: str,
+        expected_sha256: str,
+        max_bytes: int,
+    ) -> bytes:
+        """Read one uploaded original out of the **quarantine** bucket, tenant-prefixed and verified.
+
+        The deposit is written there (`store_original`) and stays there: `worker-ocr` reads it from
+        the same key. `expected_sha256` is the version's recorded content hash and is mandatory:
+        a body that does not hash to it is not the version the citations name, so it is refused
+        (closed) rather than served. The cap is applied to the body actually received, and an
+        oversized body is `PayloadTooLarge`, a verdict, not a retryable storage fault.
+        """
+        key = _tenant_key(object_ref, tenant_id)
+        response = await self._request("GET", self._config.quarantine_bucket, key)
+        body: bytes = response.content
+        if len(body) > max_bytes:
+            _log.warn("document.original.oversize", byte_count=len(body))
+            raise PayloadTooLarge("stored original exceeds the read cap")
+        if f"sha256:{hashlib.sha256(body).hexdigest()}" != expected_sha256:
+            # Never log either digest: both are derived from document bytes.
+            _log.error("document.original.digest_mismatch", byte_count=len(body))
+            raise StorageUnavailable("stored original failed its integrity check")
+        return body
 
     async def ensure_bucket(self, bucket: str) -> bool:
         """Create `bucket` if the gateway does not already hold it. True when it was created.

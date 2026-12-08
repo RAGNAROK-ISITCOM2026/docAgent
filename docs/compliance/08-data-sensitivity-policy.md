@@ -126,6 +126,15 @@ result and any consequence for a person is not wired to the sensitivity level. R
 `services/api/app/policy/`; nothing links "Sensitive went external" to "a review is mandatory". See
 [`11-subject-rights-runbook.md`](11-subject-rights-runbook.md) §5.
 
+**Whole-document export (theme `original`, ADR 0022) — enforced and tested.** An export in the
+`original` PDF theme ships the uploaded file itself (every page) plus the report, which is the
+opposite of "minimal excerpts". `services/api/app/internal_export_source.py` therefore refuses to
+serve the source of a document whose sensitivity resolves to Sensitive — including an unknown
+level — with 409 `reason_code=source_sensitive`, before any byte is read; the export worker then
+fails the export naming `classique` (the report alone, with citations) as the alternative. Standard
+and Personal documents may be exported whole, by a requester who may read them now, for an approved
+run. Proved by `services/api/tests/transport/test_export_source.py::test_a_sensitive_document_is_never_shipped_whole`.
+
 ## 7. The tenant_admin decision record
 
 When a tenant authorises Sensitive content to leave the VPS, the record must contain: the date and

@@ -126,6 +126,7 @@ route logs `document.upload.not_idempotent`.
 | Claim a run for one delivery | `POST /internal/v1/runs/{run_id}/claim` | `worker-agent` | `{claimed}`; `false` **only** for an already-settled run, `423` for a live lease |
 | Report a run outcome | `PATCH /internal/v1/runs/{run_id}` | `worker-agent` | run state updated, one AG-UI event appended, `{accepted, sequence}` |
 | Report an OCR result | `PATCH /internal/v1/documents/{document_id}/versions/{version_id}/ocr` | `worker-ocr` | version state updated under the document state machine, one event, `{accepted, sequence}` |
+| Read an export's source PDF (theme `original`) | `GET /internal/v1/exports/{export_id}/source` | `worker-export` | the run's original PDF, only to the worker holding the export's live lease (`running`, `lease_holder`), read as the requester: ACL (`document:read` + `export:create`, so freeze and open erasure refuse) before and after the read, approved review, `ready`/`needs_review` only, never Sensitive (409 `source_sensitive`), digest-verified, <= 6 MiB, `Cache-Control: no-store`, `X-Document-Id` / `X-Version-Id` / `X-Content-Sha256`; 404 unknown / other tenant / ACL denied (never 403), 409 `export_not_leased` / `review_required` / `source_*`, 503 storage (`app/internal_export_source.py`) |
 
 This surface is **never edge-reachable**, and that is enforced rather than assumed:
 
