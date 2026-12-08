@@ -724,6 +724,41 @@ def test_a_transient_failure_stops_being_requeued_at_the_attempt_cap(
     assert harness.fields_of("agent.run_failed")["will_retry"] is False
 
 
+def test_a_missing_command_on_a_redelivery_settles_instead_of_looping(
+    make_harness: MakeHarness,
+) -> None:
+    # 2026-12-08: a run with no stored command 404'd, was requeued as attempt 1 forever, and every
+    # run queued behind it stayed `accepted`. The redelivered 404 must end the retries.
+    harness = make_harness(
+        fetch_error=RunInputUnavailable("internal_api_unavailable", status=404), max_attempts=3
+    )
+    outcome = harness.worker.handle_message(_message(attempt=1, redelivered=True))
+    assert outcome.requeue is False
+    assert outcome.error_code == RunInputUnavailable.code
+    assert harness.fields_of("agent.run_failed")["will_retry"] is False
+
+
+def test_a_missing_command_on_the_first_delivery_is_still_retried(
+    make_harness: MakeHarness,
+) -> None:
+    # The publish can outrun the command insert, so the first 404 is that race, not a verdict.
+    harness = make_harness(
+        fetch_error=RunInputUnavailable("internal_api_unavailable", status=404), max_attempts=3
+    )
+    outcome = harness.worker.handle_message(_message(attempt=1, redelivered=False))
+    assert outcome.requeue is True
+
+
+def test_a_redelivered_outage_that_is_not_a_404_is_still_retried(
+    make_harness: MakeHarness,
+) -> None:
+    harness = make_harness(
+        fetch_error=RunInputUnavailable("internal_api_unavailable", status=503), max_attempts=3
+    )
+    outcome = harness.worker.handle_message(_message(attempt=1, redelivered=True))
+    assert outcome.requeue is True
+
+
 def test_a_contract_error_raised_during_a_run_is_never_requeued(make_harness: MakeHarness) -> None:
     # Attempt 1 of 3, so the attempt cap cannot be what refuses the retry: the classification is.
     # A replay of a malformed run only replays the bug.

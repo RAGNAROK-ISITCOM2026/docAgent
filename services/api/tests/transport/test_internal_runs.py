@@ -396,6 +396,19 @@ def test_a_citation_outside_the_runs_documents_is_refused_not_stored() -> None:
     assert asyncio.run(app.state.report_repository.get(filters=scope)) is None
 
 
+def test_a_section_key_with_an_underscore_is_stored() -> None:
+    # The templates name sections `report.section.executive_summary`; refusing `_` 422'd every
+    # real report at this route on 2026-12-08, so no run ever reached review.
+    app = build_app()
+    _seed(app)
+    body = _outputs()
+    section = body["report"]["sections"][0]
+    section["title_key"] = "report.section.executive_summary"
+    section["body_key"] = "report.section.missing_fields"
+    response = _put(app, body)
+    assert response.status_code == 200, response.text[:300]
+
+
 def test_outputs_naming_another_run_are_refused() -> None:
     app = build_app()
     _seed(app)

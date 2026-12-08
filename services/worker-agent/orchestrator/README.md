@@ -198,7 +198,7 @@ Qdrant when `QDRANT_URL` is set (`adapters/run_vector_store.py`), see below.
 | --- | --- | --- |
 | 401, 403 | `AuthorizationError` | DLQ — a verdict replays identically |
 | 400, 422 | `RunContractError` | DLQ — replaying a malformed request replays the bug |
-| 404, 409, 423, 429, 5xx | `RunInputUnavailable` | requeue — 404 included: publish and commit are not atomic |
+| 404, 409, 423, 429, 5xx | `RunInputUnavailable` | requeue — 404 included: publish and commit are not atomic. A 404 on a **redelivered** message is not that race and settles the run `failed` instead (`consumer._missing_on_redelivery`): `attempt` never increments on a requeue, so without this one missing command looped at the head of the queue forever |
 | transport fault | `RunInputUnavailable` | requeue, carrying the error *class* only |
 
 **New operator variables** (names only; `infra/env/worker-agent.env.example` is teammate G's):

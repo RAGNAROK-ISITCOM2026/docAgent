@@ -934,10 +934,10 @@ class ReportSection(BaseModel):
     )
     section_id: str
     kind: str
-    title_key: constr(pattern=r"^[a-z0-9.]+$")
+    title_key: constr(pattern=r"^[a-z0-9._]+$")
     status: SectionStatus
     body: str | None = None
-    body_key: constr(pattern=r"^[a-z0-9.]+$") | None = None
+    body_key: constr(pattern=r"^[a-z0-9._]+$") | None = None
     citations: list[Provenance]
     required: bool | None = Field(
         False,

@@ -129,11 +129,14 @@ class SectionStatus(StrEnum):
 class ReportSection(_Model):
     section_id: Identifier
     kind: Identifier
-    title_key: I18nKey
+    # `CatalogueKey`, not `I18nKey`: the templates name sections `report.section.executive_summary`
+    # and the agent contract allows `_` (`_agent-envelope.json`). With `I18nKey` every report that
+    # held such a section was refused 422 at `PUT /internal/v1/runs/{id}/outputs` (2026-12-08).
+    title_key: CatalogueKey
     status: SectionStatus
     body: str | None = None
     # An unsupported section carries a key, not generated prose: the gap is a finding.
-    body_key: I18nKey | None = None
+    body_key: CatalogueKey | None = None
     citations: tuple[Provenance, ...] = ()
     # Whether the template requires this section. Optional so a producer that does not know
     # says nothing rather than something false; export reads it, and the default is not-required.

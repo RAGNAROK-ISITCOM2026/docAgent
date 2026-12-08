@@ -14,7 +14,7 @@ each group lives in the sibling documents. The machine-readable source of truth 
 [`../../packages/contracts/`](../../packages/contracts/); when a row here disagrees with a schema
 file, the schema wins and this row is a bug.
 
-Package version: `VERSION` = **1.4.0**.
+Package version: `VERSION` = **1.5.0**.
 
 ## 1. How to read the status column
 
@@ -29,7 +29,7 @@ Package version: `VERSION` = **1.4.0**.
 
 | Artefact | Status | Notes |
 | --- | --- | --- |
-| [`openapi/api-v1.yaml`](../../packages/contracts/openapi/api-v1.yaml) | consumed | 3.1.0, 35 operations over 28 paths. Consumed as generated TypeScript through the `@docagent/contracts/api-v1` subpath by `apps/web/lib/contracts.ts` and `packages/ui/src/contracts.ts`. Includes tenant-admin legal-basis register operations; see [review note 0003](review-notes/0003-tenant-legal-basis-admin.md). Report editor (patch/restore/versions) and the findings envelope: [review note 0004](review-notes/0004-report-editor-and-findings.md). |
+| [`openapi/api-v1.yaml`](../../packages/contracts/openapi/api-v1.yaml) | consumed | 3.1.0, 35 operations over 28 paths. Consumed as generated TypeScript through the `@docagent/contracts/api-v1` subpath by `apps/web/lib/contracts.ts` and `packages/ui/src/contracts.ts`. Includes tenant-admin legal-basis register operations; see [review note 0003](review-notes/0003-tenant-legal-basis-admin.md). Report editor (patch/restore/versions) and the findings envelope: [review note 0004](review-notes/0004-report-editor-and-findings.md). Report section keys accept `_`: [review note 0005](review-notes/0005-report-section-key-underscore.md). |
 | `openapi/components/` | **missing** | `packages/contracts/README.md` section 2 plans a `components/` directory for reusable parameters, responses and the error model. The directory does not exist: those components are inline under `components:` in `api-v1.yaml`. The plan and the tree disagree; see [review-notes/0001-pass-2-contract-register.md](review-notes/0001-pass-2-contract-register.md). |
 
 Operation inventory and the spec 12 mapping: [`rest-actions.md`](rest-actions.md).

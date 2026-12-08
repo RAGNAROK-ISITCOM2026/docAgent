@@ -456,7 +456,7 @@ class AgentRunWorker:
 
     # ------------------------------------------------------------- one delivery
 
-    def handle_job(self, job: AgentRunJob) -> RunOutcome:
+    def handle_job(self, job: AgentRunJob, *, redelivered: bool = False) -> RunOutcome:
         """Claim, execute, classify, report.
 
         A *settled* run is written to the ledger, which makes a later redelivery a duplicate. A run
@@ -490,7 +490,7 @@ class AgentRunWorker:
                 status=RunStatus.COMPLETED, error_code=None, requeue=False, duplicate=True
             )
 
-        outcome = self._publish_outputs(job, self._execute_classified(job))
+        outcome = self._publish_outputs(job, self._execute_classified(job, redelivered=redelivered))
 
         # Only a settled run is finished. Writing a terminal row for a delivery that is about to be
         # requeued would make `claim()` refuse the redelivery, and the retry AGENT_MAX_ATTEMPTS
@@ -558,7 +558,7 @@ class AgentRunWorker:
         )
         return outcome
 
-    def _execute_classified(self, job: AgentRunJob) -> RunOutcome:
+    def _execute_classified(self, job: AgentRunJob, *, redelivered: bool = False) -> RunOutcome:
         try:
             return self.execute(job)
         except TERMINAL_ERRORS as exc:
@@ -566,7 +566,11 @@ class AgentRunWorker:
             self.logger.error("agent.run_refused", **job.log_fields(), error_code=exc.code)
             return RunOutcome(status=RunStatus.FAILED, error_code=exc.code, requeue=False)
         except DocAgentError as exc:
-            retry = exc.code in RETRYABLE_ERROR_CODES and job.attempt < self.config.max_attempts
+            retry = (
+                exc.code in RETRYABLE_ERROR_CODES
+                and job.attempt < self.config.max_attempts
+                and not _missing_on_redelivery(exc, redelivered=redelivered)
+            )
             self.logger.warn(
                 "agent.run_failed",
                 **job.log_fields(),
@@ -653,7 +657,7 @@ class AgentRunWorker:
             )
             self.runs_failed += 1
             return RunOutcome(status=RunStatus.FAILED, error_code=exc.code, requeue=False)
-        return self.handle_job(job)
+        return self.handle_job(job, redelivered=message.redelivered)
 
     # ------------------------------------------------------------------ the loop
 
@@ -683,6 +687,18 @@ class AgentRunWorker:
                 consumer.ack(message.delivery_tag)
             self.heartbeat.touch("idle", runs_done=self.runs_done, runs_failed=self.runs_failed)
         return handled
+
+
+def _missing_on_redelivery(exc: DocAgentError, *, redelivered: bool) -> bool:
+    """A 404 from the internal API on a delivery the broker has already handed out once.
+
+    The first 404 stays retryable: publishing a run and committing its stored command are not one
+    atomic act, so a delivery can outrun the insert. A second one is not that race. `attempt` comes
+    from the message body and a requeue never increments it, so `attempt < max_attempts` alone
+    never ends the retries: on 2026-12-08 one run whose command did not exist was requeued at the
+    head of `agent.run` several times a second and every run behind it stayed `accepted`.
+    """
+    return redelivered and exc.details.get("status") == 404
 
 
 def describe_startup(config: ConsumerConfig) -> dict[str, object]:

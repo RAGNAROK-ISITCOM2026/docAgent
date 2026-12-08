@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: DocAgent API
-  version: 1.4.0
+  version: 1.5.0
   description: |
     The only DocAgent HTTP surface. Served behind `edge-auth`; this service is never
     reachable from the internet directly.
@@ -914,10 +914,10 @@ components:
       properties:
         section_id: { type: string }
         kind: { type: string }
-        title_key: { type: string, pattern: "^[a-z0-9.]+$" }
+        title_key: { type: string, pattern: "^[a-z0-9._]+$" }
         status: { $ref: "#/components/schemas/SectionStatus" }
         body: { type: string }
-        body_key: { type: [string, "null"], pattern: "^[a-z0-9.]+$" }
+        body_key: { type: [string, "null"], pattern: "^[a-z0-9._]+$" }
         citations: { type: array, items: { $ref: "#/components/schemas/Provenance" } }
         required: { type: boolean, default: false, description: "Whether the template requires this section; export reads it." }
 
