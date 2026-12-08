@@ -259,6 +259,7 @@
   "assistant.compose.submitting": "Starting",
   "assistant.compose.tooLong": "The question is too long.",
   "assistant.findings": "Findings",
+  "assistant.findings.awaitingReview": "The answer is ready and waiting for a human review. Approve it to see the report here.",
   "assistant.findings.empty": "No report yet for this document.",
   "assistant.title": "Assistant",
   "audit.backToReview": "Back to the review",

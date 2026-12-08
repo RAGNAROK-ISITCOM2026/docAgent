@@ -259,6 +259,7 @@
   "assistant.compose.submitting": "جارٍ البدء",
   "assistant.compose.tooLong": "السؤال طويل جداً.",
   "assistant.findings": "النتائج",
+  "assistant.findings.awaitingReview": "الإجابة جاهزة وتنتظر مراجعة بشرية. وافق عليها لعرض التقرير هنا.",
   "assistant.findings.empty": "لا يوجد تقرير لهذا المستند.",
   "assistant.title": "المساعد",
   "audit.backToReview": "العودة إلى المراجعة",

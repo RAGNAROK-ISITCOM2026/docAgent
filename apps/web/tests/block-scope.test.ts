@@ -284,3 +284,33 @@ test("the Arabic scope copy is Arabic, not an English or French placeholder", ()
     assert.notEqual(fr[key], en[key], `${key} is an English copy in fr.json`);
   }
 });
+
+// ------------------------------------------------------------------ a run awaiting review
+
+test("a run awaiting review offers its review instead of 'no report yet'", async () => {
+  // 2026-12-08: after asking a question the run ended `awaiting_review`, the API withheld the
+  // report, and the panel said "No report yet" with no link — the question looked lost.
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { createElement } = await import("react");
+  const { Assistant } = await import("../components/reader/Assistant.tsx");
+  const { translator } = await import("../lib/i18n/client.ts");
+  const render = (state: string) =>
+    renderToStaticMarkup(
+      createElement(Assistant, {
+        documentId: "doc-1",
+        report: null,
+        locale: "en",
+        t: translator("en"),
+        canRun: false,
+        run: { run_id: "run-1", state, review_required: true, tool_calls_used: 0 } as never,
+      }),
+    );
+
+  const pending = render("awaiting_review");
+  assert.match(pending, /href="\/review\/run-1"/);
+  assert.doesNotMatch(pending, /No report yet/);
+
+  const failed = render("failed");
+  assert.doesNotMatch(failed, /href="\/review\/run-1"/);
+  assert.match(failed, /No report yet/);
+});

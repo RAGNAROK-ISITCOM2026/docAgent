@@ -96,7 +96,19 @@ export function Assistant({
 
       <section className="aside-section">
         <h3 className="aside-heading">{t("assistant.findings")}</h3>
-        {sections.length === 0 ? (
+        {sections.length === 0 && run?.state === "awaiting_review" ? (
+          // The API withholds the report until a reviewer decides (`review_required`), so
+          // `report` is null here. Saying "no report yet" with no way forward read as if the
+          // question had been lost; the review is the next step, so it is offered.
+          <>
+            <p>{t("assistant.findings.awaitingReview")}</p>
+            <p>
+              <Link className="dga-button press" href={`/review/${run.run_id}`}>
+                {t("run.openReview")}
+              </Link>
+            </p>
+          </>
+        ) : sections.length === 0 ? (
           <p className="muted">{t("assistant.findings.empty")}</p>
         ) : (
           <ul className="activity">

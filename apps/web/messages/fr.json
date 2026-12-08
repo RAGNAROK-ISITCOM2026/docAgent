@@ -259,6 +259,7 @@
   "assistant.compose.submitting": "Lancement",
   "assistant.compose.tooLong": "La question est trop longue.",
   "assistant.findings": "Constats",
+  "assistant.findings.awaitingReview": "La réponse est prête et attend une revue humaine. Validez-la pour afficher le rapport ici.",
   "assistant.findings.empty": "Aucun rapport pour ce document.",
   "assistant.title": "Assistant",
   "audit.backToReview": "Retour à la revue",
