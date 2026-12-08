@@ -166,11 +166,19 @@ def _run_layout(argv: list[str], *, timeout_seconds: float) -> bytes | None:
         preexec_fn=child_limits(int(timeout_seconds) + 1),  # noqa: PLW1509 - single-threaded
         # consumer (OCR concurrency 1); the limits must be set in the child before exec.
     )
+    deadline = time.monotonic() + timeout_seconds
     try:
         assert process.stdout is not None
-        report = collect(
-            process.stdout, deadline=time.monotonic() + timeout_seconds, cap=MAX_REPORT_BYTES
-        )
+        report = collect(process.stdout, deadline=deadline, cap=MAX_REPORT_BYTES)
+        if report is not None:
+            # EOF on stdout comes BEFORE the process has exited. Killing it here (as the finally
+            # does for a still-running child) turned every successful run on the VPS's slow CPU
+            # share into returncode -9, so no document ever got positions (2026-12-08). A child
+            # that finished writing is given the rest of its deadline to exit on its own.
+            try:
+                process.wait(timeout=max(0.05, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                report = None
     finally:
         if process.poll() is None:
             process.kill()

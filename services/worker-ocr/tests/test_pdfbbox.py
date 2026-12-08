@@ -123,6 +123,16 @@ def test_a_child_past_its_deadline_or_failing_gives_no_positions() -> None:
     )
 
 
+def test_a_child_that_closes_its_output_before_exiting_keeps_its_report() -> None:
+    # 2026-12-08: on the VPS stdout reached EOF before poppler had exited, the child was killed
+    # (returncode -9) and every document lost its positions. EOF first, exit 0.3 s later.
+    code = (
+        "import os, sys, time; sys.stdout.write('<doc></doc>'); sys.stdout.flush(); "
+        "os.close(1); time.sleep(0.3); sys.exit(0)"
+    )
+    assert pdfbbox._run_layout(_child(code), timeout_seconds=5) == b"<doc></doc>"
+
+
 @pytest.mark.skipif(os.name != "posix", reason="rlimits are POSIX-only")
 def test_the_child_runs_under_address_space_and_cpu_limits() -> None:
     code = (
