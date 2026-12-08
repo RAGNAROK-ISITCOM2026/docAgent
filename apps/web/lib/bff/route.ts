@@ -6,8 +6,12 @@ import type { Result } from "./client";
 
 const NO_STORE = { "Cache-Control": "no-store, private" } as const;
 
-export function jsonError(error: SafeError): NextResponse {
-  return NextResponse.json(errorBody(error), {
+/**
+ * `extra` carries route-chosen identifier fields (e.g. an allowlisted `reason_code`) beside the
+ * mapped error. Never upstream prose: the caller decides each field and its allowlist.
+ */
+export function jsonError(error: SafeError, extra?: Readonly<Record<string, string>>): NextResponse {
+  return NextResponse.json({ ...errorBody(error), ...extra }, {
     status: error.status === 0 ? 503 : error.status,
     headers: {
       ...NO_STORE,

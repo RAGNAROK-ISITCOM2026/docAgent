@@ -5,7 +5,7 @@ import { CitationLink, QuarantineBanner } from "@/components/ui";
 import { ErrorPanel } from "@/components/Panels";
 import { Assistant } from "@/components/reader/Assistant";
 import { DocumentText } from "@/components/DocumentText";
-import { SelectableBlock } from "@/components/reader/SelectableBlock";
+import { ExtractedDocument } from "@/components/reader/ExtractedDocument";
 import { RefreshWhilePending } from "@/components/workspace/RefreshWhilePending";
 import { StartRun } from "@/components/workspace/StartRun";
 import { latestRunId } from "@/lib/bff/runs";
@@ -151,45 +151,19 @@ export default async function DocumentPage({
               ) : null}
             </div>
 
-            {/* The document itself, before anything an agent said about it. Each block is
-                untrusted content and goes through the one sanitizing renderer, carrying its
-                own language so a bilingual page keeps per-block direction. */}
-            {extractedPages.map((page) => (
-              <section className="paper-section" key={`page-${page.page_number}`}>
-                <div className="paper-body">
-                  {page.needs_review ? (
-                    <p className="notice">{t("workspace.list.needsReview")}</p>
-                  ) : null}
-                  {/* Selectable, not merely rendered: clicking a block makes it the scope of
-                      the next question, which is what `ScopePicker` in the aside then reports.
-                      `SelectableBlock` existed and was wired to nothing, because until the text
-                      route landed no surface had blocks to attach it to.
-
-                      The scope is a LOCATOR — page and block id — never the passage. That is
-                      the whole point of `blockScope`: a subject composed from document text
-                      would let a document write its own instruction. */}
-                  {page.blocks.map((block) => (
-                    <SelectableBlock
-                      key={block.block_id}
-                      documentId={documentId}
-                      provenance={{
-                        page_number: page.page_number,
-                        block_id: block.block_id,
-                      }}
-                      value={block.text}
-                      language={block.language ?? null}
-                      fallbackDir={dir}
-                      locale={locale}
-                    />
-                  ))}
-                </div>
-                <div className="apparatus">
-                  <span className="apparatus-ref" aria-hidden="true">
-                    p.{page.page_number}
-                  </span>
-                </div>
-              </section>
-            ))}
+            {/* The document itself, before anything an agent said about it: by default the
+                original PDF with each extracted block drawn where it sits, and a toggle back to
+                the extracted text. Block text is untrusted in both views (sanitised tooltip,
+                `SelectableBlock` → `DocumentText`), and selecting a block makes its LOCATOR the
+                scope of the next question — never the passage (`blockScope`). */}
+            {newest !== null && extractedPages.length > 0 ? (
+              <ExtractedDocument
+                documentId={documentId}
+                versionId={newest.version_id}
+                pages={extractedPages}
+                locale={locale}
+              />
+            ) : null}
 
             {extractedPages.length === 0 && sections.length === 0 ? (
               <p className="muted">{t("reader.extract.empty")}</p>

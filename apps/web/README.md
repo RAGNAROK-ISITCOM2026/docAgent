@@ -113,6 +113,7 @@ app/(app)/layout.tsx
    admin/page.tsx                           # Admin & Integrations: corpora, registry, providers
    privacy/page.tsx                         # Privacy Center
 app/api/  session · documents · documents/[id] · documents/[id]/versions
+          documents/[id]/versions/[version]/original
           admin/models · admin/corpora · admin/corpora/[id] · admin/providers/[id]
           jobs · jobs/[id] · assistant/messages · assistant/messages/[id] · runs/[id] · runs/[id]/events · runs/[id]/review
           reports/[id] · exports · exports/[id] · exports/[id]/manifest
@@ -125,7 +126,7 @@ components/  ui.ts (barrel over ds/) · UiI18n · DocumentText · LocaleSwitch
 lib/  bff/{client,server,route,headers,errors} · session · env · net/cidr
       agui · sanitize · format · i18n/{config,client,index} · contracts · server-only
 hooks/  use-run-stream · use-citation-target · use-reduced-motion · use-write-key
-messages/en.json  fr.json  ar.json           # 968 keys, identical key sets
+messages/en.json  fr.json  ar.json           # 1007 keys, identical key sets
 middleware.ts  next.config.ts  tests/
 types/  css.d.ts · bun-test.d.ts             # ambient declarations only, no runtime value
 ```
@@ -271,6 +272,56 @@ earlier messages stay visible but are never sent. An answer still in flight when
 cannot hand its old conversation id to the new scope (`adoptConversation` checks the scope's
 epoch).
 
+### The original PDF beside what was extracted
+
+On `/workspace/{documentId}` the extraction is shown, by default, on the **original PDF**:
+`components/reader/ExtractedDocument.tsx` holds a two-way switch ("Original PDF" / "Extracted
+text"); the text view is the reading view it replaced (`TextPages`, `SelectableBlock` →
+`DocumentText`).
+
+- **Bytes.** `OriginalViewer` reads `GET /api/documents/{id}/versions/{version}/original` with
+  `fetch()`; the route streams `GET /documents/{id}/versions/{version}/original` (api-v1.yaml
+  1.8.0) through without buffering. It serves only a fetch (`Sec-Fetch-Dest: empty`, or no
+  header): `document`, `iframe`, `embed`, `object` or any other destination is refused (403)
+  before the upstream call, so a crafted PDF cannot be opened top-level on our origin in the
+  browser's own PDF viewer. The response is `application/pdf` only (anything else is cancelled,
+  415), `Content-Disposition: attachment` with no filename, `Content-Security-Policy: sandbox;
+  default-src 'none'`, `nosniff`, `no-store, private`. Errors pass through the existing mapping,
+  plus the upstream `details.reason_code` as a top-level `reason_code` when it is one of
+  `original_not_pdf`, `original_too_large`, `original_not_available`, `document_restricted`.
+- **Fallback.** `originalLoader.ts` reads the body as a stream and cancels it the moment it passes
+  60 MB; after every await it checks whether the viewer unmounted, and destroys a pdf.js loading
+  task that exists by then. When the original cannot be shown the parent switches to the text
+  view with a note per reason — restricted at a data subject's request, too large, not available
+  yet, not a PDF — or, for 403, 404 and an unexplained 409 or failure, a generic one (a 409 is not
+  assumed to mean "not a PDF"), and disables the original option.
+- **pdf.js, locked down.** `pdfjs-dist` **5.4.624** (exact pin, published 2026-02-01; the newest
+  release at least two weeks old whose `engines` still admits this repo's Node 22.12 — 5.5 and
+  later require Node ≥ 22.13). The legacy build is loaded lazily from an effect
+  (`components/reader/pdfDocument.ts`), so no server code and no other page evaluates it. The
+  worker is a bundled asset of this app (`new URL("pdfjs-dist/legacy/build/pdf.worker.min.mjs",
+  import.meta.url)` → `/_next/static/media/pdf.worker.min.<hash>.mjs`, served as
+  `application/javascript` from our own origin), which the existing CSP `worker-src 'self'`
+  already admits — **the CSP is unchanged**. `PDF_LOAD_OPTIONS` (`originalOverlay.ts`) passes the
+  bytes with `isEvalSupported: false`, `enableXfa: false`, `useWasm: false`, range/stream/auto-fetch
+  off and no `cMapUrl`/`standardFontDataUrl`/`wasmUrl`/`iccUrl`, so nothing is fetched on the
+  PDF's behalf. PDF JavaScript has nothing to run in: only the core API is used — no `pdf.sandbox`,
+  no `web/pdf_viewer`, no annotation or text layer, so no link or form action is live.
+- **Pages.** Rendered only near the viewport and released when far away; the backing store is
+  `devicePixelRatio`-aware but capped at ≈ 4096² device pixels per canvas; at most 300 pages are
+  drawn (the text view has them all). Zoom: fit width, 100 %, ±25 % (50–300 %); previous/next
+  page; a sticky toolbar.
+- **Blocks.** Each `DocumentTextBlock.bbox` (fractions of the page, 0 = left/top) is validated in
+  `overlayRect`: a malformed, inverted or far out-of-range box is dropped, one slightly past an
+  edge (≤ 2 %) is clamped. Boxes are native buttons in reading order (`reading_index`), coloured
+  **and** border-patterned by kind with a legend (text, heading, table, figure, signature, stamp,
+  handwriting, other). Hover or focus shows the extracted text (plain text via `asDisplayText`,
+  bidi-isolated in `dga-untrusted-text`) and the confidence; Escape dismisses it. Click or Enter
+  selects the block in the same `blockScope` store the text view uses, so "ask about this block"
+  works from either view. A page whose blocks have no position says "Positions not available for
+  this page". The page itself is a picture and never mirrors; the chrome around it follows the
+  interface direction.
+
 ### PDF themes in the export form
 
 `ExportRequest.theme` (api-v1.yaml `ExportTheme`: `classique`, `moderne`, `rapport`, `original`,
@@ -410,6 +461,7 @@ of it. A uuid-shaped check used to sit in eleven places and refused every id the
 | `GET`/`POST` `/api/documents` | `GET`/`POST` `/documents` |
 | `GET /api/documents/{id}` | `GET /documents/{document_id}` |
 | `GET /api/documents/{id}/versions` | `GET /documents/{document_id}/versions` |
+| `GET /api/documents/{id}/versions/{version}/original` | `GET /documents/{document_id}/versions/{version_id}/original` — fetch only (`Sec-Fetch-Dest` other than `empty` → 403); PDF streamed byte-for-byte, `application/pdf` only (else 415), `attachment` with no filename, `CSP: sandbox; default-src 'none'`, `nosniff`, `no-store, private`; errors through the existing mapping plus an allowlisted `reason_code` |
 | `GET`/`POST` `/api/jobs` | `GET`/`POST` `/jobs` |
 | `POST /api/assistant/messages` | `POST /assistant/messages` — forwards only `message` (1–2000, non-blank), `conversation_id`, `document_id` (contract `ResourceId`), `locale` (`fr`/`ar`/`en`); a malformed optional field is refused (400) rather than dropped; the key travels as `Idempotency-Key`, never in the body |
 | `GET /api/assistant/messages/{id}` | `GET /assistant/messages/{message_id}` — id checked against `ResourceId` first |
@@ -809,6 +861,17 @@ are blocked on a contract, not on effort.
 
 Toolchain: `node` v26.13, `bun` 1.4.2, `tsc` 7.0.2 at `node_modules/.bin/tsc`, workspace
 dependencies installed. Nothing was installed for this app's work.
+
+**Executed** (2026-12-08, original PDF viewer against contract 1.8.0)
+
+- `bun run test` from the repo root — exit 0; `@docagent/web` **547 pass, 0 fail**, 27 files
+  (`tests/original-viewer.test.ts` is new: 29 tests, after the security/privacy review fixes).
+- `bash scripts/lint.sh --js-only` — exit 0. `bash scripts/typecheck.sh --ts-only` — exit 0.
+- `bun x next build` in `apps/web` — exit 0; the worker is emitted as
+  `.next/static/media/pdf.worker.min.<hash>.mjs` and, served by `next start`, answers
+  `Content-Type: application/javascript`.
+- Not verified: no live `/original` backend was called and no PDF was rendered in a browser;
+  pdf.js rendering is not exercised by the tests.
 
 **Executed** (2026-12-08, conversational assistant against contract 1.7.0)
 

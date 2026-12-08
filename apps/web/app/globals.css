@@ -5650,3 +5650,363 @@ legend {
     display: none !important;
   }
 }
+
+/* --- original PDF viewer (components/reader/ExtractedDocument, OriginalViewer) ---------- */
+
+/* The view switch: the same segmented shape as the assistant's, solid ink when chosen. */
+.extract-view {
+  display: grid;
+  gap: var(--dga-space-3);
+  margin-block-end: var(--dga-space-4);
+}
+
+.extract-view__switch {
+  display: inline-flex;
+  justify-self: start;
+  gap: 2px;
+  padding: 2px;
+  border: var(--dga-border-width-thin) solid var(--dga-color-border);
+  border-radius: var(--dga-radius-pill);
+  background: var(--dga-color-surface-sunken);
+}
+
+.extract-view__option {
+  padding-block: var(--dga-space-1);
+  padding-inline: var(--dga-space-4);
+  border: 0;
+  border-radius: var(--dga-radius-pill);
+  background: transparent;
+  color: var(--dga-color-ink-muted);
+  font: inherit;
+  font-size: var(--dga-font-size-sm);
+  font-weight: var(--dga-font-weight-semibold);
+  cursor: pointer;
+}
+
+.extract-view__option[aria-pressed="true"] {
+  background: var(--dga-color-primary);
+  color: var(--dga-color-on-primary);
+}
+
+.extract-view__option:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.pdf-viewer {
+  display: grid;
+  gap: var(--dga-space-3);
+  min-inline-size: 0;
+}
+
+.pdf-viewer__loading {
+  display: grid;
+  justify-items: center;
+  gap: var(--dga-space-3);
+}
+
+.pdf-page--ghost {
+  inline-size: min(100%, 36rem);
+  aspect-ratio: 1 / 1.414;
+}
+
+.pdf-viewer__hint {
+  margin: 0;
+  font-size: var(--dga-font-size-xs);
+}
+
+/* The toolbar stays in reach while the pages scroll under it. */
+.pdf-toolbar {
+  position: sticky;
+  inset-block-start: var(--dga-space-2);
+  z-index: var(--dga-layer-sticky);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--dga-space-2);
+  padding: var(--dga-space-2);
+  border: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+  border-radius: var(--dga-radius-lg);
+  background: color-mix(in srgb, var(--dga-color-surface) 94%, transparent);
+  box-shadow: var(--dga-elevation-1);
+}
+
+.pdf-toolbar__group {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dga-space-1);
+}
+
+.pdf-toolbar__pages,
+.pdf-toolbar__zoom {
+  min-inline-size: 4.5rem;
+  color: var(--dga-color-ink-muted);
+  font-size: var(--dga-font-size-xs);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.pdf-tool {
+  display: inline-grid;
+  place-items: center;
+  min-inline-size: 2rem;
+  min-block-size: 2rem;
+  padding-inline: var(--dga-space-2);
+  border: var(--dga-border-width-thin) solid transparent;
+  border-radius: var(--dga-radius-md);
+  background: transparent;
+  color: var(--dga-color-ink);
+  font: inherit;
+  font-size: var(--dga-font-size-sm);
+  font-weight: var(--dga-font-weight-semibold);
+  cursor: pointer;
+}
+
+.pdf-tool:hover:not(:disabled) {
+  background: var(--dga-color-surface-sunken);
+  border-color: var(--dga-color-border-subtle);
+}
+
+.pdf-tool:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+
+.pdf-tool--text {
+  font-size: var(--dga-font-size-xs);
+}
+
+.pdf-tool[aria-pressed="true"] {
+  border-color: var(--dga-color-border);
+  background: var(--dga-color-surface-sunken);
+}
+
+.pdf-tool__chevron--back {
+  transform: scaleX(-1);
+}
+
+[dir="rtl"] .pdf-tool__chevron {
+  transform: scaleX(-1);
+}
+
+[dir="rtl"] .pdf-tool__chevron--back {
+  transform: none;
+}
+
+.pdf-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dga-space-2) var(--dga-space-3);
+}
+
+.pdf-legend__title {
+  margin: 0;
+  color: var(--dga-color-ink-muted);
+  font-size: var(--dga-font-size-2xs);
+  font-weight: var(--dga-font-weight-semibold);
+  letter-spacing: var(--dga-letter-spacing-wide);
+  text-transform: uppercase;
+}
+
+.pdf-legend__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dga-space-1) var(--dga-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pdf-legend__item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dga-space-1);
+  font-size: var(--dga-font-size-xs);
+}
+
+/* One colour and one border pattern per kind, so a box reads without its colour too: text and
+   headings solid, tables double, figures dashed, the marks a human left dotted. */
+.ov-box--text,
+.ov-swatch--text { --ov-kind: var(--dga-color-severity-low); --ov-style: solid; }
+.ov-box--heading,
+.ov-swatch--heading { --ov-kind: var(--dga-color-brand-accent); --ov-style: solid; }
+.ov-box--table,
+.ov-swatch--table { --ov-kind: var(--dga-color-status-completed); --ov-style: double; }
+.ov-box--figure,
+.ov-swatch--figure { --ov-kind: var(--dga-color-severity-medium); --ov-style: dashed; }
+.ov-box--signature,
+.ov-swatch--signature { --ov-kind: var(--dga-color-severity-high); --ov-style: dotted; }
+.ov-box--stamp,
+.ov-swatch--stamp { --ov-kind: var(--dga-color-sensitivity-confidential); --ov-style: dotted; }
+.ov-box--handwriting,
+.ov-swatch--handwriting { --ov-kind: var(--dga-color-severity-critical); --ov-style: dotted; }
+.ov-box--other,
+.ov-swatch--other { --ov-kind: var(--dga-color-severity-info); --ov-style: dashed; }
+
+.ov-swatch {
+  display: inline-block;
+  flex: none;
+  inline-size: 0.95rem;
+  block-size: 0.7rem;
+  border: 2px var(--ov-style) var(--ov-kind);
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--ov-kind) 16%, transparent);
+}
+
+.pdf-viewer__pages {
+  display: grid;
+  justify-items: center;
+  gap: var(--dga-space-5);
+  padding-block: var(--dga-space-2) var(--dga-space-6);
+  overflow-x: auto;
+}
+
+/* The page is a picture of paper in every theme: white ground, the paper shadow. */
+.pdf-page {
+  position: relative;
+  flex: none;
+  border-radius: 2px;
+  background: var(--dga-color-paper);
+  box-shadow: var(--dga-elevation-paper);
+  /* Picture coordinates: the page never mirrors, whatever the interface direction. */
+  direction: ltr;
+}
+
+.pdf-page__canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+
+.pdf-page__placeholder {
+  position: absolute;
+  inset: var(--dga-space-6);
+  border-radius: var(--dga-radius-sm);
+  opacity: 0.6;
+}
+
+.pdf-page__overlay {
+  position: absolute;
+  inset: 0;
+}
+
+.ov-box {
+  position: absolute;
+  padding: 0;
+  border: 1.5px var(--ov-style) color-mix(in srgb, var(--ov-kind) 75%, transparent);
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--ov-kind) 9%, transparent);
+  cursor: pointer;
+  transition:
+    background-color var(--dga-duration-fast) var(--dga-easing-standard),
+    box-shadow var(--dga-duration-fast) var(--dga-easing-standard);
+}
+
+.ov-box:hover,
+.ov-box:focus-visible {
+  background: color-mix(in srgb, var(--ov-kind) 20%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ov-kind) 35%, transparent);
+}
+
+/* The selected block — the scope of the next question — wears the active-item blue and the
+   highlighter, the two marks this app reserves for "this one". */
+.ov-box[data-selected="true"] {
+  border: 2px solid var(--dga-color-accent);
+  background: color-mix(in srgb, var(--dga-color-mark) 55%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--dga-color-accent) 25%, transparent);
+}
+
+.ov-tip {
+  position: absolute;
+  z-index: 2;
+  display: grid;
+  gap: var(--dga-space-1);
+  max-block-size: 14rem;
+  overflow: auto;
+  padding: var(--dga-space-2) var(--dga-space-3);
+  border: var(--dga-border-width-thin) solid var(--dga-color-border);
+  border-inline-start: 3px var(--ov-style, solid) var(--ov-kind, var(--dga-color-border));
+  border-radius: var(--dga-radius-md);
+  background: var(--dga-color-surface);
+  color: var(--dga-color-ink);
+  box-shadow: var(--dga-elevation-3);
+  font-size: var(--dga-font-size-xs);
+  line-height: var(--dga-line-height-normal);
+  text-align: start;
+}
+
+.ov-tip[data-placement="above"] {
+  transform: translateY(-100%);
+}
+
+.ov-tip--text { --ov-kind: var(--dga-color-severity-low); }
+.ov-tip--heading { --ov-kind: var(--dga-color-brand-accent); }
+.ov-tip--table { --ov-kind: var(--dga-color-status-completed); }
+.ov-tip--figure { --ov-kind: var(--dga-color-severity-medium); }
+.ov-tip--signature { --ov-kind: var(--dga-color-severity-high); }
+.ov-tip--stamp { --ov-kind: var(--dga-color-sensitivity-confidential); }
+.ov-tip--handwriting { --ov-kind: var(--dga-color-severity-critical); }
+.ov-tip--other { --ov-kind: var(--dga-color-severity-info); }
+
+.ov-tip__head {
+  display: flex;
+  align-items: center;
+  gap: var(--dga-space-1);
+  font-weight: var(--dga-font-weight-semibold);
+}
+
+.ov-tip__confidence {
+  margin-inline-start: auto;
+  color: var(--dga-color-ink-muted);
+  font-weight: var(--dga-font-weight-regular);
+  font-variant-numeric: tabular-nums;
+}
+
+.ov-tip__text {
+  font-family: var(--dga-font-serif);
+  font-size: var(--dga-font-size-sm);
+}
+
+.ov-tip__empty {
+  color: var(--dga-color-ink-muted);
+  font-style: italic;
+}
+
+.pdf-page__note {
+  position: absolute;
+  inset-block-start: var(--dga-space-2);
+  inset-inline-start: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: var(--dga-space-1) var(--dga-space-3);
+  border: var(--dga-border-width-thin) solid var(--dga-color-border-subtle);
+  border-radius: var(--dga-radius-pill);
+  background: color-mix(in srgb, var(--dga-color-surface) 92%, transparent);
+  color: var(--dga-color-ink-muted);
+  font-size: var(--dga-font-size-2xs);
+  white-space: nowrap;
+}
+
+.pdf-page__number {
+  position: absolute;
+  inset-block-end: var(--dga-space-1);
+  inset-inline-end: var(--dga-space-2);
+  color: var(--dga-color-paper-muted);
+  font-family: var(--dga-font-mono);
+  font-size: var(--dga-font-size-2xs);
+}
+
+@media print {
+  .extract-view__switch,
+  .pdf-toolbar,
+  .pdf-viewer__hint,
+  .ov-tip {
+    display: none !important;
+  }
+
+  .pdf-page {
+    box-shadow: none;
+    break-inside: avoid;
+  }
+}

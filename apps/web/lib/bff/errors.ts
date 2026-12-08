@@ -12,7 +12,22 @@ export type SafeError = {
   readonly retryable: boolean;
   readonly retryAfterSeconds?: number;
   readonly status: number;
+  /**
+   * The upstream's `details.reason_code`, when it sent a well-formed one: an identifier, never
+   * prose. Kept on the error but NOT added to `errorBody` — a route forwards it only when it
+   * names an allowlist of reasons its surface can explain (see the `/original` route).
+   */
+  readonly reasonCode?: string;
 };
+
+const REASON_CODE = /^[a-z][a-z0-9_]{0,63}$/;
+
+function reasonCodeOf(body: unknown): string | undefined {
+  const details = (body as { details?: unknown }).details;
+  if (typeof details !== "object" || details === null) return undefined;
+  const reason = (details as Record<string, unknown>)["reason_code"];
+  return typeof reason === "string" && REASON_CODE.test(reason) ? reason : undefined;
+}
 
 const KNOWN_CODES = new Set<string>(ERROR_CODE_VALUES);
 
@@ -30,12 +45,14 @@ function isApiError(value: unknown): value is ApiError {
 export function toSafeError(status: number, body: unknown, correlationId: string): SafeError {
   if (isApiError(body)) {
     const retryAfter = (body as { retry_after_seconds?: unknown }).retry_after_seconds;
+    const reasonCode = reasonCodeOf(body);
     return {
       code: body.code,
       messageKey: messageKeyFor(body.code),
       correlationId: body.correlation_id,
       retryable: Boolean((body as { retryable?: unknown }).retryable),
       ...(typeof retryAfter === "number" ? { retryAfterSeconds: retryAfter } : {}),
+      ...(reasonCode === undefined ? {} : { reasonCode }),
       status,
     };
   }
