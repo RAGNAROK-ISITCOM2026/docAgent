@@ -17,7 +17,9 @@ Three rules hold for every render here:
   fails the export whole, as every renderer does.
 
 Determinism: WeasyPrint writes no `/CreationDate`, no `/ModDate` and no `/ID` unless asked, and
-the template carries no clock. Two renders of the same document are byte-identical (tested).
+the template carries no clock. Two renders of the same document carry the same pages and text
+(tested); they are not guaranteed byte-identical: on the CI runner WeasyPrint emitted the same
+objects in a different order on two renders.
 """
 
 from __future__ import annotations

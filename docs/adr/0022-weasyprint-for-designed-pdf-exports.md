@@ -44,7 +44,8 @@ Constraints that are part of the decision:
   from the image's own font packages and embedded as subsets. WeasyPrint and fontTools log
   records are discarded, because a warning there can quote a URL or a CSS value.
 - No clock in the PDF: the date printed is the review decision's, the export timestamp stays in
-  the manifest. Renders are byte-identical for the same input (tested).
+  the manifest. Renders of the same input carry the same pages and text (tested), but are not
+  guaranteed byte-identical: WeasyPrint's object order varied between two renders on the CI runner.
 - The worker still holds no object-store credential. For `original`, the API serves the source
   over `GET /internal/v1/exports/{export_id}/source`, read as the requester with the ACL checked
   before and after the read ([`../contracts/review-notes/0006-export-theme.md`](../contracts/review-notes/0006-export-theme.md)).

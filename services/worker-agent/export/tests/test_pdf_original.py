@@ -97,11 +97,17 @@ def test_a_citation_into_another_document_is_not_stamped_on_this_one() -> None:
 
 
 @needs_engine
-def test_the_original_render_is_deterministic() -> None:
+def test_the_original_render_is_stable() -> None:
+    # Same pages, same text, same notes on the same pages. Not byte identity: the appendix is
+    # WeasyPrint output, whose object order varied between two renders on the CI runner.
     doc, source = _cited_on(2), _source()
-    first = render_original_pdf(doc, source).content
-    second = render_original_pdf(doc, source).content
-    assert first == second, _first_difference(first, second)
+    first = pypdf.PdfReader(io.BytesIO(render_original_pdf(doc, source).content))
+    second = pypdf.PdfReader(io.BytesIO(render_original_pdf(doc, source).content))
+    assert [p.extract_text() for p in first.pages] == [p.extract_text() for p in second.pages]
+    for index in range(len(first.pages)):
+        notes = [(a.get("/Subtype"), a.get("/Contents")) for a in _annotations(first, index)]
+        again = [(a.get("/Subtype"), a.get("/Contents")) for a in _annotations(second, index)]
+        assert notes == again
 
 
 def test_an_image_upload_is_refused_naming_classique() -> None:
@@ -286,13 +292,3 @@ def test_the_note_and_the_repr_carry_identifiers_only() -> None:
     assert note_text(doc.citations) == "DocAgent: [1] #b-1"
     source = _source(b"%PDF-secret-bytes")
     assert "secret" not in repr(source) and "byte_size=17" in str(source)
-
-
-def _first_difference(first: bytes, second: bytes) -> str:
-    """A short failure message: CI keeps only the last 15 lines, which a bytes repr would fill."""
-    if first == second:
-        return ""
-    at = next(
-        (i for i, (a, b) in enumerate(zip(first, second)) if a != b), min(len(first), len(second))
-    )
-    return f"sizes {len(first)}/{len(second)}, first difference at {at}: {first[max(0, at - 40) : at + 40]!r} vs {second[max(0, at - 40) : at + 40]!r}"

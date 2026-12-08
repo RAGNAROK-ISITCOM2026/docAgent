@@ -383,7 +383,8 @@ This is the work that actually exists in this folder. It was unrecorded here unt
       `test_an_unanswered_acl_question_is_a_refusal_not_an_allowance`,
       `test_rendering_is_byte_identical_across_runs` (JSON, CSV, DOCX),
       `test_zip_entries_carry_a_fixed_timestamp_so_bytes_do_not_drift`,
-      `test_rendering_is_byte_identical_and_carries_no_clock` (PDF),
+      `test_rendering_is_stable_and_carries_no_clock` (PDF: same pages and text, no clock; not byte
+      identity, which WeasyPrint does not keep across environments),
       `test_html_in_a_section_body_is_printed_as_text_and_fetches_nothing`,
       `test_markup_in_a_passage_cannot_become_xml`, `test_a_formula_leader_is_neutralised`,
       `test_an_uncited_section_is_refused_before_a_byte_is_written`.
