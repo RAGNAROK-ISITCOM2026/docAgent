@@ -852,7 +852,7 @@
   "workspace.list.needsReview": "تلزم مراجعة",
   "workspace.list.rag.disabled": "الوصول غير مفعّل",
   "workspace.list.rag.enabled": "الوصول مفعّل",
-  "workspace.list.rag.explanation": "تعرض هذه الحالة صلاحية الوصول فقط. عامل فهرسة RAG غير موصول في هذا النشر.",
+  "workspace.list.rag.explanation": "يسمح تفعيل الوصول بفهرسة هذا المستند للبحث الدلالي. تتم فهرسته عند أول تحليل يُجرى عليه.",
   "workspace.list.title": "المستندات",
   "workspace.run.agent": "بدء التحليل",
   "workspace.run.ocr": "بدء التعرُّف الضوئي",

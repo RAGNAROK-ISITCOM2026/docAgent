@@ -852,7 +852,7 @@
   "workspace.list.needsReview": "Relecture requise",
   "workspace.list.rag.disabled": "Accès désactivé",
   "workspace.list.rag.enabled": "Accès autorisé",
-  "workspace.list.rag.explanation": "Ce statut indique uniquement une autorisation. Le worker d'indexation RAG n'est pas raccordé dans ce déploiement.",
+  "workspace.list.rag.explanation": "Autoriser l'accès permet d'indexer ce document pour la recherche sémantique. Il est indexé lors de la première analyse qui le lit.",
   "workspace.list.title": "Documents",
   "workspace.run.agent": "Lancer l'analyse",
   "workspace.run.ocr": "Lancer l'OCR",

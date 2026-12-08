@@ -852,7 +852,7 @@
   "workspace.list.needsReview": "Review required",
   "workspace.list.rag.disabled": "Access disabled",
   "workspace.list.rag.enabled": "Access allowed",
-  "workspace.list.rag.explanation": "This is an access permission only. The RAG indexing worker is not connected in this deployment.",
+  "workspace.list.rag.explanation": "Allowing access lets this document be indexed for semantic search. It is indexed the first time an analysis runs on it.",
   "workspace.list.title": "Documents",
   "workspace.run.agent": "Run analysis",
   "workspace.run.ocr": "Run OCR",
